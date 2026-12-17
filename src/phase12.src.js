@@ -25,6 +25,8 @@ async function exSaveCat(patch){
   catch(e){ MC.toast(errMsg(e),"bad"); } renderBoard();
 }
 const exEnt = sku => { const k=String(sku||"").toUpperCase(); return (EX.draft||{})[k] || (EX.draft||{})[exAlias()[k]||""] || null; };
+// customs wants plain words: the product name without option suffixes and marketing bits, max 100 chars
+const exDescOf = n => String(n||"").replace(/\s*[·|]\s*/g," - ").replace(/\((free|pre[- ]?order)\)/ig,"").replace(/[™®©]/g,"").replace(/\s+/g," ").trim().slice(0,100);
 const exDone = e => !!(e && e.desc && e.hs && e.origin && e.exp);
 
 // ===== Export tab =====
@@ -68,8 +70,10 @@ function exProductsView(c){
     const map=exOldMap(); let n=0; for(const p of prods){ const k=p.sku.toUpperCase(); const m=map.find(x=>k.startsWith(x.prefix)||p.name.toUpperCase().startsWith(x.prefix)); if(!m) continue; const e=D[k]||(D[k]={mode:"price"}); let ch=false;
       if(!e.desc && m.desc){ e.desc=m.desc; ch=true; } if(!e.hs && m.hs){ e.hs=m.hs; ch=true; } if(!e.origin){ e.origin=m.origin||"US"; ch=true; } if(ch) n++; }
     EX.dirty=EX.dirty||n>0; MC.toast(n+" products filled. Check them, then Save.", n?"ok":"bad"); renderBoard(); };
+  const nmB=el("button","btn ghost sm","Fill descriptions from product names"); nmB.type="button"; nmB.title="Every blank description gets the product's name (you can edit any of them)";
+  nmB.onclick=()=>{ let n=0; for(const p of prods){ const k=p.sku.toUpperCase(); const e=D[k]||(D[k]={mode:"price"}); if(!e.desc && p.name){ e.desc=exDescOf(p.name); n++; } } EX.dirty=EX.dirty||n>0; MC.toast(n+" descriptions filled. Check them, then Save changes.", n?"ok":"bad"); renderBoard(); };
   const sv=el("button","btn"+(EX.dirty?"":" ghost"),EX.dirty?"Save changes":"Saved"); sv.type="button"; sv.disabled=!EX.dirty; sv.onclick=()=>exSaveCat();
-  tb.append(s, f, el("span","g-sp"), imp, sv); c.append(tb);
+  tb.append(s, f, el("span","g-sp"), nmB, imp, sv); c.append(tb);
   // bulk
   const bk=el("div","bt-apply"); bk.append(el("span","bt-sub","Set for all "+shown.length+" shown:"));
   const bf=el("select","bt-sel sm"); [["hs","HS code"],["origin","Origin"],["exp","Export status"],["desc","Description"]].forEach(([k,t])=>bf.append(new Option(t,k))); bf.value=EX.bulkF; bf.onchange=()=>{ EX.bulkF=bf.value; renderBoard(); };
