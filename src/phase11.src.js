@@ -4,7 +4,9 @@ const isMedia = x => /media|library/i.test(String(x.service||""));
 async function mfLoad(){
   MF.rows=null; MF.err=""; renderBoard();
   try{ const r=await apiJ("/api/ship/shipped?days=1");
-    MF.rows=(r.labels||[]).filter(x=>isMedia(x) && !x.is_return).map(x=>Object.assign(x,{scan:x.voided?"voided":"checking", on:false, voidOk:!!x.voided}));
+    // an order that already has a newer, live label was shipped again: leave it off the list
+    const live=new Set((r.labels||[]).filter(x=>!x.voided && !isMedia(x) && x.shipment_id).map(x=>x.shipment_id)); MF.redone=0;
+    MF.rows=(r.labels||[]).filter(x=>isMedia(x) && !x.is_return && !(x.voided && live.has(x.shipment_id) && ++MF.redone)).map(x=>Object.assign(x,{scan:x.voided?"voided":"checking", on:false, voidOk:!!x.voided}));
   }catch(e){ MF.err=errMsg(e); MF.rows=[]; }
   renderBoard();
   await pool(MF.rows.filter(x=>!x.voidOk), 4, async x=>{ try{ const t=await apiJ("/api/ship/track?id="+encodeURIComponent(x.label_id));
@@ -18,6 +20,7 @@ function renderMediaFix(v){
   const bk=el("button","btn ghost sm","Back to Shipped"); bk.type="button"; bk.onclick=()=>{ BT.view="shipped"; renderBoard(); }; head.append(hl, bk); c.append(head);
   if(MF.err) c.append(el("div","err",MF.err));
   if(!MF.rows){ c.append(el("p","hint","Loading…")); v.append(c); return; }
+  if(MF.redone) c.append(el("p","hint",MF.redone+" voided label"+(MF.redone===1?" is":"s are")+" hidden because the order already has a new label."));
   if(!MF.rows.length){ c.append(el("p","hint","No Media Mail labels left. 🎉")); v.append(c); return; }
   const t=el("div","bt-table mf-t"); const h=el("div","bt-row bt-h"); ["","Order","Customer","Bought","Cost","USPS status"].forEach(s=>h.append(el("span",null,s))); t.append(h);
   for(const x of MF.rows){ const r=el("div","bt-row"+(x.on?" on":"")); r.style.cursor="default";
