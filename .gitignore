@@ -1,0 +1,7 @@
+node_modules/
+*.before-*
+*.prepack-draft.*
+.env
+qz-tray/
+*.pem
+*.key
