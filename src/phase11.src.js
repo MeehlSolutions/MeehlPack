@@ -3,7 +3,7 @@ const MF={rows:null, busy:"", ask:"", err:""};
 const isMedia = x => /media|library/i.test(String(x.service||""));
 async function mfLoad(){
   MF.rows=null; MF.err=""; renderBoard();
-  try{ const r=await apiJ("/api/ship/shipped?days=7");
+  try{ const r=await apiJ("/api/ship/shipped?days=1");
     MF.rows=(r.labels||[]).filter(x=>isMedia(x) && !x.voided && !x.is_return).map(x=>Object.assign(x,{scan:"checking", on:false}));
   }catch(e){ MF.err=errMsg(e); MF.rows=[]; }
   renderBoard();
@@ -14,7 +14,7 @@ async function mfLoad(){
 }
 function renderMediaFix(v){
   const c=el("div","card"); const head=el("div","order-head"); const hl=el("div");
-  hl.append(el("div","order-no","Fix Media Mail labels"), el("div","who","Labels from the last 7 days bought as USPS Media Mail (only allowed for books and media). Ones USPS hasn't scanned yet can be voided for a refund and shipped again with a proper service. Ones already scanned are on their way: they can't be voided."));
+  hl.append(el("div","order-no","Fix Media Mail labels"), el("div","who","Labels bought today as USPS Media Mail (only allowed for books and media). Ones USPS hasn't scanned yet can be voided for a refund and shipped again with a proper service. Ones already scanned are on their way: they can't be voided."));
   const bk=el("button","btn ghost sm","Back to Shipped"); bk.type="button"; bk.onclick=()=>{ BT.view="shipped"; renderBoard(); }; head.append(hl, bk); c.append(head);
   if(MF.err) c.append(el("div","err",MF.err));
   if(!MF.rows){ c.append(el("p","hint","Loading…")); v.append(c); return; }
