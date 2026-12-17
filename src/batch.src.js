@@ -28,7 +28,8 @@ function parseProfiles(txt){
     for(const part of m[2].split("+")){
       const q=part.match(/^\s*(?:(\d+)\s*[x×]\s+)?(.+?)\s*@\s*([\d.]+)\s*(oz|lb|lbs)?\s*$/i);
       if(!q){ bad=raw.trim(); break; }
-      const box=BOXES.find(b=>norm(b.name)===norm(q[2]));
+      // the box presets on this PC first; the built-in sizes if a preset was renamed or deleted
+      const box=BOXES.find(b=>norm(b.name)===norm(q[2])) || DEF_BOXES.find(b=>norm(b.name)===norm(q[2]));
       if(!box){ bad=raw.trim()+"  (no box preset called \""+q[2].trim()+"\")"; break; }
       const oz=+q[3]*(q[4]&&/^lb/i.test(q[4])?16:1);
       for(let i=0;i<(+q[1]||1);i++) pk.push({box:box.name, l:+box.l, w:+box.w, h:+box.h, oz});
