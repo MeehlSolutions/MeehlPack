@@ -731,6 +731,8 @@ async function shipping(req, env, url) {
       const tpl = Object.assign({ package_code: "package" }, (s.packages || [])[0] || {});
       const packages = pks.map(x => { const pk = Object.assign({}, tpl); pk.weight = { value: Math.round(+x.oz * 10) / 10, unit: "ounce" }; pk.dimensions = { unit: "inch", length: +x.l, width: +x.w, height: +x.h }; delete pk.package_id; delete pk.tracking_number; return pk; });
       const upd = Object.assign({}, s, { packages });
+      // a carrier left on the order (e.g. USPS from an old label) can refuse more than one box: clear it, the rate picks the carrier
+      if (packages.length > 1) { delete upd.carrier_id; delete upd.service_code; }
       for (const k of ["total_weight", "created_at", "modified_at", "_links"]) delete upd[k];
       if (b.ship_date) { const sd = shipDateOk(b.ship_date); if (!sd) return json({ error: "bad_ship_date", message: "Ship date must be today or up to 14 days out." }, 400); upd.ship_date = sd + "T12:00:00Z"; }
       const protect = await applyProtect(env, s, upd);
