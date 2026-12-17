@@ -165,7 +165,7 @@ function spEmail(x){
   const first=(x.name||"").split(" ")[0]||"there";
   const sub="Your Meehl Solutions order #"+x.order+" has shipped";
   const body="Hi "+first+",\n\nYour order #"+x.order+" is on its way. Tracking number: "+x.tracking+" ("+svcTxt(x.service)+").\n\nThanks,\nMeehl Solutions";
-  window.open("https://mail.google.com/mail/?view=cm&fs=1&to="+encodeURIComponent(x.email||"")+"&su="+encodeURIComponent(sub)+"&body="+encodeURIComponent(body),"_blank");
+  composeMail({title:"Tracking email · #"+x.order, to:x.email||"", subject:sub, text:body, order:String(x.order||""), kind:"shipped"});
 }
 function renderShipped(v){
   const c=el("div","card");
