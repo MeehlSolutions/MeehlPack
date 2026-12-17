@@ -77,11 +77,11 @@ async function anCatchUp(){
 }
 function anCompute(D){
   const ships=D.ships||{}; const L=D.labels||[];
-  const S={labels:0, voids:0, voidAmt:0, spend:0, ins:0, prod:0, charged:0, dom:{charged:0, cost:0, n:0}, intl:{cost:0,n:0}, free:{cost:0,n:0}, ret:{cost:0,n:0}, byDay:{}, carriers:{}, losses:[], orders:0};
+  const PK=D.pkg||{}; const S={pkg:0, pkgN:0, labels:0, voids:0, voidAmt:0, spend:0, ins:0, prod:0, charged:0, dom:{charged:0, cost:0, n:0}, intl:{cost:0,n:0}, free:{cost:0,n:0}, ret:{cost:0,n:0}, byDay:{}, carriers:{}, losses:[], orders:0};
   const bySid={};
   for(const x of L){
     if(x.v){ S.voids++; S.voidAmt+=x.c+x.ins; continue; }
-    const cost=(x.c||0)+(x.ins||0); S.labels++; S.spend+=cost; S.ins+=x.ins||0;
+    const cost=(x.c||0)+(x.ins||0); S.labels++; if(PK[x.id]){ S.pkg+=PK[x.id]; S.pkgN++; } S.spend+=cost; S.ins+=x.ins||0;
     const sh=x.sid?ships[x.sid]:null;
     const kind = x.ret ? "ret" : sh && sh.cc && sh.cc!=="US" ? "intl" : sh && (/^R\d/.test(String(sh.n)) || (sh.s===0 && sh.p===0)) ? "free" : "dom";
     if(kind!=="dom"){ S[kind].cost+=cost; S[kind].n++; }
@@ -149,7 +149,8 @@ function renderAnalytics(v){
     anTile("Domestic shipping profit", (pl<0?"−":"")+money2(Math.abs(pl)), S.dom.n+" orders: paid "+money2(S.dom.charged)+" − labels "+money2(S.dom.cost), pl<0?"bad":""),
     anTile("International labels", money2(S.intl.cost), S.intl.n+" labels (shipping invoiced separately)"),
     anTile("Reships, warranty, $0", money2(S.free.cost+S.ret.cost), (S.free.n+S.ret.n)+" labels incl. "+S.ret.n+" return labels"),
-    anTile("Voided (refunds)", money2(S.voidAmt), S.voids+" labels"));
+    anTile("Voided (refunds)", money2(S.voidAmt), S.voids+" labels"),
+    anTile("Packaging used", money2(S.pkg), S.pkgN?S.pkgN+" labels with costs set (Stock > Packaging)":"Set costs in Stock > Packaging"));
   c.append(tiles);
   c.append(el("div","qhead","Label spend per "+(f && (new Date(t)-new Date(f))/86400000>62?"week":"day")+" (hover a bar)"), anChart(S, f, t));
   // carriers
