@@ -1,6 +1,6 @@
 /* ---------- Phase 9: prefer UPS when close, Orders settings menu, Analytics tab ---------- */
 // ===== Prefer UPS =====
-const prefDefaults = () => ({preferUps:true, upsDollars:"1.00", upsPct:""});
+const prefDefaults = () => ({preferUps:true, upsDollars:"1.00", upsPct:"", upsSlower:"1"});
 pickRate=function(rates){
   if(!rates || !rates.length) return null;
   rates.forEach(r=>{ delete r.prefNote; });
@@ -9,7 +9,8 @@ pickRate=function(rates){
   const pool=(ok.length?ok:rates).slice().sort((a,b)=>a.amount-b.amount); const c=pool[0];
   const R=Object.assign(prefDefaults(), RULES);
   if(R.preferUps && famOf(c)!=="ups"){
-    const u=pool.find(r=>famOf(r)==="ups");
+    const sl=parseInt(R.upsSlower,10); const slowOk=r=>!(sl>=0) || !r.days || !c.days || r.days-c.days<=sl;
+    const u=pool.find(r=>famOf(r)==="ups" && slowOk(r));
     if(u){ const diff=u.amount-c.amount; const dl=parseFloat(R.upsDollars), pc=parseFloat(R.upsPct);
       if((dl>=0 && diff<=dl+1e-9) || (pc>0 && c.amount>0 && diff/c.amount*100<=pc+1e-9)){ u.prefNote="UPS preferred (+"+money2(diff)+")"; return u; } }
   }
@@ -25,12 +26,13 @@ openRules=function(){
   const num=(v,ph)=>{ const i=el("input","txt"); i.type="number"; i.min="0"; i.step="0.01"; i.value=v||""; i.placeholder=ph; i.style.cssText="max-width:110px;font:600 16px var(--f-mono)"; return i; };
   const ud=num(R.upsDollars,"$"), up=num(R.upsPct,"%");
   const pr=el("div","row"); pr.style.cssText="align-items:center;flex-wrap:wrap;gap:8px"; pr.append(el("span",null,"Within $"), ud, el("span",null,"or within"), up, el("span",null,"% of the cheapest"));
+  const us=num(R.upsSlower,"days"); us.step="1"; const pr2=el("div","row"); pr2.style.cssText="align-items:center;flex-wrap:wrap;gap:8px;margin-top:6px"; pr2.append(el("span",null,"…and arrives no more than"), us, el("span",null,"business day(s) later"));
   const so=el("select","bt-sel"); [["0","Today"],["1","Next business day (24 h)"],["2","2 business days out (48 h)"],["3","3 business days out"]].forEach(([v2,t])=>so.append(new Option(t,v2))); so.value=String(R.shipOffset||0); so.style.maxWidth="320px";
   const save=el("button","btn","Save"); save.type="button";
-  save.onclick=()=>{ RULES={maxDays:md.value.trim(), usps:cks.usps.checked, ups:cks.ups.checked, fedex:cks.fedex.checked, shipOffset:+so.value||0, preferUps:puc.checked, upsDollars:ud.value.trim(), upsPct:up.value.trim()};
+  save.onclick=()=>{ RULES={maxDays:md.value.trim(), usps:cks.usps.checked, ups:cks.ups.checked, fedex:cks.fedex.checked, shipOffset:+so.value||0, preferUps:puc.checked, upsDollars:ud.value.trim(), upsPct:up.value.trim(), upsSlower:us.value.trim()};
     if(typeof SHIPDATE!=="undefined") SHIPDATE.d=null; store.set("shipRules",JSON.stringify(RULES)); apiJ("/api/setting?k=rules",{value:RULES}).catch(()=>{}); close(); MC.toast("Shipping rules saved","ok"); if(mode==="batch") renderBoard(); };
   box.append(el("p","hint","The station picks the cheapest rate that fits these rules (or UPS when it's close, if ticked). You can still pick another rate by hand. PO Box addresses always get USPS only."),
-    lblEl("Arrives within (days)"), md, lblEl("Carriers allowed"), cw, lblEl("UPS preference"), pu, pr,
+    lblEl("Arrives within (days)"), md, lblEl("Carriers allowed"), cw, lblEl("UPS preference"), pu, pr, pr2,
     el("p","hint","Example: USPS $8.10 and UPS $8.90 with “within $1.00” picks UPS. Leave a box empty to skip that test."),
     lblEl("Default ship date for new labels"), so,
     el("p","hint","Weekends are skipped. You can still change the date on the Pack screen or in a batch before getting rates."), rowOf(save, cancelBtn(close)));
