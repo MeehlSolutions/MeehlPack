@@ -454,6 +454,8 @@ async function ssSend(env, method, path, body) {
   if (!r.ok) { const msg = b && (b.errors && b.errors.map(e => e.message).join("; ") || b.message) || text.slice(0, 300); const e = new Error(msg || ("ShipStation " + r.status)); e.status = r.status; throw e; }
   return b;
 }
+// Media Mail and Library Mail are only for books/media: never offer them
+const NO_SVC = /media[ _]?mail|library[ _]?mail/i;
 const money = a => (a && +a.amount) || 0;
 const amt = v => typeof v === "number" ? v : typeof v === "string" ? (+v || 0) : money(v);
 function shipSummary(s) {
@@ -701,7 +703,7 @@ async function shipping(req, env, url) {
       await ssSend(env, "PUT", "/shipments/" + b.shipment_id, upd);
       const r = await ssSend(env, "POST", "/rates", { shipment_id: b.shipment_id, rate_options: { carrier_ids: CARRIERS(env) } });
       const rr = (r.rate_response || r);
-      const rates = (rr.rates || []).filter(x => x.rate_id && x.validation_status !== "invalid")
+      const rates = (rr.rates || []).filter(x => x.rate_id && x.validation_status !== "invalid" && !NO_SVC.test(String(x.service_code || "") + " " + String(x.service_type || "")))
         .map(x => ({ rate_id: x.rate_id, carrier_id: x.carrier_id, carrier: x.carrier_friendly_name || x.carrier_code, service: x.service_type, service_code: x.service_code, days: x.delivery_days, est: x.estimated_delivery_date, amount: Math.round((money(x.shipping_amount) + money(x.insurance_amount) + money(x.confirmation_amount) + money(x.other_amount)) * 100) / 100 }))
         .sort((a, c) => a.amount - c.amount);
       const errors = (rr.errors || []).map(e => e.message).slice(0, 5);
@@ -727,7 +729,7 @@ async function shipping(req, env, url) {
       await ssSend(env, "PUT", "/shipments/" + b.shipment_id, upd);
       const r = await ssSend(env, "POST", "/rates", { shipment_id: b.shipment_id, rate_options: { carrier_ids: CARRIERS(env) } });
       const rr = (r.rate_response || r);
-      const rates = (rr.rates || []).filter(x => x.rate_id && x.validation_status !== "invalid")
+      const rates = (rr.rates || []).filter(x => x.rate_id && x.validation_status !== "invalid" && !NO_SVC.test(String(x.service_code || "") + " " + String(x.service_type || "")))
         .map(x => ({ rate_id: x.rate_id, carrier_id: x.carrier_id, carrier: x.carrier_friendly_name || x.carrier_code, service: x.service_type, service_code: x.service_code, days: x.delivery_days, est: x.estimated_delivery_date, amount: Math.round((money(x.shipping_amount) + money(x.insurance_amount) + money(x.confirmation_amount) + money(x.other_amount)) * 100) / 100 }))
         .sort((a, c) => a.amount - c.amount);
       const poBox = !!(s.ship_to && PO_BOX.test([s.ship_to.address_line1, s.ship_to.address_line2].join(" ")));
@@ -799,7 +801,7 @@ async function shipping(req, env, url) {
         packages: [Object.assign({ package_code: "package", weight: { value: Math.round(oz * 10) / 10, unit: "ounce" } }, +d.l && +d.w && +d.h ? { dimensions: { unit: "inch", length: +d.l, width: +d.w, height: +d.h } } : {})] };
       const r = await ssSend(env, "POST", "/rates", { shipment, rate_options: { carrier_ids: CARRIERS(env) } });
       const rr = (r.rate_response || r);
-      const rates = (rr.rates || []).filter(x => x.rate_id && x.validation_status !== "invalid")
+      const rates = (rr.rates || []).filter(x => x.rate_id && x.validation_status !== "invalid" && !NO_SVC.test(String(x.service_code || "") + " " + String(x.service_type || "")))
         .map(x => ({ rate_id: x.rate_id, carrier_id: x.carrier_id, carrier: x.carrier_friendly_name || x.carrier_code, service: x.service_type, service_code: x.service_code, days: x.delivery_days, amount: Math.round((money(x.shipping_amount) + money(x.insurance_amount) + money(x.confirmation_amount) + money(x.other_amount)) * 100) / 100 }))
         .sort((a, c) => a.amount - c.amount).slice(0, 8);
       return json({ rates, ret_shipment_id: r.shipment_id || rr.shipment_id || null, errors: (rr.errors || []).map(e => e.message).slice(0, 5) });
