@@ -306,7 +306,7 @@ async function addPackingSlip(doc, o){
 }
 
 /* ----- batch shipping ----- */
-function openBatch(orders){
+function openBatch(orders, pre){
   const rows=[], skip=[];
   for(const x of orders){ let i=batchInfo(x);
     if(!i.pk && i.loose){ const B=BOXES.find(b=>b.name===store.get("btLastBox"))||BOXES[0]||{name:"Box",l:12,w:9,h:6}; i={pk:[{box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:0}], setup:true}; }
@@ -314,6 +314,7 @@ function openBatch(orders){
     const k=typeof addrKey==="function"?addrKey(x):""; const host=k && k!=="|" && rows.find(r=>addrKey(r.x)===k);
     if(host){ host.also.push(x); host.pk=host.pk.concat(i.pk); continue; }  // same address: one shipment, every box on one label set
     rows.push({x, pk:i.pk, also:[], st:i.setup?"setup":"new", rate:null, rates:null, err:"", on:true}); }
+  if(typeof pre==="function") pre(rows);
   BT.rows=rows; BT.skip=skip; BT.err=""; BT.done=null; BT.view="batch"; renderBoard();
   feedback("idle", rows.some(r=>r.st==="setup")?"Pick a box and type the weight for orders marked “Set box”, then press Buy.":"Check the boxes and prices, then press Buy.");
   batchRates();

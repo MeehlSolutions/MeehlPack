@@ -35,14 +35,16 @@ function renderMediaFix(v){
     MF.busy=""; renderBoard(); MC.toast("Done. Now press “Ship these again” to buy proper labels.","ok"); };
   const rs=el("button","btn", "Ship "+voided.length+" again in a batch"); rs.type="button"; rs.disabled=!voided.length||!!MF.busy;
   rs.onclick=async()=>{ MF.busy="load"; renderBoard(); const xs=[]; const prev=new Map();
-    for(const x of voided){ if(!x.shipment_id) continue; try{ const r=await apiJ("/api/ship/get?id="+encodeURIComponent(x.shipment_id)); if(r.shipment){ xs.push(r.shipment); prev.set(r.shipment.shipment_id, x.pk||[]); } }catch(e){} }
+    // one order can have several voided labels (bought twice): load each order once, using its newest label's boxes
+    const seen=new Set();
+    for(const x of voided.slice().sort((a,b)=>String(b.created).localeCompare(String(a.created)))){ if(!x.shipment_id || seen.has(x.shipment_id)) continue; seen.add(x.shipment_id);
+      try{ const r=await apiJ("/api/ship/get?id="+encodeURIComponent(x.shipment_id)); if(r.shipment){ xs.push(r.shipment); prev.set(r.shipment.shipment_id, x.pk||[]); } }catch(e){} }
     MF.busy=""; if(!xs.length){ MC.toast("Couldn't load those orders from ShipStation","bad"); renderBoard(); return; }
     const notPending=xs.filter(s=>s.status && s.status!=="pending"); if(notPending.length) MC.toast(notPending.length+" order(s) aren't back in Awaiting Shipment yet. Give ShipStation a minute, then try again.","bad");
-    openBatch(xs.filter(s=>!s.status || s.status==="pending"));
-    // boxes the old labels used: same size and weight, so nobody has to re-weigh
-    for(const r of BT.rows||[]){ const pk=prev.get(r.x.shipment_id); if(r.st!=="setup" || !pk || !pk.length || !pk.every(p=>p.oz>0)) continue;
-      r.pk=pk.map(p=>{ const B=BOXES.find(b=>+b.l===+p.l && +b.w===+p.w && +b.h===+p.h)||BOXES[0]||{name:"Box"}; return {box:B.name, l:+p.l||+B.l, w:+p.w||+B.w, h:+p.h||+B.h, oz:Math.round(p.oz*10)/10}; }); r.st="new"; }
-    batchRates(); };
+    // boxes the old labels used: same size and weight, so nobody has to re-weigh (set before rating starts)
+    openBatch(xs.filter(s=>!s.status || s.status==="pending"), rows=>{ for(const r of rows){ if(r.st!=="setup") continue;
+      const pk=[r.x, ...r.also].flatMap(y=>prev.get(y.shipment_id)||[]); if(!pk.length || !pk.every(p=>p.oz>0)) continue;
+      r.pk=pk.map(p=>{ const B=BOXES.find(b=>+b.l===+p.l && +b.w===+p.w && +b.h===+p.h)||BOXES[0]||{name:"Box"}; return {box:B.name, l:+p.l||+B.l, w:+p.w||+B.w, h:+p.h||+B.h, oz:Math.round(p.oz*10)/10}; }); r.st="new"; } }); };
   const rf=el("button","btn ghost","Check again"); rf.type="button"; rf.disabled=!!MF.busy; rf.onclick=mfLoad;
   bar.append(vb, rs, rf); v.append(c, bar);
 }
