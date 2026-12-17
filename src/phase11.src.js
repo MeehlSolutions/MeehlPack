@@ -4,10 +4,10 @@ const isMedia = x => /media|library/i.test(String(x.service||""));
 async function mfLoad(){
   MF.rows=null; MF.err=""; renderBoard();
   try{ const r=await apiJ("/api/ship/shipped?days=1");
-    MF.rows=(r.labels||[]).filter(x=>isMedia(x) && !x.voided && !x.is_return).map(x=>Object.assign(x,{scan:"checking", on:false}));
+    MF.rows=(r.labels||[]).filter(x=>isMedia(x) && !x.is_return).map(x=>Object.assign(x,{scan:x.voided?"voided":"checking", on:false, voidOk:!!x.voided}));
   }catch(e){ MF.err=errMsg(e); MF.rows=[]; }
   renderBoard();
-  await pool(MF.rows, 4, async x=>{ try{ const t=await apiJ("/api/ship/track?id="+encodeURIComponent(x.label_id));
+  await pool(MF.rows.filter(x=>!x.voidOk), 4, async x=>{ try{ const t=await apiJ("/api/ship/track?id="+encodeURIComponent(x.label_id));
       const real=(t.events||[]).filter(e=>!/label (was )?created|pre-?shipment|shipping label|awaiting item|shipment information|electronically/i.test(e.desc||""));
       x.scan=real.length?"scanned":"not"; x.scanTxt=real.length?(real[0].desc||t.status):(t.status||"Label created, not scanned");
     }catch(e){ x.scan="unknown"; x.scanTxt=errMsg(e); } x.on=x.scan==="not"; renderBoard(); });
