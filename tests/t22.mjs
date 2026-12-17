@@ -55,7 +55,7 @@ await pg.route("**/*", async r=>{ const q=r.request(), u=q.url();
   if(!u.startsWith("http://t.local")) return r.fulfill({body:""});
   const res=await worker.fetch(new Request(u,{method:q.method(),headers:q.headers(),body:q.postData()||undefined}),env);
   r.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())}); });
-await pg.addInitScript(()=>{ localStorage.setItem("packPin","1234"); localStorage.setItem("boxPresets", JSON.stringify([{name:"Trickler box",l:12,w:12,h:6},{name:"FX-123 box",l:12,w:15,h:10},{name:"Kit box",l:8,w:8,h:6}])); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); window.print=()=>{ window.__printed=(window.__printed||0)+document.querySelectorAll("#mcPrint img").length; }; });
+await pg.addInitScript(()=>{ localStorage.setItem("packPin","1234"); if(!window.__noPackTab) localStorage.setItem("packTab","1"); localStorage.setItem("boxPresets", JSON.stringify([{name:"Trickler box",l:12,w:12,h:6},{name:"FX-123 box",l:12,w:15,h:10},{name:"Kit box",l:8,w:8,h:6}])); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); window.print=()=>{ window.__printed=(window.__printed||0)+document.querySelectorAll("#mcPrint img").length; }; });
 await pg.goto("http://t.local/"); await pg.waitForTimeout(1500);
 await pg.evaluate(()=>{ window.__pdfs=[]; MC.printShipPdf=async buf=>{ const d=await PDFLib.PDFDocument.load(buf); window.__pdfs.push(d.getPageCount()); }; });
 await pg.click("#tabBatch"); await pg.waitForTimeout(1200);

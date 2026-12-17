@@ -53,7 +53,7 @@ function gCell(k, x){
     if(typeof addrIssues==="function"){ const ai=addrIssues(x.ship_to, x.international); if(ai.length) t.append(el("span","tag "+(ai.some(a=>a.bad)?"bad":"warn"),"⚠ "+ai.map(a=>a.t).join("; "))); }
     if(typeof isLate==="function" && isLate(x)) t.append(el("span","tag bad","Late"));
     td.append(t); }
-  else if(k==="box"){ const info=batchInfo(x); td.append(el("span", info.pk?"bt-ok":"bt-sub", info.pk?"✓ "+pkTxt(info.pk):info.why)); }
+  else if(k==="box"){ const info=batchInfo(x); td.append(el("span", info.pk?"bt-ok":"bt-sub", info.pk?"✓ "+pkTxt(info.pk):info.loose?"Pick box in batch":info.why)); }
   else if(k==="weight"){ const w=gWeight(x); td.textContent=w?MC.fmtOz(w):""; }
   else if(k==="notes"){ td.textContent=x.notes||""; td.className+=" bt-note"; }
   else if(k==="email"){ td.textContent=st.email||""; }
@@ -129,8 +129,8 @@ function renderGrid(v){
   }
   function drawBar(){
     bar.textContent="";
-    const sel=selOrders(); const rdy=sel.filter(x=>batchInfo(x).pk);
-    bar.append(el("div","bt-count", sel.length? sel.length+" ticked · "+rdy.length+" batch-ready" : "Tick orders for pick lists, packing slips or a batch. Click a row to pack it."));
+    const sel=selOrders(); const rdy=sel.filter(x=>{ const i=batchInfo(x); return i.pk||i.loose; });
+    bar.append(el("div","bt-count", sel.length? sel.length+" ticked · "+rdy.length+" can batch" : "Tick orders for pick lists, packing slips or a batch. Click a row to pack it."));
     const mk=(t,fn,cls,dis)=>{ const b=el("button","btn "+(cls||"ghost"),t); b.type="button"; b.disabled=!!dis; if(dis) b.classList.add("off"); b.onclick=fn; bar.append(b); return b; };
     mk("Pick lists, 1 per order ("+sel.length+")", ()=>printPickEach(sel), "ghost", !sel.length);
     mk("Combined pick list", ()=>openPick(sel), "ghost", !sel.length);
@@ -190,7 +190,7 @@ function openDrawer(x){
     const acts=el("div","bt-pk");
     const slip=el("button","btn ghost sm","Packing slip"); slip.type="button"; slip.onclick=()=>{ const o=Q.list.find(y=>y.shipment_id===G.open); if(o) printSlips([o]); };
     const pk=el("button","btn ghost sm","Pick list"); pk.type="button"; pk.onclick=()=>{ const o=Q.list.find(y=>y.shipment_id===G.open); if(o) printPickEach([o]); };
-    const full=el("button","btn ghost sm","Open in Pack tab"); full.type="button"; full.onclick=()=>{ const sid=G.open; closeDrawer(true); setMode("pick"); };
+    const full=el("button","btn ghost sm","Open in Pack tab"); full.type="button"; full.title="open-pack"; full.onclick=()=>{ const sid=G.open; closeDrawer(true); setMode("pick"); };
     const cl=el("button","btn ghost sm","✕ Close (Esc)"); cl.type="button"; cl.onclick=()=>closeDrawer();
     acts.append(slip, pk, full, cl); h.append(t, acts); d.append(h);
     const body=el("div","g-db"); d.append(body);

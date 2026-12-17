@@ -1,0 +1,10 @@
+import { createRequire } from "module"; const require=createRequire("/node-tools/node_modules/");
+const { chromium } = require("playwright");
+const worker=(await import("/mnt/project-files/pack-station/_worker.js?v="+Date.now())).default;
+const b=await chromium.launch(); const pg=await b.newPage({viewport:{width:390,height:700}});
+await pg.route("**/*", async r=>{ const u=r.request().url(); if(!u.startsWith("http://t.local")) return r.fulfill({body:""});
+ const res=await worker.fetch(new Request(u),{PACK_PIN:"1"}); r.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())}); });
+await pg.goto("http://t.local/"); await pg.waitForTimeout(500);
+await pg.screenshot({path:"/tmp/recv/pack.png",clip:{x:0,y:0,width:390,height:120}});
+await pg.click("#tabRecv"); await pg.waitForTimeout(500); console.log(pg.url(), await pg.getAttribute("#find","placeholder"));
+await b.close();

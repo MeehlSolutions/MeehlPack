@@ -53,7 +53,7 @@ await pg.route("**/*", async r=>{ const q=r.request(), u=q.url();
   if(!u.startsWith("http://t.local")) return r.fulfill({body:""});
   const res=await worker.fetch(new Request(u,{method:q.method(),headers:q.headers(),body:q.postData()||undefined}),env);
   r.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())}); });
-await pg.addInitScript(()=>{ localStorage.setItem("packPin","1234"); localStorage.setItem("gridOld","1"); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); });
+await pg.addInitScript(()=>{ localStorage.setItem("packPin","1234"); if(!window.__noPackTab) localStorage.setItem("packTab","1"); localStorage.setItem("gridOld","1"); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); });
 await pg.goto("http://t.local/"); await pg.waitForTimeout(1200);
 await pg.evaluate(()=>{ window.__pdfs=[]; MC.printShipPdf=async buf=>{ window.__pdfs.push(Array.from(new Uint8Array(buf))); }; });
 await pg.click("#tabBatch"); await pg.waitForTimeout(800);
@@ -74,7 +74,7 @@ let pdfs=await pg.evaluate(()=>window.__pdfs); fs.writeFileSync("/tmp/recv/pick.
 await pg.click("text=Back to orders"); await pg.waitForTimeout(200);
 await pg.click(".bt-bar >> text=Ship batch"); await pg.waitForTimeout(2500);
 console.log("batch:", await pg.$$eval(".bt-b .bt-row:not(.bt-h)", rs=>rs.map(r=>r.innerText.replace(/\s+/g," "))));
-console.log("skip:", await pg.textContent(".bt-skip"));
+console.log("skip:", ((await pg.$(".bt-skip"))?await pg.textContent(".bt-skip"):"(none)"));
 console.log("bar:", await pg.textContent(".bt-bar"));
 await pg.screenshot({path:"/tmp/recv/b3.png", fullPage:true});
 await pg.click(".btn.buy"); await pg.waitForTimeout(4000);

@@ -308,12 +308,14 @@ async function addPackingSlip(doc, o){
 /* ----- batch shipping ----- */
 function openBatch(orders){
   const rows=[], skip=[];
-  for(const x of orders){ const i=batchInfo(x); if(!i.pk){ skip.push({x, why:i.why}); continue; }
+  for(const x of orders){ let i=batchInfo(x);
+    if(!i.pk && i.loose){ const B=BOXES.find(b=>b.name===store.get("btLastBox"))||BOXES[0]||{name:"Box",l:12,w:9,h:6}; i={pk:[{box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:0}], setup:true}; }
+    if(!i.pk){ skip.push({x, why:i.why}); continue; }
     const k=typeof addrKey==="function"?addrKey(x):""; const host=k && k!=="|" && rows.find(r=>addrKey(r.x)===k);
     if(host){ host.also.push(x); host.pk=host.pk.concat(i.pk); continue; }  // same address: one shipment, every box on one label set
-    rows.push({x, pk:i.pk, also:[], st:"new", rate:null, rates:null, err:"", on:true}); }
+    rows.push({x, pk:i.pk, also:[], st:i.setup?"setup":"new", rate:null, rates:null, err:"", on:true}); }
   BT.rows=rows; BT.skip=skip; BT.err=""; BT.done=null; BT.view="batch"; renderBoard();
-  feedback("idle","Check the boxes and prices, then press Buy.");
+  feedback("idle", rows.some(r=>r.st==="setup")?"Pick a box and type the weight for orders marked “Set box”, then press Buy.":"Check the boxes and prices, then press Buy.");
   batchRates();
 }
 async function pool(items, n, fn){ let i=0; await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{ while(i<items.length){ const it=items[i++]; await fn(it); } })); }
@@ -325,9 +327,11 @@ async function rateRow(r){
   }catch(e){ r.st="error"; r.err=errMsg(e); }
   renderBoard();
 }
+const pkReady = r => r.pk.length>0 && r.pk.every(b=>b.oz>0);
+function pkChanged(r){ if(pkReady(r)){ r.st="new"; r.rate=null; if(!BT.busy) rateRow(r); else renderBoard(); } else { r.st="setup"; r.rate=null; renderBoard(); } }
 async function batchRates(){
   if(BT.busy) return; BT.busy="rates"; renderBoard();
-  await pool(BT.rows.filter(r=>r.on && r.st!=="bought"), 3, rateRow);
+  await pool(BT.rows.filter(r=>r.on && r.st!=="bought" && pkReady(r)), 3, rateRow);
   BT.busy=""; renderBoard(); beep(BT.rows.some(r=>r.rate));
 }
 async function batchBuy(){
@@ -394,10 +398,20 @@ async function batchVoid(rec, o){
 }
 function renderBatch(v){
   const c=el("div","card"); v.append(c);
-  const head=el("div","order-head"); const l=el("div"); l.append(el("div","order-no","Batch ship"), el("div","who","Cheapest rate for each order, using its pre-boxed sizes and weights. Nothing is bought until you press Buy."));
+  const head=el("div","order-head"); const l=el("div"); l.append(el("div","order-no","Batch ship"), el("div","who","Cheapest rate for each order. Pre-boxed products fill in their box and weight; for anything else pick the box and type the weight (or use the scale). Nothing is bought until you press Buy."));
   c.append(head); head.append(l);
   const active=BT.rows.filter(r=>r.on && r.st!=="bought");
   const rated=active.filter(r=>r.st==="rated" && r.rate); const total=rated.reduce((a,r)=>a+r.rate.amount,0);
+  const need=BT.rows.filter(r=>r.on && r.st==="setup");
+  { const ap=el("div","bt-apply"); const bs=el("select","bt-sel sm"); BOXES.forEach(B=>bs.append(new Option(B.name+" ("+dimTxt(B)+")",B.name))); bs.value=store.get("btLastBox")||(BOXES[0]&&BOXES[0].name)||"";
+    const oz=el("input","bt-oz"); oz.type="number"; oz.min="0.1"; oz.step="0.1"; oz.placeholder="oz"; oz.setAttribute("aria-label","Weight in ounces for all");
+    const sc=MC.scale.dev?el("button","btn ghost sm","⚖ Scale"):null; if(sc){ sc.type="button"; sc.onclick=()=>{ if(MC.scale.oz>0) oz.value=String(Math.round(MC.scale.oz*10)/10); }; }
+    const go=el("button","btn sm",need.length?"Apply to "+need.length+" order"+(need.length===1?"":"s")+" that need a box":"Apply to all ticked orders"); go.type="button"; go.disabled=!!BT.busy;
+    go.onclick=()=>{ const n=+oz.value; const B=BOXES.find(b=>b.name===bs.value); if(!B) return; if(!(n>0)){ MC.toast("Type the weight first","bad"); oz.focus(); return; } store.set("btLastBox",B.name);
+      const list=need.length?need:BT.rows.filter(r=>r.on && r.st!=="bought"); list.forEach(r=>{ r.pk=[{box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:n}]; r.st="new"; r.rate=null; }); batchRates(); };
+    ap.append(el("b",null,"Same box for many:"), bs, oz, el("span","bt-sub","oz"), ...(sc?[sc]:[]), go);
+    if(need.length) ap.append(el("span","tag warn",need.length+" need a box and weight"));
+    c.append(ap); }
   const t=el("div","bt-table bt-b"); c.append(t);
   const hdr=el("div","bt-row bt-h"); hdr.append(el("span"),el("span",null,"Order"),el("span",null,"Boxes"),el("span",null,"Rate (cheapest within your rules)"),el("span",null,"Price"),el("span",null,"")); t.append(hdr);
   for(const r of BT.rows){
@@ -410,12 +424,17 @@ function renderBatch(v){
     const bx=el("div","bt-boxes");
     r.pk.forEach((b,i)=>{ const line=el("div","bt-pkg");
       const sel=el("select","bt-sel sm"); BOXES.forEach(B=>sel.append(new Option(B.name+" ("+dimTxt(B)+")",B.name))); sel.value=b.box; sel.disabled=r.st==="bought"||!!BT.busy;
-      sel.onchange=()=>{ const B=BOXES.find(B=>B.name===sel.value); Object.assign(b,{box:B.name,l:+B.l,w:+B.w,h:+B.h}); r.st="new"; r.rate=null; renderBoard(); };
-      const oz=el("input","bt-oz"); oz.type="number"; oz.min="0.1"; oz.step="0.1"; oz.value=String(b.oz); oz.disabled=sel.disabled; oz.setAttribute("aria-label","Weight in ounces");
-      oz.onchange=()=>{ const n=+oz.value; if(n>0){ b.oz=n; r.st="new"; r.rate=null; renderBoard(); } };
-      line.append(sel, oz, el("span","bt-sub","oz")); bx.append(line); });
+      sel.onchange=()=>{ const B=BOXES.find(B=>B.name===sel.value); Object.assign(b,{box:B.name,l:+B.l,w:+B.w,h:+B.h}); store.set("btLastBox",B.name); pkChanged(r); };
+      const oz=el("input","bt-oz"+(b.oz>0?"":" need")); oz.type="number"; oz.min="0.1"; oz.step="0.1"; oz.value=b.oz>0?String(b.oz):""; oz.placeholder="oz"; oz.disabled=sel.disabled; oz.setAttribute("aria-label","Weight in ounces");
+      oz.onchange=()=>{ const n=+oz.value; if(n>0){ b.oz=n; pkChanged(r); } };
+      line.append(sel, oz, el("span","bt-sub","oz"));
+      if(!sel.disabled && MC.scale.dev){ const sc=el("button","btn ghost sm","⚖"); sc.type="button"; sc.title="Use the scale's weight"; sc.onclick=()=>{ if(MC.scale.oz>0){ b.oz=Math.round(MC.scale.oz*10)/10; pkChanged(r); } else MC.toast("Put the box on the scale","bad"); }; line.append(sc); }
+      if(!sel.disabled && r.pk.length>1){ const rm=el("button","btn ghost sm","✕"); rm.type="button"; rm.title="Remove this box"; rm.onclick=()=>{ r.pk.splice(i,1); pkChanged(r); }; line.append(rm); }
+      bx.append(line); });
+    if(r.st!=="bought" && !BT.busy && r.pk.length<10){ const ad=el("button","btn ghost sm","+ Box"); ad.type="button"; ad.title="This order ships in more than one box"; ad.onclick=()=>{ const B=BOXES.find(b=>b.name===(r.pk[r.pk.length-1]||{}).box)||BOXES[0]; r.pk.push({box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:0}); pkChanged(r); }; bx.append(ad); }
     const rt=el("div");
-    if(r.st==="rating") rt.append(el("span","bt-sub","Getting rates…"));
+    if(r.st==="setup") rt.append(el("span","tag warn","Set box"), el("div","bt-sub","Pick the box and type the weight. Rates come right after."));
+    else if(r.st==="rating") rt.append(el("span","bt-sub","Getting rates…"));
     else if(r.st==="buying") rt.append(el("span","bt-sub","Buying…"));
     else if(r.st==="bought") rt.append(el("div","bt-ok","✓ Label bought"), el("div","bt-sub",(r.label.tracking||"")+" · "+svcTxt(r.label.service)));
     else if(r.rate){ rt.append(el("div",null,rlabel(r.rate))); { const ar=arriveTxt(r.rate); if(ar) rt.append(el("div","bt-arrive",ar)); } rt.append(el("div","bt-sub",(r.rate.days?r.rate.days+" day"+(r.rate.days===1?"":"s"):"")+(r.x.requested?" · customer picked "+r.x.requested:"")));
@@ -424,7 +443,7 @@ function renderBatch(v){
     if(r.err) rt.append(el("div","err sm",r.err));
     const pr=el("div","bt-price", r.st==="bought"?money2(r.label.cost):r.rate?money2(r.rate.amount):"–");
     const ac=el("div");
-    if(r.st!=="bought" && !BT.busy && (r.st==="error"||r.st==="new")){ const b=el("button","btn ghost sm","Rate"); b.type="button"; b.onclick=()=>rateRow(r); ac.append(b); }
+    if(r.st!=="bought" && !BT.busy && (r.st==="error"||r.st==="new") && pkReady(r)){ const b=el("button","btn ghost sm","Rate"); b.type="button"; b.onclick=()=>rateRow(r); ac.append(b); }
     row.append(cb,no,bx,rt,pr,ac); t.append(row);
   }
   if(BT.skip.length){ c.append(el("div","qhead","Not in this batch ("+BT.skip.length+")")); const s=el("div","bt-skip"); BT.skip.forEach(k=>s.append(el("div",null,"#"+k.x.number+" "+((k.x.ship_to&&k.x.ship_to.name)||"")+": "+k.why))); c.append(s); }
@@ -432,7 +451,7 @@ function renderBatch(v){
   const bar=el("div","bt-bar"); v.append(bar);
   bar.append(el("div","bt-count", BT.busy==="rates"?"Getting rates…":BT.busy==="buy"?"Buying labels… keep this page open":BT.busy==="print"?"Printing…":rated.length+" ready · total "+money2(total)));
   const sl=el("label","bt-chk"); const sc=el("input"); sc.type="checkbox"; sc.checked=BT.slips; sc.onchange=()=>{ BT.slips=sc.checked; store.set("btSlips",sc.checked?"1":"0"); }; sl.append(sc, el("span",null,"Packing slips")); bar.append(sl);
-  const ra=el("button","btn ghost","Get rates again"); ra.type="button"; ra.disabled=!!BT.busy||!active.length; ra.onclick=()=>{ active.forEach(r=>{ if(r.st!=="buying") r.st="new"; }); batchRates(); }; bar.append(ra);
+  const ra=el("button","btn ghost","Get rates again"); ra.type="button"; ra.disabled=!!BT.busy||!active.length; ra.onclick=()=>{ active.forEach(r=>{ if(r.st!=="buying" && pkReady(r)) r.st="new"; }); batchRates(); }; bar.append(ra);
   const buy=el("button","btn buy", BT.busy==="buy"?"Buying…":"Buy "+rated.length+" label"+(rated.length===1?"":"s")+" for "+money2(total)); buy.type="button";
   buy.disabled=!!BT.busy || !rated.length || active.some(r=>r.st==="rating"); if(buy.disabled) buy.classList.add("off"); buy.onclick=batchBuy; bar.append(buy);
   const bk=el("button","btn ghost","Back to orders"); bk.type="button"; bk.disabled=BT.busy==="buy"; bk.onclick=()=>{ BT.view="list"; renderBoard(); }; bar.append(bk);

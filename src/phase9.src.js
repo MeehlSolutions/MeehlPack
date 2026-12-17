@@ -206,3 +206,13 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabAnalytics"); if(e) e.setAttr
   ".an-ax{display:flex;justify-content:space-between;font:500 11.5px var(--f-mono);color:var(--muted)}"+
   "@media (max-width:900px){.an-t .bt-row,.an-l .bt-row{grid-template-columns:1fr 1fr 1fr}}";
   document.head.append(s); })();
+
+// ===== Pack tab hidden (Orders + side panel replace it); localStorage packTab=1 brings it back =====
+(function(){
+  const st=document.createElement("style"); st.textContent=".bt-apply{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0;padding:10px;border:1px dashed var(--line);border-radius:10px}.bt-oz.need{outline:2px solid var(--warn)}.bt-boxes .btn.sm{min-height:30px;padding:4px 8px}"; document.head.append(st);
+  if(store.get("packTab")==="1") return;
+  const tp=$("tabPick"); if(tp) tp.style.display="none";
+  document.body.classList.add("nopack");
+  const s2=document.createElement("style"); s2.textContent="body.nopack .g-drawer .g-dh button[title=open-pack]{display:none}"; document.head.append(s2);
+  setTimeout(()=>{ if(mode==="pick" && (!order || order.example)){ BT.view="list"; $("tabBatch").click(); } }, 0);
+})();
