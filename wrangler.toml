@@ -1,0 +1,14 @@
+# Cloudflare Worker "meehl-pack". Deploy: `npx wrangler deploy` (or Cloudflare Workers Builds connected to this repo).
+# Secrets (PACK_PIN, SHIPSTATION_API_KEY, SQUARESPACE_API_KEY, QZ_*) live in Cloudflare only and are kept on deploy.
+name = "meehl-pack"
+main = "dist/_worker.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+keep_vars = true
+
+[[kv_namespaces]]
+binding = "PACK_KV"
+id = "4e5f2ee158bf45f58e6a1a56e19d1430"
+
+[triggers]
+crons = ["*/2 * * * *"]

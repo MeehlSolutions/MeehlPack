@@ -26,3 +26,8 @@ The worker needs these secrets, which are set in Cloudflare and never in this re
 Binding: `PACK_KV`. Cron: `*/2 * * * *`, which runs the Botnia backorder sweep.
 
 See `SETUP.md` for printer and QZ Tray setup.
+
+## Deploy from GitHub (recommended)
+In Cloudflare, go to Workers & Pages, then meehl-pack, then Settings, then Build. Choose Connect, pick this repo and branch `main`, and leave the build command empty. The deploy command is `npx wrangler deploy`. From then on, every push to `main` deploys `dist/_worker.js` using `wrangler.toml`, which sets the KV binding and the cron. Secrets stay in Cloudflare.
+
+From a PC with Node.js installed: `npx wrangler login` and then `npx wrangler deploy` in this folder.
