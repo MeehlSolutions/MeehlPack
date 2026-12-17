@@ -6,7 +6,9 @@ pickRate=function(rates){
   rates.forEach(r=>{ delete r.prefNote; });
   const md=parseInt(RULES.maxDays,10);
   const ok=rates.filter(r=>RULES[famOf(r)]!==false && (!(md>0) || !r.days || r.days<=md));
-  const pool=(ok.length?ok:rates).slice().sort((a,b)=>a.amount-b.amount); const c=pool[0];
+  const pool=(ok.length?ok:rates).slice().sort((a,b)=>a.amount-b.amount); let c=pool[0];
+  // pennies apart: take the one that arrives days sooner (e.g. UPS Ground Saver 12 days vs Ground Advantage 5 days for 1¢)
+  if(c.days){ const f=pool.filter(r=>r.days && r.amount-c.amount<=0.25+1e-9 && c.days-r.days>=2).sort((a,b)=>a.days-b.days||a.amount-b.amount)[0]; if(f){ if(f.amount>c.amount) f.prefNote="Faster for +"+money2(f.amount-c.amount); c=f; } }
   const R=Object.assign(prefDefaults(), RULES);
   if(R.preferUps && famOf(c)!=="ups"){
     const sl=parseInt(R.upsSlower,10); const slowOk=r=>!(sl>=0) || !r.days || !c.days || r.days-c.days<=sl;

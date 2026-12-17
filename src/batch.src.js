@@ -314,7 +314,8 @@ function openBatch(orders, pre){
     if(!i.pk && i.loose){ const B=BOXES.find(b=>b.name===store.get("btLastBox"))||BOXES[0]||{name:"Box",l:12,w:9,h:6}; i={pk:[{box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:0}], setup:true}; }
     if(!i.pk){ skip.push({x, why:i.why}); continue; }
     const k=typeof addrKey==="function"?addrKey(x):""; const host=k && k!=="|" && rows.find(r=>addrKey(r.x)===k);
-    if(host){ host.also.push(x); host.pk=host.pk.concat(i.pk); continue; }  // same address: one shipment, every box on one label set
+    // same address: one label for both, but only when it all fits one box (ShipStation keeps just one box per label here)
+    if(host && host.pk.length+i.pk.length===1){ host.also.push(x); host.pk=host.pk.concat(i.pk); continue; }
     rows.push({x, pk:i.pk, also:[], st:i.setup?"setup":"new", rate:null, rates:null, err:"", on:true}); }
   if(typeof pre==="function") pre(rows);
   BT.rows=rows; BT.skip=skip; BT.err=""; BT.done=null; BT.view="batch"; renderBoard();
