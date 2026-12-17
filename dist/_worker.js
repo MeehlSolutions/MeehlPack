@@ -99,8 +99,9 @@ async function lookup(req, env, url) {
   if (!code) return json({ error: "no_code" }, 400);
   try {
     // Order number (or packing-slip barcode)
-    if (/^#?\d{3,7}$/.test(code)) {
-      const n = code.replace(/\D/g, "");
+    // also manual orders (M1217141809) and reships (R4203-1217)
+    if (/^#?\d{3,7}$/.test(code) || /^#?[MR]\d[\d-]{3,15}$/i.test(code)) {
+      const n = /^#?\d+$/.test(code) ? code.replace(/\D/g, "") : code.replace(/^#/, "").toUpperCase();
       const r = await ss(env, "/shipments?shipment_number=" + encodeURIComponent(n) + "&page_size=25");
       const list = live(r.shipments).filter(s => String(s.shipment_number) === n);
       if (!list.length) return json({ error: "not_found", kind: "order", code: n }, 404);
