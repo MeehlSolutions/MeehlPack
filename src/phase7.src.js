@@ -30,7 +30,7 @@ function gAgeOk(x){ const k=G.age; if(!k) return true; const h=ageH(x);
   if(k==="today") return (x.order_date||x.created||"").slice(0,10)>=todayYmd() || h<24;
   if(k==="week") return h>=24*7; return true; }
 function gList(){
-  const base=boardList().filter(gAgeOk); const c=GCOLS[G.sortK]; if(!c) return base;
+  const base=boardList().filter(gAgeOk).filter(x=>!(G.hideBO && orderStock(x)==="back")); const c=GCOLS[G.sortK]; if(!c) return base;
   const d=G.sortDir; return base.slice().sort((a,b)=>{ const A=c.sort(a), B=c.sort(b); return (A<B?-1:A>B?1:0)*d || ageH(b)-ageH(a); });
 }
 function gCell(k, x){
@@ -65,6 +65,16 @@ function renderGrid(v){
   v.classList.add("g-wrap"); const hadFocus=document.activeElement && document.activeElement.id==="gSearch";
   const c=el("div","card g-card"); v.append(c);
   if(!PIN){ const u=el("button","btn","Unlock with the PIN"); u.onclick=()=>askPin().then(()=>{ loadQueue(); loadStock(); loadProfiles(); }); c.append(u); return; }
+  // ---- sub tabs: open orders | shipped batches ----
+  G.sub=G.sub||"open";
+  const subs=el("div","g-subs");
+  [["open","Open orders"+(Q.list.length?" ("+Q.list.length+")":"")],["batches","Batches"+(BT.batches.length?" ("+BT.batches.length+")":"")]].forEach(([k,t])=>{ const b=el("button","btn sm "+(G.sub===k?"":"ghost"),t); b.type="button"; b.onclick=()=>{ G.sub=k; renderBoard(); }; subs.append(b); });
+  c.append(subs);
+  if(G.sub==="batches"){
+    if(!BT.batches.length) c.append(el("p","hint","No batches yet. Batches you ship from Open orders show up here, with reprint, void and return labels."));
+    else { const w=el("div"); w.style.cssText="display:grid;gap:10px;margin-top:10px"; BT.batches.forEach(b=>w.append(batchCard(b,false))); c.append(w); }
+    return;
+  }
   // ---- toolbar ----
   const tb=el("div","g-tools");
   const s=el("input","txt g-search"); s.placeholder="Search name, order #, SKU, product"; s.value=BT.q; s.id="gSearch";
@@ -80,7 +90,8 @@ function renderGrid(v){
   const only=el("label","bt-chk"); const oc=el("input"); oc.type="checkbox"; oc.checked=BT.only; oc.onchange=()=>{ BT.only=oc.checked; draw(); }; only.append(oc, el("span",null,"Batch-ready only"));
   const colsB=el("button","btn ghost sm","Columns"); colsB.type="button"; colsB.onclick=openColumns;
   const rf=el("button","btn ghost sm",Q.loading?"Loading…":"Refresh"); rf.type="button"; rf.onclick=()=>loadQueue();
-  tb.append(only, el("span","g-sp"), colsB, rf);
+  const hb=el("label","bt-chk"); const hc=el("input"); hc.type="checkbox"; hc.checked=!!G.hideBO; hc.onchange=()=>{ G.hideBO=hc.checked; store.set("gridHideBO",hc.checked?"1":""); draw(); }; hb.append(hc, el("span",null,"Hide backorders"));
+  tb.append(only, hb, el("span","g-sp"), colsB, rf);
   c.append(tb);
   const more=el("div","bt-quick g-more"); more.append(el("span","bt-sub","More:"));
   const pf=el("button","btn ghost sm","Pre-boxed products…"); pf.type="button"; pf.onclick=openProfiles; more.append(pf);
@@ -90,7 +101,6 @@ function renderGrid(v){
   const count=el("div","g-count"); c.append(count);
   const scroller=el("div","g-scroll"); c.append(scroller);
   const bar=el("div","bt-bar g-bar"); v.append(bar);
-  if(BT.batches.length) v.append(recentBatches());
   function header(list){
     const h=el("div","g-row g-h"); h.style.gridTemplateColumns=gTemplate();
     const ha=el("input"); ha.type="checkbox"; ha.setAttribute("aria-label","Tick all shown"); const selectable=list.filter(x=>!x.hold);
@@ -251,3 +261,6 @@ setMode=function(m){ if(G.inLoad && m==="pick") return; if(G.open) closeDrawer(m
   "body.drawer-on #batchView .g-card,body.drawer-on #batchView .g-bar{margin-right:min(620px,48vw)}"+
   "@media (prefers-reduced-motion:reduce){.g-drawer{transition:none}}";
   document.head.append(s); })();
+
+G.hideBO=store.get("gridHideBO")==="1";
+(function(){ const st=document.createElement("style"); st.textContent="body.wide main{max-width:none!important;padding-left:18px;padding-right:18px} body.wide .top-in, body.wide .dock-in{max-width:none} .g-subs{display:flex;gap:8px;margin-bottom:10px}"; document.head.append(st); })();
