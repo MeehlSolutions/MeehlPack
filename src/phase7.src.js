@@ -136,6 +136,7 @@ function renderGrid(v){
     mk("Combined pick list", ()=>openPick(sel), "ghost", !sel.length);
     mk("Packing slips ("+sel.length+")", ()=>printSlips(sel), "ghost", !sel.length);
     mk("Ship batch ("+rdy.length+")", ()=>openBatch(sel), "", !rdy.length);
+    if(typeof boMarkBtn==="function") boMarkBtn(sel, mk, draw);
     if(sel.length) mk("Clear", ()=>{ BT.sel.clear(); draw(); }, "ghost sm");
   }
   draw();

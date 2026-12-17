@@ -72,11 +72,11 @@ function boText(first, number, items, eta){
 }
 function boItems(x){
   let rows=[]; try{ rows=applyPrepacks(buildRows((x.items||[]).map(i=>({sku:i.sku, qty:i.qty, name:i.name})))); }catch(e){}
-  return rows.filter(r=>!r.np && !r.pack && (r.any||[]).some(k=>stockKind(k)==="back")).map(r=>({key:r.any[0]||r.key, name:rowName(r)+(r.need>1?" (× "+r.need+")":"")}));
+  const bk=rows.filter(r=>!r.np && !r.pack && (r.any||[]).some(k=>stockKind(k)==="back")); return (bk.length||!boMarked(x)?bk:rows.filter(r=>!r.np)).map(r=>({key:r.any[0]||r.key, name:rowName(r)+(r.need>1?" (× "+r.need+")":"")}));
 }
 function boRows(){
   const out=[];
-  for(const x of Q.list){ const nt=NOTICES[String(x.number)]||[]; const back=STK.size?orderStock(x)==="back":false;
+  for(const x of Q.list){ const nt=NOTICES[String(x.number)]||[]; const back=boMarked(x)||(STK.size?orderStock(x)==="back":false);
     if(!back && !nt.length) continue;
     const last=nt.length?nt[nt.length-1]:null; const eta=last&&last.eta||"";
     const days=Math.floor((Date.now()-new Date(x.order_date||x.created))/86400000);
@@ -121,7 +121,7 @@ function renderBackorders(v){
   if(!list.length){ c.append(el("p","hint", all.length?"Nothing matches.":"No open orders are waiting on backorder items. 🎉")); v.append(c); return; }
   const t=el("div","bt-table bo-t"); const h=el("div","bt-row bt-h"); ["Order","Customer","Backorder items","Waiting","Customer told","ETA",""].forEach(s=>h.append(el("span",null,s))); t.append(h);
   for(const r of list){ const x=r.x; const row=el("div","bt-row"); row.style.cursor="default";
-    const o=el("div"); o.append(el("b",null,"#"+x.number)); if(!r.back) o.append(el("div","bt-sub","no backorder item now"));
+    const o=el("div"); o.append(el("b",null,"#"+x.number)); if(boMarked(x)){ const d=el("div"); d.append(el("span","tag bad","Marked")); o.append(d); } else if(!r.back) o.append(el("div","bt-sub","no backorder item now"));
     const cu=el("div"); cu.append(el("div",null,(x.ship_to&&x.ship_to.name)||""), el("div","bt-sub",(x.ship_to&&x.ship_to.email)||"no email"));
     const it=el("div"); (r.items.length?r.items:[{name:"–"}]).forEach(i=>it.append(el("div",null,i.name)));
     const tl=el("div");
@@ -133,6 +133,7 @@ function renderBackorders(v){
     const em=el("button","btn sm"+(r.nt.length&&!r.etaPast?" ghost":""), r.nt.length?"Email update":"Email customer"); em.type="button"; em.onclick=()=>boEmail(r);
     const op=el("button","btn ghost sm","Open order"); op.type="button"; op.onclick=()=>{ if(typeof openDrawer==="function"){ BT.view="list"; renderBoard(); openDrawer(x); } else spOpen(x.number); };
     acts.append(em, op);
+    if(boMarked(x)){ const um=el("button","btn ghost sm","Unmark"); um.type="button"; um.title="Remove the backorder mark (e.g. the part arrived)"; um.onclick=()=>boSetMark([x.number], false); acts.append(um); }
     row.append(o, cu, it, el("span","bt-age"+(r.days>14?" late":""), r.days+" days"), tl, et, acts); t.append(row); }
   c.append(t); v.append(c);
 }
@@ -172,3 +173,34 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabBackorders"); if(e) e.setAtt
   "@media (max-width:900px){.bo-t .bt-row{grid-template-columns:1fr 1fr}}";
   document.head.append(s); })();
 setTimeout(mailCheck, 1500);
+
+// ===== Mark backordered (station flag, KV "bomarks") =====
+let BOM={};
+function loadBoMarks(){ if(!PIN) return Promise.resolve(); return apiJ("/api/bomark").then(r=>{ BOM=r.marks||{}; if(mode==="batch") renderBoard(); renderQueue(); }).catch(()=>{}); }
+function boMarked(x){ return !!BOM[String(x&&x.number)]; }
+async function boSetMark(nums, on){
+  try{ const r=await apiJ("/api/bomark",{orders:nums.map(String), on, who:MC.cfg.who||""}); BOM=r.marks||{};
+    MC.toast(on?(nums.length===1?"#"+nums[0]:nums.length+" orders")+" marked backordered. Email "+(nums.length===1?"the customer":"them")+" from the Backorders tab.":"Backorder mark removed","ok");
+  }catch(e){ MC.toast(errMsg(e),"bad"); }
+  if(mode==="batch") renderBoard(); renderQueue(); if(order) renderOrder();
+}
+// a marked order counts as a backorder everywhere: status filter, chips, batch (excluded), Backorders tab
+const _orderStock8=orderStock;
+orderStock=function(x){ return boMarked(x) ? "back" : _orderStock8(x); };
+const _batchInfo8=batchInfo;
+batchInfo=function(x){ if(boMarked(x) && (!x.status || x.status==="pending")) return {why:"Marked backordered"}; return _batchInfo8(x); };
+const _gCell8=gCell;
+gCell=function(k, x){ const td=_gCell8(k, x);
+  if(k==="tags" && boMarked(x)){ const m=BOM[String(x.number)]; const t=td.querySelector(".qtags")||td; t.prepend(el("span","tag bad","Backordered"+(m.t?" "+new Date(m.t).toLocaleDateString(undefined,{month:"numeric",day:"numeric"}):""))); }
+  return td; };
+function boMarkBtn(sel, mk, draw){
+  if(!sel.length) return;
+  const allOn=sel.every(boMarked);
+  mk(allOn?"Unmark backordered ("+sel.length+")":"Mark backordered ("+sel.filter(x=>!boMarked(x)).length+")", ()=>boSetMark(sel.filter(x=>allOn||!boMarked(x)).map(x=>x.number), !allOn), "ghost");
+}
+const _backorderBtn8=backorderBtn;
+backorderBtn=function(){ const w=_backorderBtn8(); if(!order || order.example) return w;
+  const on=!!BOM[String(order.number)]; const b=el("button","btn sm "+(on?"ghost":"ghost"), on?"✓ Backordered · Unmark":"Mark backordered"); b.type="button"; b.style.marginLeft="8px";
+  if(on){ const m=BOM[String(order.number)]; b.title="Marked "+new Date(m.t).toLocaleString()+(m.who?" by "+m.who:""); }
+  b.onclick=()=>boSetMark([order.number], !on); w.insertBefore(b, w.children[1]||null); return w; };
+setTimeout(loadBoMarks, 800);
