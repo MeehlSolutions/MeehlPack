@@ -42,6 +42,8 @@ function renderMediaFix(v){
     MF.busy=""; if(!xs.length){ MC.toast("Couldn't load those orders from ShipStation","bad"); renderBoard(); return; }
     const notPending=xs.filter(s=>s.status && s.status!=="pending"); if(notPending.length) MC.toast(notPending.length+" order(s) aren't back in Awaiting Shipment yet. Give ShipStation a minute, then try again.","bad");
     // boxes the old labels used: same size and weight, so nobody has to re-weigh (set before rating starts)
+    // these already had labels, so they were packed: a backorder mark or stock count doesn't keep them out
+    BT.okBO=BT.okBO||new Set(); xs.forEach(s=>BT.okBO.add(s.shipment_id));
     openBatch(xs.filter(s=>!s.status || s.status==="pending"), rows=>{ for(const r of rows){ if(r.st!=="setup") continue;
       const pk=[r.x, ...r.also].flatMap(y=>prev.get(y.shipment_id)||[]); if(!pk.length || !pk.every(p=>p.oz>0)) continue;
       r.pk=pk.map(p=>{ const B=BOXES.find(b=>+b.l===+p.l && +b.w===+p.w && +b.h===+p.h)||BOXES[0]||{name:"Box"}; return {box:B.name, l:+p.l||+B.l, w:+p.w||+B.w, h:+p.h||+B.h, oz:Math.round(p.oz*10)/10}; }); r.st="new"; } }); };

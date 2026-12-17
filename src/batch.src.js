@@ -44,12 +44,14 @@ const itemSku = it => resolve(it.sku) || norm(it.sku);
 
 
 // Can this order go in a batch? -> {pk:[boxes]} or {why}
+// orders someone confirmed are packed and on the shelf, even though they show as backordered
+const boOk = x => !!(BT.okBO && BT.okBO.has(x.shipment_id));
 function batchInfo(x){
   if(x.status && x.status!=="pending") return {why:"Already has a label"};
   if(x.hold) return {why:"On hold"};
   if(x.international) return {why:"International: ship it on its own"};
   if(!STK.size) return {why:"Checking stock…", wait:true};
-  if(orderStock(x)==="back") return {why:"Has a backorder item"};
+  if(orderStock(x)==="back" && !boOk(x)) return {why:"Has a backorder item", bo:true};
   if(typeof addrIssues==="function"){ const bad=addrIssues(x.ship_to, x.international).filter(a=>a.bad); if(bad.length) return {why:"Address problem: "+bad.map(a=>a.t).join("; ")}; }
   const P=profiles().map, pk=[];
   for(const it of x.items||[]){
@@ -319,6 +321,11 @@ function openBatch(orders, pre){
   feedback("idle", rows.some(r=>r.st==="setup")?"Pick a box and type the weight for orders marked “Set box”, then press Buy.":"Check the boxes and prices, then press Buy.");
   batchRates();
 }
+// add backordered orders the packer says are on the shelf; boxes and rates already on screen stay
+function btShipBO(xs){ BT.okBO=BT.okBO||new Set(); xs.forEach(x=>BT.okBO.add(x.shipment_id));
+  const keep=new Map(BT.rows.map(r=>[r.x.shipment_id, r]));
+  const all=[...BT.rows.flatMap(r=>[r.x, ...r.also]), ...BT.skip.map(k=>k.x)];
+  const seen=new Set(); openBatch(all.filter(x=>!seen.has(x.shipment_id) && seen.add(x.shipment_id)), rows=>{ for(const r of rows){ const o=keep.get(r.x.shipment_id); if(o && o.also.length===r.also.length){ Object.assign(r,{pk:o.pk, st:o.st==="rated"?"rated":r.st, rate:o.rate, rates:o.rates, on:o.on}); } } }); }
 async function pool(items, n, fn){ let i=0; await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{ while(i<items.length){ const it=items[i++]; await fn(it); } })); }
 async function rateRow(r){
   r.st="rating"; r.err=""; r.rate=null; renderBoard();
@@ -447,7 +454,12 @@ function renderBatch(v){
     if(r.st!=="bought" && !BT.busy && (r.st==="error"||r.st==="new") && pkReady(r)){ const b=el("button","btn ghost sm","Rate"); b.type="button"; b.onclick=()=>rateRow(r); ac.append(b); }
     row.append(cb,no,bx,rt,pr,ac); t.append(row);
   }
-  if(BT.skip.length){ c.append(el("div","qhead","Not in this batch ("+BT.skip.length+")")); const s=el("div","bt-skip"); BT.skip.forEach(k=>s.append(el("div",null,"#"+k.x.number+" "+((k.x.ship_to&&k.x.ship_to.name)||"")+": "+k.why))); c.append(s); }
+  if(BT.skip.length){ c.append(el("div","qhead","Not in this batch ("+BT.skip.length+")")); const s=el("div","bt-skip");
+    BT.skip.forEach(k=>{ const d=el("div",null,"#"+k.x.number+" "+((k.x.ship_to&&k.x.ship_to.name)||"")+": "+k.why+" ");
+      if(k.bo && !BT.busy){ const ob=el("button","btn sm ghost","It's packed: ship it"); ob.type="button"; ob.title="The items are on the shelf: add this order to the batch anyway"; ob.onclick=()=>btShipBO([k.x]); d.append(ob); }
+      s.append(d); });
+    const bos=BT.skip.filter(k=>k.bo); if(bos.length>1 && !BT.busy){ const ab=el("button","btn sm ghost","All "+bos.length+" are packed: ship them"); ab.type="button"; ab.onclick=()=>btShipBO(bos.map(k=>k.x)); s.append(ab); }
+    c.append(s); }
   if(BT.err) c.append(el("div","err",BT.err));
   const bar=el("div","bt-bar"); v.append(bar);
   bar.append(el("div","bt-count", BT.busy==="rates"?"Getting rates…":BT.busy==="buy"?"Buying labels… keep this page open":BT.busy==="print"?"Printing…":rated.length+" ready · total "+money2(total)));

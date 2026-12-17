@@ -188,7 +188,7 @@ async function boSetMark(nums, on){
 const _orderStock8=orderStock;
 orderStock=function(x){ return boMarked(x) ? "back" : _orderStock8(x); };
 const _batchInfo8=batchInfo;
-batchInfo=function(x){ if(boMarked(x) && (!x.status || x.status==="pending")) return {why:"Marked backordered"}; return _batchInfo8(x); };
+batchInfo=function(x){ if(boMarked(x) && !boOk(x) && (!x.status || x.status==="pending")) return {why:"Marked backordered", bo:true}; return _batchInfo8(x); };
 const _gCell8=gCell;
 gCell=function(k, x){ const td=_gCell8(k, x);
   if(k==="tags" && boMarked(x)){ const m=BOM[String(x.number)]; const t=td.querySelector(".qtags")||td; t.prepend(el("span","tag bad","Backordered"+(m.t?" "+new Date(m.t).toLocaleDateString(undefined,{month:"numeric",day:"numeric"}):""))); }
