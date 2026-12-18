@@ -213,6 +213,15 @@ async function po14(req, env, url, w, b) {
     if (out.some(o => o.ok && !o.already)) { await kvPut(env, "po:src", src); const meta = await custMeta(env); if (meta) { meta.srcAt = Date.now(); await kvPut(env, "cust:meta", meta); } }
     return json({ ok: true, results: out });
   }
+  if (p === "/api/x/po/preview") {
+    // The exact email a person would get (tracking links point nowhere: token "preview" is not a valid token)
+    const cfg = await poCfg(env); const L = await poBuild(env); const n = String(url.searchParams.get("n") || "");
+    const x = (L.rows || []).find(r => r.n === n); if (!x) return json({ error: "not_found", message: "Pre-order #" + n + " not found." }, 404);
+    const k = url.searchParams.get("kind"); const pp = { n: x.n, nm: x.nm, d: x.d, q: x.q, iw: x.it ? dayKey(new Date(x.it)) : (x.iw || "") };
+    const m = poMail(cfg, k === "r" ? "r" : "i", pp, url.origin, "preview", k === "c");
+    const set = Object.assign({ from: "Meehl Solutions <orders@meehlsolutions.com>" }, (await kvGet(env, "set:mail", null)) || {});
+    return json({ n: x.n, to: x.em, from: set.from, reply_to: set.reply_to || "", subject: m.subject, html: m.html, text: m.text });
+  }
   if (p === "/api/x/po/delivery" && post) {
     if (!env.RESEND_API_KEY) return json({ error: "mail_not_configured" }, 501);
     const l = await poBatches(env); const bt = l.find(x => x.id === b.id); if (!bt) return json({ error: "not_found" }, 404);

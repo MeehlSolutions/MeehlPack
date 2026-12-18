@@ -71,7 +71,13 @@ function poNext(c){
     try{ const r=await apiJ("/api/x/po/batch",{action:"create", nums:s.map(x=>x.n), upto}); PO.extra=[]; PO.pick=null; PO.batches.unshift(r.batch); PO.open=r.batch.id; PO.sub="batches"; store.set("poSub","batches"); renderBoard(); MC.toast("Batch created. Preview it, then send.","ok"); }
     catch(e){ go.disabled=false; MC.toast(errMsg(e),"bad"); } },"");
   if(!isAtLeast("lead")){ go.disabled=true; go.title="Needs a Lead or Admin"; }
-  c.append(t, rowOf(cntEl, el("span","bt-sub","Banner moves to #"+(upto||cfg.through)+" after the batch is sent."), go));
+  go.textContent="Save for later";
+  const send=poSendBtn(()=>"Send to "+sel().length+" people now", ()=>sel().length, b=>{ const s2=sel(); PO.extra=[]; PO.pick=null; poCreateAndSend({nums:s2.map(x=>x.n), upto},"i",b); });
+  const demo=el("div","card po-demo");
+  const upd2=()=>{ cntEl.textContent=sel().length+" people"; send.textContent="Send to "+sel().length+" people now"; };
+  t.querySelectorAll("input[type=checkbox]").forEach(cb=>cb.addEventListener("change",upd2));
+  c.append(t, rowOf(cntEl, el("span","bt-sub","Banner moves to #"+(upto||cfg.through)+" after the batch is sent."), send, go), demo);
+  poDemo(demo,"i",sel().map(x=>x.n));
 }
 
 // ----- batches -----
@@ -89,7 +95,34 @@ function poBatchList(c){
 async function poBatchEv(id){ try{ const r=await apiJ("/api/x/po/batches?id="+encodeURIComponent(id)); const nb=(r.batches||[]).find(x=>x.id===id); const i=PO.batches.findIndex(x=>x.id===id); if(nb&&i>=0){ PO.batches[i]=nb; if(BT.view==="preorders") renderBoard(); } }catch(e){} }
 function poFill(tpl, p){ const cfg=PO.data.cfg; const v={first:(String(p.nm||"").trim().split(/\s+/)[0]||"there").replace(/^./,m=>m.toUpperCase()), name:p.nm, order:p.n, date:new Date(String(p.d).slice(0,10)+"T20:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"}), qty:p.q||1, buy_link:cfg.buyUrl, qty_line:(p.q||1)>1?"You reserved "+p.q+" units on this pre-order.":"", release_link:"(link: release my spot)", invited:p.iw?new Date(p.iw+"T20:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"}):"an earlier date"};
   return String(tpl||"").replace(/\{(\w+)\}/g,(m,k)=>v[k]!=null?String(v[k]):m).replace(/[ \t]+\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim(); }
+// email demo: the real email as the customer will see it
+function poDemo(box, kind, nums){
+  box.textContent=""; if(!nums.length) return;
+  const head=el("div","order-head"); const hl=el("div"); hl.append(el("div","qhead","Email preview"), el("div","bt-sub","Exactly what "+(nums.length>1?"each person":"they")+" will get. Each email has that person's own name, order # and date."));
+  const sel=xSel(nums.slice(0,100).map(n=>{ const x=poBy().get(n)||{}; return [n,"#"+n+" "+(x.nm||"")]; }), nums[0]); sel.style.maxWidth="280px";
+  head.append(hl, sel); box.append(head);
+  const meta=el("div","po-meta"); const fr=document.createElement("iframe"); fr.className="po-frame"; fr.setAttribute("sandbox","allow-popups allow-popups-to-escape-sandbox"); fr.title="Email preview";
+  box.append(meta, fr);
+  const load=async()=>{ meta.textContent="Loading…"; try{ const r=await apiJ("/api/x/po/preview?kind="+kind+"&n="+encodeURIComponent(sel.value)); meta.textContent="";
+      const row=(k,v)=>{ const d=el("div"); d.append(el("b",null,k+" "), el("span",null,v)); meta.append(d); };
+      row("From:",r.from); row("To:",r.to); if(r.reply_to) row("Replies go to:",r.reply_to); row("Subject:",r.subject);
+      fr.srcdoc=r.html.replace("<head>","<head><base target=\"_blank\">").replace(/<img [^>]*\/t\/o\/[^>]*>/,""); }
+    catch(e){ meta.textContent=errMsg(e); } };
+  sel.onchange=load; load();
+}
+async function poCreateAndSend(o, kind, btn){
+  btn.disabled=true; btn.textContent="Creating…";
+  try{ const r=await apiJ("/api/x/po/batch",Object.assign({action:"create"},o)); PO.batches.unshift(r.batch); await poSend(r.batch,"i",r.batch.people.map(p=>p.n),btn);
+    PO.open=r.batch.id; PO.sub="batches"; store.set("poSub","batches"); renderBoard(); }
+  catch(e){ btn.disabled=false; btn.textContent="Try again"; MC.toast(errMsg(e),"bad"); }
+}
+function poSendBtn(label, getN, run){
+  let ask=false; const b=xBtn(label(),()=>{ const n=getN(); if(!n) return MC.toast("Pick at least one","bad"); if(!ask){ ask=true; b.textContent="Tap again to email "+n+" people now"; b.className="btn sm buy"; setTimeout(()=>{ if(ask&&!b.disabled){ ask=false; b.textContent=label(); b.className="btn sm"; } },6000); return; } run(b); },"");
+  if(!isAtLeast("lead")||!PO.data.mail){ b.disabled=true; b.title=PO.data.mail?"Needs a Lead or Admin":"Email isn't set up"; }
+  return b;
+}
 function poPreview(b, kind){
+  if(b.people.length){ const m=modal((kind==="r"?"Reminder":b.rec?"Last call":"Invite")+" preview · "+b.id, 720); const box=el("div"); m.box.append(box, rowOf(cancelBtn(m.close))); poDemo(box, kind==="r"?"r":b.rec?"c":"i", b.people.map(p=>p.n)); return; }
   const cfg=PO.data.cfg; const p=b.people[0]; if(!p) return;
   const rc=b.rec&&kind==="i"; const m=modal((kind==="r"?"Reminder":rc?"Last call":"Invite")+" preview · "+b.id, 640);
   m.box.append(el("div","bt-sub","From your order address (Orders > More > Email settings). Shown for #"+p.n+" "+p.nm+". Each person gets their own name, order # and date."),
@@ -163,7 +196,12 @@ function poRec(c){
     try{ const r=await apiJ("/api/x/po/batch",{action:"create", rec:true, nums:s2.map(x=>x.n)}); PO.rp=null; PO.batches.unshift(r.batch); PO.open=r.batch.id; PO.sub="batches"; store.set("poSub","batches"); renderBoard(); MC.toast("Batch created. Preview it, then send.","ok"); }
     catch(e){ go.disabled=false; MC.toast(errMsg(e),"bad"); } },"");
   if(!isAtLeast("lead")){ go.disabled=true; go.title="Needs a Lead or Admin"; }
-  c.append(t, rowOf(cntEl, el("span","bt-sub",old.length+" match in total. Resend allows "+(cfg.daily||100)+" emails a day."), go));
+  go.textContent="Save for later";
+  const send=poSendBtn(()=>"Send last call to "+sel().length+" people now", ()=>sel().length, b=>{ const s2=sel(); PO.rp=null; poCreateAndSend({rec:true, nums:s2.map(x=>x.n)},"c",b); });
+  const demo=el("div","card po-demo");
+  t.querySelectorAll("input[type=checkbox]").forEach(cb=>cb.addEventListener("change",()=>{ send.textContent="Send last call to "+sel().length+" people now"; }));
+  c.append(t, rowOf(cntEl, el("span","bt-sub",old.length+" match in total. Resend allows "+(cfg.daily||100)+" emails a day."), send, go), demo);
+  poDemo(demo,"c",sel().map(x=>x.n));
 }
 function poCallList(b){
   const by=poBy(); const ev=b.ev||{}; const q=v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"';
@@ -242,5 +280,6 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabPreorders"); if(e) e.setAttr
   ".x-pob .bt-row{grid-template-columns:130px 170px 70px 90px 90px 90px 90px minmax(90px,1fr);align-items:center}"+
   ".x-pop .bt-row{grid-template-columns:80px minmax(120px,1fr) minmax(170px,1.3fr) 40px minmax(120px,1fr) 110px 110px minmax(110px,1fr) 80px;align-items:center;font-size:13.5px}"+
   ".x-pol .bt-row{grid-template-columns:80px 80px minmax(130px,1fr) minmax(180px,1.4fr) 45px 110px minmax(140px,1.2fr);align-items:center;font-size:13.5px}"+
+  ".po-demo{margin-top:12px;background:var(--surface-2)}.po-meta{display:grid;gap:2px;font-size:13.5px;margin:8px 0}.po-meta b{color:var(--muted);font-weight:600}.po-frame{width:100%;height:520px;border:1px solid var(--line);border-radius:10px;background:#fff}"+
   "@media (max-width:900px){.x-po .bt-row,.x-pob .bt-row,.x-pop .bt-row,.x-pol .bt-row{grid-template-columns:1fr 1fr}}";
   document.head.append(s); })();

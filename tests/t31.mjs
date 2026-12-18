@@ -114,17 +114,20 @@ await pg.route("**/*", async rt=>{ const q=rt.request(), u=q.url();
   if(!u.startsWith("http://t.local")) return rt.fulfill({body:""});
   const res2=await worker.fetch(new Request(u,{method:q.method(),headers:q.headers(),body:q.postData()||undefined}),env);
   rt.fulfill({status:res2.status,headers:Object.fromEntries(res2.headers),body:Buffer.from(await res2.arrayBuffer())}); });
-await pg.addInitScript(()=>{ localStorage.setItem("packPin","1234"); localStorage.setItem("nav15","0"); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); });
+await pg.addInitScript(()=>{ try{ if(window!==window.top) return; }catch(e){ return; } localStorage.setItem("packPin","1234"); localStorage.setItem("nav15","0"); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); });
 await pg.goto("http://t.local/"); await pg.waitForTimeout(1500);
 ok(!!(await pg.$("#tabPreorders")),"Pre-orders tab");
 await pg.click("#tabPreorders"); await pg.waitForTimeout(1200);
 let txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); console.log("next:",txt.slice(0,600));
 ok(/#2000/.test(txt)&&/#2001/.test(txt)&&!/#1962/.test(txt),"next batch lists waiting");
 await pg.screenshot({path:"/tmp/recv/t31-next.png"});
-await pg.click("#batchView button:has-text('Create batch')"); await pg.waitForTimeout(900);
+await pg.waitForTimeout(800); { const fh=await pg.$eval("#batchView iframe.po-frame",f=>f.srcdoc); const meta=await pg.$eval("#batchView .po-meta",e=>e.innerText); ok(/Buy your Trickler/.test(fh)&&/Hi Gus/.test(fh)&&!/\/t\/o\//.test(fh)&&/Subject:.*#2000/.test(meta),"inline email demo "+meta.replace(/\s+/g," ").slice(0,120)); }
+ok(!!(await pg.$("#batchView button:has-text('Send to 2 people now')")),"send-now button");
+await pg.screenshot({path:"/tmp/recv/t31-next-demo.png", fullPage:true});
+await pg.click("#batchView button:has-text('Save for later')"); await pg.waitForTimeout(900);
 txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/Send invites to 2/.test(txt),"batch detail "+txt.slice(0,200));
 await pg.click("#batchView button:has-text('Preview invite')"); await pg.waitForTimeout(300);
-const pv=await pg.$eval(".mc-modal-open .card",e=>e.innerText.replace(/\s+/g," ")); ok(/Hi Gus/.test(pv)&&/#2000/.test(pv),"preview "+pv.slice(0,200));
+const pv=await pg.$eval(".mc-modal-open iframe.po-frame",e=>(e.getAttribute("srcdoc")||"").replace(/<[^>]+>/g," ").replace(/\s+/g," ")); ok(/Hi Gus/.test(pv)&&/#2000/.test(pv),"preview "+pv.slice(0,200));
 await pg.screenshot({path:"/tmp/recv/t31-preview.png"}); await pg.click(".mc-modal-open button:has-text('Close')").catch(()=>pg.evaluate(()=>document.querySelectorAll(".mc-modal-open").forEach(n=>n.remove())));
 await pg.evaluate(()=>document.querySelectorAll(".mc-modal-open").forEach(n=>n.remove()));
 const n0=resend.length;
@@ -137,6 +140,7 @@ await pg.click("#batchView button:has-text('Recover')"); await pg.waitForTimeout
 const mn=await pg.$("#batchView input[type=number]:nth-of-type(1)");
 txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); console.log("recover:",txt.slice(300,700)); await pg.screenshot({path:"/tmp/recv/t31-recover.png"});
 ok(/Already in a last-call batch/.test(txt),"recover tab");
+
 await pg.click("#batchView button:has-text('Batches')"); await pg.waitForTimeout(400);
 txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/last call/.test(txt),"rec batch in list");
 await pg.click("#batchView button:has-text('Whole line')"); await pg.waitForTimeout(500); await pg.click("#batchView .qchip:has-text('All')"); await pg.waitForTimeout(400);

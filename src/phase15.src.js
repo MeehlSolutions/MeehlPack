@@ -27,11 +27,11 @@
   });
 
   function openSection(s){
-    // one click: reopen the tab last used in that section (Receive is a page link, never remembered)
+    // one click: reopen the tab last used in that section 
     const last=store.get("nav15:"+s.k); const it=s.items.find(i=>i[0]===last)||s.items[0];
     cur=s; go(it[0]);
   }
-  function go(id){ const b=$(id); if(!b) return; if(id!=="tabRecv") store.set("nav15:"+(secOf(id)||cur).k, id); b.click(); sync(); }
+  function go(id){ const b=$(id); if(!b) return; store.set("nav15:"+(secOf(id)||cur).k, id); b.click(); sync(); }
 
   function renderSub(){
     sub.textContent="";
@@ -56,7 +56,7 @@
   document.addEventListener("keydown", e=>{
     if(!e.altKey || e.ctrlKey || e.metaKey || document.querySelector(".mc-modal-open")) return;
     const n=parseInt(e.key,10); if(n>=1 && n<=secs.length){ e.preventDefault(); openSection(secs[n-1]); return; }
-    if(e.key==="ArrowLeft" || e.key==="ArrowRight"){ const ids=cur.items.map(i=>i[0]).filter(id=>id!=="tabRecv"); const i=ids.findIndex(id=>$(id).getAttribute("aria-pressed")==="true"); if(!ids.length) return; e.preventDefault(); go(ids[(Math.max(i,0)+(e.key==="ArrowRight"?1:ids.length-1))%ids.length]); }
+    if(e.key==="ArrowLeft" || e.key==="ArrowRight"){ const ids=cur.items.map(i=>i[0]); const i=ids.findIndex(id=>$(id).getAttribute("aria-pressed")==="true"); if(!ids.length) return; e.preventDefault(); go(ids[(Math.max(i,0)+(e.key==="ArrowRight"?1:ids.length-1))%ids.length]); }
   });
 
   old.after(nav); document.querySelector("header.top").append(sub); document.body.classList.add("nav15on");
@@ -81,5 +81,47 @@
   "@media (max-width:700px){body.nav15on .top-in{flex-wrap:wrap;gap:8px 10px}body.nav15on .hdr-r{display:contents}body.nav15on .brand{margin-right:auto}"+
     ".nav15{order:9;flex:1 1 100%}.nav15 button{flex:1;justify-content:center;padding:9px 4px;font-size:13.5px}.n15k,.n15-lab{display:none}"+
     ".nav15-sub button{padding:11px 10px 9px;font-size:14.5px;min-height:24px}.nav15-sub{-webkit-mask-image:linear-gradient(90deg,#000 88%,rgba(0,0,0,.35));mask-image:linear-gradient(90deg,#000 88%,rgba(0,0,0,.35))}}";
+  document.head.append(st);
+})();
+
+/* ---------- Receive as a tab (Dec 18): the /receive page opens inside the station in a frame
+   instead of leaving the page. F4 toggles it; any other tab closes it. ---------- */
+(function(){
+  const a=$("tabRecv"), tabs=document.querySelector("nav.tabs"), main=document.querySelector("main");
+  if(!a || !tabs || !main || window!==window.top) return;
+  const view=document.createElement("section"); view.id="recvView"; view.hidden=true;
+  const fr=document.createElement("iframe"); fr.title="Receive stock"; fr.id="recvFrame"; view.append(fr);
+  main.after(view);
+  const isOn=()=>document.body.classList.contains("recv15");
+  function size(){ const h=document.querySelector("header.top"); fr.style.height=Math.max(300, innerHeight-(h?h.getBoundingClientRect().bottom:0))+"px"; }
+  function fit(){
+    // the frame's own header (Pack / Receive links) is not needed inside the station
+    let d; try{ d=fr.contentDocument; }catch(e){ return; } if(!d || !d.head) return;
+    if(!d.getElementById("recv15css")){ const st=d.createElement("style"); st.id="recv15css";
+      st.textContent="header.top nav.tabs,header.top .brand,header.top .stats{display:none!important}body::before{display:none}"+
+        "header.top{position:static;background:transparent;padding-top:12px;padding-bottom:0}header.top .top-in{justify-content:flex-end}"+
+        "header.top .gear{color:var(--ink);border-color:var(--line);background:var(--surface)}"; d.head.append(st); }
+    try{ fr.contentWindow.addEventListener("keydown", e=>{ if(e.key==="F4"){ e.preventDefault(); e.stopImmediatePropagation(); back(); } }, true); }catch(e){}
+  }
+  fr.addEventListener("load", fit);
+  let prev="tabPick";
+  function open(){
+    if(isOn()) return;
+    const on=[...tabs.querySelectorAll("button")].find(b=>b.getAttribute("aria-pressed")==="true"); if(on) prev=on.id;
+    if(!fr.getAttribute("src")) fr.src="/receive";
+    tabs.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed","false"));
+    a.setAttribute("aria-pressed","true"); document.body.classList.add("recv15"); view.hidden=false; size();
+    setTimeout(()=>{ try{ fr.contentWindow.focus(); const f=fr.contentDocument.getElementById("find"); if(f) f.focus(); }catch(e){} }, 60);
+  }
+  function close(){ if(!isOn()) return; document.body.classList.remove("recv15"); view.hidden=true; a.setAttribute("aria-pressed","false"); }
+  function back(){ const b=$(prev)||$("tabPick"); close(); if(b) b.click(); }
+  a.addEventListener("click", e=>{ e.preventDefault(); open(); });
+  tabs.addEventListener("click", e=>{ const b=e.target.closest("button"); if(b && b!==a) close(); }, true);
+  window.addEventListener("keydown", e=>{ if(e.key!=="F4" || document.querySelector(".mc-modal-open")) return; e.preventDefault(); e.stopImmediatePropagation(); isOn()? back() : open(); }, true);
+  addEventListener("resize", ()=>{ if(isOn()) size(); });
+  const st=document.createElement("style"); st.textContent=
+    "body.recv15 main,body.recv15 .dock{display:none!important}"+
+    "#recvView[hidden]{display:none!important}#recvView{display:block}"+
+    "#recvFrame{display:block;width:100%;border:0;background:var(--bg)}";
   document.head.append(st);
 })();

@@ -45,7 +45,17 @@ await pg.screenshot({path:"/mnt/project-files/pack-station/nav-proposal/desktop.
 await pg.click(`#nav15 button[data-sec=inv]`); await pg.waitForTimeout(300); await pg.click(`#nav15sub button[data-for=tabStock]`); await pg.waitForTimeout(800);
 await pg.screenshot({path:"/tmp/nav15/shots/desktop-inv.png"});
 // Receive navigates
-await pg.click(`#nav15sub button[data-for=tabRecv]`); await pg.waitForTimeout(1200); ok(pg.url().endsWith("/receive"),"Receive opens "+pg.url());
+await pg.click(`#nav15sub button[data-for=tabRecv]`); await pg.waitForTimeout(2500);
+ok(!pg.url().endsWith("/receive"),"Receive stays on the station page "+pg.url());
+s=await state(); ok(s.sub==="tabRecv"&&s.sec==="inv","Receive tab highlighted "+JSON.stringify(s));
+ok(await pg.evaluate(()=>!document.getElementById("recvView").hidden && getComputedStyle(document.querySelector("main")).display==="none"),"receive view shown, station hidden");
+const fr=pg.frame({url:/\/receive$/}); ok(!!fr,"receive frame loaded");
+ok(fr && await fr.evaluate(()=>getComputedStyle(document.querySelector("header.top nav.tabs")).display==="none" && !!document.getElementById("find")),"frame header links hidden, receive UI present");
+await pg.screenshot({path:"/mnt/project-files/pack-station/nav-proposal/receive-tab.png"});
+await pg.click(`#nav15sub button[data-for=tabStock]`); await pg.waitForTimeout(800); s=await state();
+ok(s.sub==="tabStock" && await pg.evaluate(()=>document.getElementById("recvView").hidden),"Stock closes Receive "+s.sub);
+await pg.keyboard.press("F4"); await pg.waitForTimeout(800); s=await state(); ok(s.sub==="tabRecv","F4 opens Receive tab");
+await pg.keyboard.press("F4"); await pg.waitForTimeout(800); s=await state(); ok(s.sub==="tabStock","F4 again goes back to Stock "+s.sub);
 const ph=await page({width:390,height:844});
 await ph.screenshot({path:"/mnt/project-files/pack-station/nav-proposal/phone.png"}); ok(await ph.evaluate(()=>document.documentElement.scrollWidth<=390),"phone: no horizontal page scroll on Orders");
 await ph.click(`#nav15 button[data-sec=cust]`); await ph.waitForTimeout(800); await ph.screenshot({path:"/tmp/nav15/shots/phone-cust.png"});
