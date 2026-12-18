@@ -1,5 +1,8 @@
 /* ---------- Phase 13: staff PINs + roles, label guardrails, customer tags, returns (RMA), warranty, claims, profit per order, international quotes ---------- */
 const ME={name:"", role:"admin", owner:true, staff:0, bigBuy:100, loaded:false};
+// header sections each person sees (Packers: Ship + Inventory unless set per person)
+const SEC_NAMES=[["ship","Ship"],["inv","Inventory"],["cust","Customers"],["rep","Reports"]];
+const secsDefault = role => role==="packer" ? ["ship","inv"] : ["ship","inv","cust","rep"];
 const ROLES=[["packer","Packer","Packs and buys labels. Labels over the approval limit need a Lead's PIN."],["lead","Lead","Also voids labels, reships, returns, warranty, claims and pickups."],["admin","Admin","Everything, including settings and staff."]];
 const roleTxt = r => (ROLES.find(x=>x[0]===r)||[r,r])[1];
 const roleN = r => ({packer:1, lead:2, admin:3})[r]||0;
@@ -48,20 +51,26 @@ async function switchUser(){
 
 // ===== staff & roles (Admin) =====
 async function openStaff(){
-  const m=modal("Staff & roles", 900); const body=el("div"); m.box.append(body); const err=xErr(m.box);
+  const m=modal("Staff & roles", 1120); const body=el("div"); m.box.append(body); const err=xErr(m.box);
   let people=[];
   const load=async()=>{ try{ people=(await apiJ("/api/x/staff")).people||[]; err(""); }catch(e){ err(errMsg(e)); } draw(); };
   const save=async(o)=>{ try{ people=(await apiJ("/api/x/staff", o)).people||[]; err(""); draw(); MC.toast("Saved","ok"); meLoad(); return true; }catch(e){ err(errMsg(e)); return false; } };
   const draw=()=>{ body.textContent="";
-    body.append(el("p","hint","The main station PIN still works and counts as Admin (Owner). Give each person their own 4 to 8 digit PIN. Roles: "+ROLES.map(r=>r[1]+" ("+r[2]+")").join(" ")));
-    const t=el("div","bt-table x-st"); const h=el("div","bt-row bt-h"); ["Name","Role","Status","Change PIN",""].forEach(s=>h.append(el("span",null,s))); t.append(h);
+    body.append(el("p","hint","Untick a section to hide it from that person's header. Packers see Ship and Inventory by default. The main station PIN still works and counts as Admin (Owner). Give each person their own 4 to 8 digit PIN. Roles: "+ROLES.map(r=>r[1]+" ("+r[2]+")").join(" ")));
+    const t=el("div","bt-table x-st"); const h=el("div","bt-row bt-h"); ["Name","Role","Sections they see","Status","Change PIN",""].forEach(s=>h.append(el("span",null,s))); t.append(h);
     if(!people.length) t.append(el("div","bt-row",el("span","bt-sub","No one added yet.")));
     for(const p of people){ const r=el("div","bt-row"); r.style.cursor="default";
       const rs=xSel(ROLES.map(x=>[x[0],x[1]]), p.role); rs.onchange=()=>save({action:"update", id:p.id, role:rs.value});
       const st=xBtn(p.off?"Turned off: turn on":"Active: turn off", ()=>save({action:"update", id:p.id, off:!p.off}));
       const pin=xIn("","New PIN","110px"); pin.inputMode="numeric"; const pb=xBtn("Set",async()=>{ if(await save({action:"update", id:p.id, pin:pin.value.trim()})) pin.value=""; });
       let ask=false; const rm=xBtn("Remove",()=>{ if(!ask){ ask=true; rm.textContent="Tap again to remove"; rm.className="btn sm buy"; return; } save({action:"remove", id:p.id}); });
-      r.append(el("b",null,p.name), rs, st, rowOf(pin,pb), rm); t.append(r); }
+      const sc=el("div","x-secs"); const cur=p.secs||secsDefault(p.role);
+      SEC_NAMES.forEach(([k,t2])=>{ const lb=el("label"); const cb=el("input"); cb.type="checkbox"; cb.checked=cur.includes(k);
+        cb.onchange=()=>{ const v=[...sc.querySelectorAll("input")].map((c,i)=>c.checked?SEC_NAMES[i][0]:null).filter(Boolean); if(!v.length){ cb.checked=true; return MC.toast("Leave at least one section","bad"); }
+          const same=v.join()===secsDefault(p.role).join(); save({action:"update", id:p.id, secs:same?null:v}); };
+        lb.append(cb, document.createTextNode(t2)); sc.append(lb); });
+      sc.title=p.secs?"Custom for this person":"Default for a "+roleTxt(p.role);
+      r.append(el("b",null,p.name), rs, sc, st, rowOf(pin,pb), rm); t.append(r); }
     body.append(t);
     body.append(el("div","qhead","Add a person"));
     const nm=xIn("","Name"), rl=xSel(ROLES.map(x=>[x[0],x[1]]),"packer"), pn=xIn("","PIN (4-8 digits)","150px"); pn.inputMode="numeric";
@@ -583,7 +592,7 @@ if(typeof openOrdersSettings==="function"){ const _oos13=openOrdersSettings; ope
   add("Product costs","Unit costs for profit per order and warranty parts.", openCosts, "admin");
 }catch(e){} return r; }; }
 (function(){ const s=document.createElement("style"); s.textContent=
-  ".x-st .bt-row{grid-template-columns:minmax(120px,1fr) 120px 170px minmax(170px,1fr) 150px;align-items:center}"+
+  ".x-st .bt-row{grid-template-columns:minmax(110px,1fr) 110px minmax(230px,1.4fr) 160px minmax(170px,1fr) 140px;align-items:center}.x-secs{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px}.x-secs label{display:inline-flex;gap:4px;align-items:center;cursor:pointer}.x-secs input{width:16px;height:16px}"+
   ".x-au .bt-row{grid-template-columns:120px 140px 170px 110px 80px minmax(160px,1fr);align-items:center;font-size:13.5px}"+
   ".x-rma .bt-row{grid-template-columns:90px 70px minmax(120px,1fr) minmax(180px,1.6fr) 130px 100px 50px;align-items:center}"+
   ".x-wty .bt-row{grid-template-columns:50px 70px minmax(110px,1fr) minmax(130px,1fr) minmax(150px,1.2fr) minmax(170px,1.4fr) 110px;align-items:center}"+

@@ -55,16 +55,29 @@
   nav.addEventListener("keydown",arrows); sub.addEventListener("keydown",arrows);
   document.addEventListener("keydown", e=>{
     if(!e.altKey || e.ctrlKey || e.metaKey || document.querySelector(".mc-modal-open")) return;
-    const n=parseInt(e.key,10); if(n>=1 && n<=secs.length){ e.preventDefault(); openSection(secs[n-1]); return; }
+    const n=parseInt(e.key,10); if(n>=1 && n<=secs.length){ e.preventDefault(); if(allowedSecs().includes(secs[n-1].k)) openSection(secs[n-1]); return; }
     if(e.key==="ArrowLeft" || e.key==="ArrowRight"){ const ids=cur.items.map(i=>i[0]); const i=ids.findIndex(id=>$(id).getAttribute("aria-pressed")==="true"); if(!ids.length) return; e.preventDefault(); go(ids[(Math.max(i,0)+(e.key==="ArrowRight"?1:ids.length-1))%ids.length]); }
   });
 
+  // sections this person may see (Staff & roles); Owner and not-yet-loaded see everything
+  function allowedSecs(){ if(typeof ME==="undefined" || !ME.loaded || ME.owner) return secs.map(s=>s.k); return ME.secs || (typeof secsDefault==="function" ? secsDefault(ME.role) : secs.map(s=>s.k)); }
+  let secSig="";
+  function applySecs(){
+    const ok=allowedSecs(); const sig=ok.join(); if(sig===secSig) return; secSig=sig;
+    secs.forEach((s,i)=>{ secBtn[s.k].hidden=!ok.includes(s.k); });
+    if(!ok.includes(cur.k)){ const s=secs.find(x=>ok.includes(x.k)); if(s) openSection(s); }
+  }
+  window.nav15Apply=()=>{ secSig=""; applySecs(); };
+  if(typeof meLoad==="function"){ const _ml=meLoad; meLoad=async function(){ const r=await _ml.apply(this,arguments); applySecs(); return r; }; }
+  setInterval(applySecs, 1500);
   old.after(nav); document.querySelector("header.top").append(sub); document.body.classList.add("nav15on");
+  applySecs();
   new MutationObserver(sync).observe(old,{subtree:true, attributes:true, attributeFilter:["aria-pressed"]});
   sync();
 
   const st=document.createElement("style"); st.textContent=
   "body.nav15on nav.tabs{display:none!important}"+
+  ".nav15 button[hidden]{display:none!important}"+
   ".nav15{display:flex;gap:2px;background:rgba(255,255,255,.08);border-radius:10px;padding:3px}"+
   ".nav15 button,.nav15-sub button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;font:600 14px var(--f-body);color:#cfd6de}"+
   ".nav15 button{padding:8px 16px;border-radius:8px}"+

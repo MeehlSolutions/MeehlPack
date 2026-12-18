@@ -18,7 +18,7 @@ async function whoForPin(env, pin) {
   const st = await staffGet(env); if (!st.people.length || !st.salt) return null;
   const h = await sha256hex(st.salt + ":" + pin);
   const p = st.people.find(x => !x.off && ctEq(x.h || "", h));
-  return p ? { id: p.id, name: p.name, role: ROLE_N[p.role] ? p.role : "packer" } : null;
+  return p ? { id: p.id, name: p.name, role: ROLE_N[p.role] ? p.role : "packer", secs: Array.isArray(p.secs) ? p.secs : null } : null;
 }
 async function identify(req, env) { try { const w = await whoForPin(env, req.headers.get("x-pack-pin")); if (w) WHO.set(req, w); return w; } catch (e) { return null; } }
 const whoOf = req => WHO.get(req) || null;
@@ -125,10 +125,11 @@ async function x13(req, env, url) {
   const post = req.method === "POST"; const b = post ? await req.json().catch(() => ({})) : {};
   const who = w.name;
   try {
-    if (p === "/api/x/me") { const st = await staffGet(env); const g = await guardCfg(env); return json({ name: w.name, role: w.role, owner: !!w.owner, staff: st.people.filter(x => !x.off).length, bigBuy: g.bigBuy, idle: g.idle }); }
+    if (p === "/api/x/me") { const st = await staffGet(env); const g = await guardCfg(env); return json({ name: w.name, role: w.role, owner: !!w.owner, secs: w.secs || null, staff: st.people.filter(x => !x.off).length, bigBuy: g.bigBuy, idle: g.idle }); }
     if (p === "/api/x/staff") {
       const st = await staffGet(env, true);
-      const pub = () => st.people.map(x => ({ id: x.id, name: x.name, role: x.role, off: !!x.off, t: x.t }));
+      const pub = () => st.people.map(x => ({ id: x.id, name: x.name, role: x.role, off: !!x.off, t: x.t, secs: Array.isArray(x.secs) ? x.secs : null }));
+      const SECS = ["ship", "inv", "cust", "rep"]; const secsOf = v => v === null ? null : Array.isArray(v) ? SECS.filter(s => v.includes(s)) : undefined;
       if (!post) return json({ people: pub() });
       if (!env.PACK_KV) return json({ error: "kv_not_configured" }, 501);
       if (!st.salt) st.salt = crypto.randomUUID();
@@ -144,7 +145,7 @@ async function x13(req, env, url) {
         const id = "u" + Date.now().toString(36); st.people.push({ id, name, role, h: await sha256hex(st.salt + ":" + pin), t: Date.now() });
       } else if (b.action === "update") {
         const x = st.people.find(x => x.id === b.id); if (!x) return json({ error: "not_found" }, 404);
-        if (name) x.name = name; if (ROLE_N[b.role]) x.role = b.role; if (b.off != null) x.off = !!b.off;
+        if (name) x.name = name; if (ROLE_N[b.role]) x.role = b.role; if (b.off != null) x.off = !!b.off; { const s = secsOf(b.secs); if (s === null) delete x.secs; else if (s) x.secs = s; }
         if (pin) { const e = await pinBad(x.id); if (e) return json({ error: "bad_pin_choice", message: e }, 400); x.h = await sha256hex(st.salt + ":" + pin); }
       } else if (b.action === "remove") { st.people = st.people.filter(x => x.id !== b.id); }
       else return json({ error: "bad_action" }, 400);
