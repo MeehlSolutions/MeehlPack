@@ -69,8 +69,19 @@ function batchInfo(x){
 function btBoxes(x){ const P=profiles().map, pk=[];
   for(const it of x.items||[]){ const p=P.get(itemSku(it)); if(!p) return null; for(let i=0;i<(it.qty||1);i++) pk.push(...p.map(b=>({...b}))); }
   return pk.length && pk.length<=10 ? pk : null; }
-// can a ticked order go into Ship batch at all?
-const btCan = x => { const i=batchInfo(x); return !!(i.pk || i.loose || i.bo || i.addr); };
+// What a ticked order becomes in a batch: {pk, setup, warn} or {why}. Any order can go in, except ones that already
+// have a label, are on hold, or are international (customs). Backorders and address warnings ship with a warning.
+function btRowInfo(x){
+  if(x.status && x.status!=="pending") return {why:"Already has a label"};
+  if(x.hold) return {why:"On hold"};
+  if(x.international) return {why:"International: ship it on its own"};
+  let i=batchInfo(x), warn="";
+  if(!i.pk && (i.bo || i.addr)){ warn=i.addr?"":i.why; const b=btBoxes(x); i=b?{pk:b}:{loose:true}; }
+  if(!i.pk && i.loose){ const B=BOXES.find(b=>b.name===store.get("btLastBox"))||BOXES[0]||{name:"Box",l:12,w:9,h:6}; return {pk:[{box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:0}], setup:true, warn}; }
+  return i.pk ? {pk:i.pk, warn} : {why:i.why, bo:i.bo};
+}
+const btCan = x => !!btRowInfo(x).pk;
+const btNewRow = (x,i) => ({x, pk:i.pk, also:[], st:i.setup?"setup":"new", rate:null, rates:null, err:"", on:true, warn:i.warn||""});
 const pkTxt = pk => { const by=new Map(); pk.forEach(b=>by.set(b.box,(by.get(b.box)||0)+1)); return [...by].map(([n,c])=>(c>1?c+" × ":"")+n).join(" + ")+" · "+MC.fmtOz(pk.reduce((a,b)=>a+b.oz,0)); };
 const ageH = x => (Date.now()-new Date(x.order_date||x.created))/3600000;
 
@@ -318,16 +329,12 @@ async function addPackingSlip(doc, o){
 /* ----- batch shipping ----- */
 function openBatch(orders, pre){
   const rows=[], skip=[];
-  for(const x of orders){ let i=batchInfo(x), warn="";
-    // Dec 18: any ticked order can go in a batch. Backorders and address warnings ship with a warning on the row;
-    // only labelled, on-hold and international orders (customs) stay out.
-    if(!i.pk && (i.bo || i.addr)){ warn=i.addr?"":i.why; const b=btBoxes(x); i=b?{pk:b}:{loose:true}; }
-    if(!i.pk && i.loose){ const B=BOXES.find(b=>b.name===store.get("btLastBox"))||BOXES[0]||{name:"Box",l:12,w:9,h:6}; i={pk:[{box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:0}], setup:true}; }
-    if(!i.pk){ skip.push({x, why:i.why}); continue; }
+  for(const x of orders){ const i=btRowInfo(x);
+    if(!i.pk){ skip.push({x, why:i.why, bo:i.bo}); continue; }
     const k=typeof addrKey==="function"?addrKey(x):""; const host=k && k!=="|" && rows.find(r=>addrKey(r.x)===k);
     // same address: one label for both, but only when it all fits one box (ShipStation keeps just one box per label here)
     if(host && host.pk.length+i.pk.length===1){ host.also.push(x); host.pk=host.pk.concat(i.pk); continue; }
-    rows.push({x, pk:i.pk, also:[], st:i.setup?"setup":"new", rate:null, rates:null, err:"", on:true, warn}); }
+    rows.push(btNewRow(x,i)); }
   if(typeof pre==="function") pre(rows);
   BT.rows=rows; BT.skip=skip; BT.err=""; BT.done=null; BT.view="batch"; renderBoard();
   feedback("idle", rows.some(r=>r.st==="setup")?"Pick a box and type the weight for orders marked “Set box”, then press Buy.":"Check the boxes and prices, then press Buy.");
