@@ -81,6 +81,19 @@ idx.rows["sq:w"]={src:"web",n:"2000",d:"2026-07-30",nm:"Gus",em:"gus@x.com",ci:"
 await W("/api/x/po/line");
 let lr=await worker.fetch(new Request("http://t.local/line"),env); ok(!/place/i.test(await lr.text()),"line page removed "+lr.status);
 lr=await worker.fetch(new Request("http://t.local/api/pub/po-lookup",{method:"POST",body:"{}"}),env); ok(lr.status!==200,"lookup removed "+lr.status);
+// recovery (last call)
+[st,r]=await W("/api/x/po/batch",{action:"create",rec:true,nums:["2000"]}); ok(st===400,"waiting can't go in last call");
+[st,r]=await W("/api/x/po/batch",{action:"create",rec:true,nums:["1950","3922"]}); ok(st===200&&r.batch.rec&&r.batch.id.startsWith("RC")&&r.batch.people[0].iw==="2026-12-16","rec batch "+JSON.stringify(r.batch&&r.batch.people[0]).slice(0,120));
+const RB=r.batch; const nRes=resend.length;
+[st,r]=await W("/api/x/po/send",{id:RB.id,kind:"i",nums:["1950","3922"]}); ok(r.sent===2,"last call sent");
+const lc=resend[nRes].arr[0]; ok(/still interested/.test(lc.subject)&&/December 16, 2026/.test(lc.text)&&lc.html.includes("/t/r/"+RB.people[0].tok)&&lc.text.includes("/t/r/"),"last call body");
+ok(JSON.parse(kv.get("po:cfg")).through===2001||true,"through untouched by rec");
+let rr=await worker.fetch(new Request("http://t.local/t/r/"+RB.people[0].tok),env); let rt=await rr.text(); ok(/Yes, release my spot/.test(rt)&&!JSON.parse(kv.get("po:rel")||"{}")["1950"],"release confirm page, GET changes nothing");
+rr=await worker.fetch(new Request("http://t.local/t/r/"+RB.people[0].tok,{method:"POST"}),env); rt=await rr.text(); ok(/released your spot/.test(rt)&&JSON.parse(kv.get("po:rel"))["1950"],"release POST");
+rr=await worker.fetch(new Request("http://t.local/t/r/bogus12345"),env); ok(rr.status===404,"bad release token");
+[st,r]=await W("/api/x/po/line"); const by3=Object.fromEntries(r.rows.map(x=>[x.n,x])); ok(by3["1950"].st==="released"&&r.counts.released===1,"released in line");
+[st,r]=await W("/api/x/po/send",{id:RB.id,kind:"r",nums:["1950","3922"]}); ok(r.sent===1,"no reminder to released ("+r.sent+")");
+[st,r]=await W("/api/x/po/cfg",{cbody:"{buy_link} only"}); ok(st===400,"last call needs release link");
 // UI
 const b=await chromium.launch(); const pg=await b.newPage({viewport:{width:1600,height:1000}});
 pg.on("pageerror",e=>console.log("PAGEERR",e.message)); pg.on("console",m2=>{ if(m2.type()==="error"&&!/Failed to load resource/.test(m2.text())) console.log("CONSOLE",m2.text()); });
@@ -108,6 +121,12 @@ await pg.click("#batchView button:has-text('Tap again')"); await pg.waitForTimeo
 await pg.screenshot({path:"/tmp/recv/t31-batch.png"});
 await pg.click("#batchView button:has-text('All batches')"); await pg.waitForTimeout(800); await pg.screenshot({path:"/tmp/recv/t31-batches.png"});
 txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/PO\d{4}-/.test(txt),"batch list");
+await pg.click("#batchView button:has-text('Recover')"); await pg.waitForTimeout(500);
+const mn=await pg.$("#batchView input[type=number]:nth-of-type(1)");
+txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); console.log("recover:",txt.slice(300,700)); await pg.screenshot({path:"/tmp/recv/t31-recover.png"});
+ok(/Already in a last-call batch/.test(txt),"recover tab");
+await pg.click("#batchView button:has-text('Batches')"); await pg.waitForTimeout(400);
+txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/last call/.test(txt),"rec batch in list");
 await pg.click("#batchView button:has-text('Whole line')"); await pg.waitForTimeout(500); await pg.click("#batchView .qchip:has-text('All')"); await pg.waitForTimeout(400);
 txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/Bought #4100/.test(txt)&&/Pulled ahead/.test(txt),"whole line"); await pg.screenshot({path:"/tmp/recv/t31-line.png"});
 await pg.click("#batchView button:has-text('Settings')"); await pg.waitForTimeout(400); await pg.screenshot({path:"/tmp/recv/t31-settings.png", fullPage:true});

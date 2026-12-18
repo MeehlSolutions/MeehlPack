@@ -11,6 +11,9 @@ const PO_DEF = {
   legacy: ["3922"], skip: ["2578"],
   subject: "Your Meehl Trickler pre-order #{order} is ready",
   body: "Hi {first},\n\nGood news: your Meehl Solutions Trickler pre-order #{order} (placed {date}) is ready, and you can buy it now.\n\n{buy_link}\n\nYour pre-order saved your place in line, but no payment was taken, so this step is what gets your Trickler on its way. {qty_line}\n\nIf you've changed your mind, just reply to this email and let us know so we can offer your spot to the next person.\n\nThank you for your patience,\nMeehl Solutions",
+  waves: [[1449, "2026-11-17"], [1547, "2026-11-25"], [1701, "2026-12-06"], [1823, "2026-12-11"], [1960, "2026-12-16"]],
+  csubject: "Your Meehl Trickler pre-order #{order}: are you still interested?",
+  cbody: "Hi {first},\n\nOn {invited} we let you know that your Meehl Solutions Trickler pre-order #{order} (placed {date}) was ready to buy, and we haven't seen an order come through yet.\n\nIf you still want it, you can buy it here:\n\n{buy_link}\n\nIf you've changed your mind, that's no problem. Let us know here so we can offer your spot to the next person:\n\n{release_link}\n\nIf you already bought one under a different email, just reply and tell us.\n\nThank you,\nMeehl Solutions",
   rsubject: "Reminder: your Meehl Trickler pre-order #{order} is still waiting",
   rbody: "Hi {first},\n\nA quick reminder that your Meehl Solutions Trickler pre-order #{order} (placed {date}) is ready to buy.\n\n{buy_link}\n\nIf you've already bought it under another email, or you've changed your mind, just reply and let us know.\n\nThank you,\nMeehl Solutions",
 };
@@ -27,8 +30,8 @@ async function poBuild(env, force) {
   if (!idx) return { rows: [], err: "no_index", at: null };
   const prog = custProgress(idx);
   const cached = await kvGet(env, "po:line", null);
-  const inv = await kvGet(env, "po:inv", {}); const cfg = await poCfg(env);
-  const sig = (idx.at || 0) + ":" + (cfg.legacyThrough) + ":" + Object.keys(inv).length + ":" + (cfg.skip || []).join(",") + ":" + (cfg.legacy || []).join(",") + ":" + (inv._u || 0);
+  const inv = await kvGet(env, "po:inv", {}); const cfg = await poCfg(env); const rel = await kvGet(env, "po:rel", {});
+  const sig = (idx.at || 0) + ":" + (cfg.legacyThrough) + ":" + Object.keys(inv).length + ":" + (cfg.skip || []).join(",") + ":" + (cfg.legacy || []).join(",") + ":" + (inv._u || 0) + ":" + Object.keys(rel).length + ":" + JSON.stringify(cfg.waves || []);
   if (cached && !force && cached.sig === sig && cached.v === PO_V) return Object.assign(cached, { prog });
   const pre = [], byEm = {}, byNk = {};
   for (const r of Object.values(idx.rows || {})) {
@@ -48,15 +51,16 @@ async function poBuild(env, force) {
     const em = String(r.em || "").trim().toLowerCase();
     const cands = [...(byEm[em] || []), ...(byNk[poNk(r)] || [])].filter(b => b.d >= r.d && b.n !== n).sort((a, b) => a.d < b.d ? -1 : 1);
     const buy = cands.find(b => b.src === "web") || cands[0];
-    const x = { n, d: r.d, nm: r.nm || "", em, q, ci: r.ci || "", stt: r.stt || "", cc: r.cc || "" };
+    const x = { n, d: r.d, nm: r.nm || "", em, q, ci: r.ci || "", stt: r.stt || "", cc: r.cc || "", ph: r.ph || "" };
     const iv = inv[n];
     if (/cancel/.test(r.st)) x.st = "cancelled";
     else if (buy) { x.st = "bought"; x.bn = buy.n; x.bd = buy.d; x.bq = cands.reduce((a, b) => a + b.q, 0); }
+    else if (rel[n]) { x.st = "released"; x.rt = rel[n].t; }
     else if (skip.has(n)) x.st = "skipped";
     else if (/fulfilled/.test(r.st)) x.st = "done";
     else if (iv || legacy.has(n) || (+n <= +cfg.legacyThrough)) x.st = "invited";
     else x.st = "waiting";
-    if (iv) { x.ib = iv.b; x.it = iv.t; if (iv.r) x.ir = iv.r; } else if (x.st === "invited") x.ib = "earlier";
+    if (iv) { x.ib = iv.b; x.it = iv.t; if (iv.r) x.ir = iv.r; } else if (x.st === "invited" || x.st === "released" || x.st === "bought") { x.ib = "earlier"; const wv = (cfg.waves || []).find(v => +n <= +v[0]); if (wv && +n <= +cfg.legacyThrough) x.iw = wv[1]; else if (legacy.has(n)) x.iw = "2026-12-11"; }
     rows.push(x);
   }
   rows.sort((a, b) => (+a.n) - (+b.n));
@@ -64,20 +68,21 @@ async function poBuild(env, force) {
   await kvPut(env, "po:line", out);
   return Object.assign(out, { prog });
 }
-function poCounts(rows) { const c = { waiting: 0, wunits: 0, invited: 0, bought: 0, cancelled: 0, done: 0, skipped: 0 }; for (const x of rows) { c[x.st] = (c[x.st] || 0) + 1; if (x.st === "waiting") c.wunits += x.q || 1; } return c; }
+function poCounts(rows) { const c = { waiting: 0, wunits: 0, invited: 0, bought: 0, cancelled: 0, done: 0, skipped: 0, released: 0 }; for (const x of rows) { c[x.st] = (c[x.st] || 0) + 1; if (x.st === "waiting") c.wunits += x.q || 1; } return c; }
 
 function poFirst(nm) { const f = String(nm || "").trim().split(/\s+/)[0] || ""; return f ? f.charAt(0).toUpperCase() + f.slice(1).toLowerCase() : "there"; }
-function poMail(cfg, kind, p, base, tok) {
-  const buy = base + "/t/c/" + tok + "?to=buy";
-  const v = { first: poFirst(p.nm), name: p.nm || "", order: p.n, date: poDateTxt(p.d), qty: p.q || 1, buy_link: buy,
+function poMail(cfg, kind, p, base, tok, rec) {
+  const buy = base + "/t/c/" + tok + "?to=buy", rl = base + "/t/r/" + tok;
+  const v = { first: poFirst(p.nm), name: p.nm || "", order: p.n, date: poDateTxt(p.d), qty: p.q || 1, buy_link: buy, release_link: rl, invited: p.iw ? poDateTxt(p.iw) : "an earlier date",
     qty_line: (p.q || 1) > 1 ? "You reserved " + p.q + " units on this pre-order." : "" };
   const fill = t => String(t || "").replace(/\{(\w+)\}/g, (m, k) => v[k] != null ? String(v[k]) : m).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  const subject = fill(kind === "r" ? cfg.rsubject : cfg.subject).slice(0, 200);
-  const text = fill(kind === "r" ? cfg.rbody : cfg.body);
+  const subject = fill(rec && kind === "i" ? cfg.csubject : kind === "r" ? cfg.rsubject : cfg.subject).slice(0, 200);
+  const text = fill(rec && kind === "i" ? cfg.cbody : kind === "r" ? cfg.rbody : cfg.body);
   const paras = text.split(/\n{2,}/).map(par => {
     const t = par.trim();
     if (t === buy) return '<p style="margin:22px 0"><a href="' + poEsc(buy) + '" style="background:#1d5fd1;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:8px;display:inline-block">Buy your Trickler</a></p>';
-    return '<p style="margin:0 0 14px">' + poEsc(t).replace(/\n/g, "<br>").split(poEsc(buy)).join('<a href="' + poEsc(buy) + '" style="color:#1d5fd1">' + poEsc(cfg.buyUrl) + "</a>") + "</p>";
+    if (t === rl) return '<p style="margin:0 0 18px"><a href="' + poEsc(rl) + '" style="color:#5a6573">I don\'t want it anymore: release my spot</a></p>';
+    return '<p style="margin:0 0 14px">' + poEsc(t).replace(/\n/g, "<br>").split(poEsc(buy)).join('<a href="' + poEsc(buy) + '" style="color:#1d5fd1">' + poEsc(cfg.buyUrl) + "</a>").split(poEsc(rl)).join('<a href="' + poEsc(rl) + '" style="color:#5a6573">release my spot</a>') + "</p>";
   }).join("");
   const html = '<!doctype html><html><body style="margin:0;padding:0;background:#ffffff"><div style="max-width:560px;margin:0 auto;padding:24px 18px;font:15px/1.55 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#161b21">'
     + '<div style="font:italic 800 18px/1 Arial Black,Arial,sans-serif;letter-spacing:.02em;margin-bottom:18px">MEEHL SOLUTIONS</div>' + paras
@@ -115,10 +120,10 @@ async function po14(req, env, url, w, b) {
     set("remind", b.remind == null ? undefined : num(b.remind, 1, 60));
     set("daily", b.daily == null ? undefined : num(b.daily, 1, 5000));
     if (b.buyUrl != null) { const u = String(b.buyUrl).trim(); if (!/^https:\/\/(www\.)?meehlsolutions\.com\/[^\s"<>]*$/.test(u)) return json({ error: "bad_url", message: "The buy link must be a https://www.meehlsolutions.com/... address." }, 400); cur.buyUrl = u; }
-    for (const k of ["subject", "rsubject"]) if (b[k] != null) { const t = clip(b[k], 200).trim(); if (!t) return json({ error: "bad_body", message: "Subjects can't be empty." }, 400); cur[k] = t; }
-    for (const k of ["body", "rbody"]) if (b[k] != null) { const t = clip(b[k], 6000).trim(); if (!t.includes("{buy_link}")) return json({ error: "bad_body", message: "The message needs {buy_link} so people can buy." }, 400); cur[k] = t; }
+    for (const k of ["subject", "rsubject", "csubject"]) if (b[k] != null) { const t = clip(b[k], 200).trim(); if (!t) return json({ error: "bad_body", message: "Subjects can't be empty." }, 400); cur[k] = t; }
+    for (const k of ["body", "rbody", "cbody"]) if (b[k] != null) { const t = clip(b[k], 6000).trim(); if (k === "cbody" && !t.includes("{release_link}")) return json({ error: "bad_body", message: "The last-call message needs {release_link}." }, 400); if (!t.includes("{buy_link}")) return json({ error: "bad_body", message: "The message needs {buy_link} so people can buy." }, 400); cur[k] = t; }
     for (const k of ["skip", "legacy"]) if (b[k] != null) cur[k] = (Array.isArray(b[k]) ? b[k] : String(b[k]).split(/[\s,]+/)).map(s => String(s).replace(/[^0-9]/g, "")).filter(Boolean).slice(0, 500);
-    if (b.reset) for (const k of ["subject", "body", "rsubject", "rbody"]) delete cur[k];
+    if (b.reset) for (const k of ["subject", "body", "rsubject", "rbody", "csubject", "cbody"]) delete cur[k];
     await kvPut(env, "po:cfg", cur);
     return json({ ok: true, cfg: await poCfg(env) });
   }
@@ -139,13 +144,14 @@ async function po14(req, env, url, w, b) {
     if (b.action === "create") {
       const L = await poBuild(env); const by = new Map((L.rows || []).map(x => [x.n, x]));
       const nums = [...new Set((Array.isArray(b.nums) ? b.nums : []).map(s => String(s).replace(/[^0-9]/g, "")).filter(Boolean))].slice(0, 100);
-      const bad = nums.filter(n => !by.has(n) || ["bought", "cancelled"].includes(by.get(n).st) || !by.get(n).em);
+      const rec = !!b.rec;
+      const bad = nums.filter(n => !by.has(n) || ["bought", "cancelled", "released"].includes(by.get(n).st) || !by.get(n).em || (rec && by.get(n).st !== "invited"));
       if (bad.length) return json({ error: "bad_nums", message: "These can't go in a batch (not a pre-order, already bought, cancelled or no email): #" + bad.join(", #") }, 400);
       if (!nums.length) return json({ error: "bad_body", message: "Pick at least one pre-order." }, 400);
-      const id = "PO" + dayKey().slice(5).replace("-", "") + "-" + poRand().slice(0, 4).toUpperCase();
-      const people = nums.map(n => { const x = by.get(n); return { n, em: x.em, nm: x.nm, q: x.q, d: x.d, tok: id + "." + poRand(), s: {} }; });
+      const id = (rec ? "RC" : "PO") + dayKey().slice(5).replace("-", "") + "-" + poRand().slice(0, 4).toUpperCase();
+      const people = nums.map(n => { const x = by.get(n); const o = { n, em: x.em, nm: x.nm, q: x.q, d: x.d, tok: id + "." + poRand(), s: {} }; if (rec) { o.iw = x.it ? dayKey(new Date(x.it)) : (x.iw || ""); o.ph = x.ph || ""; } return o; });
       const upto = String(b.upto || "").replace(/[^0-9]/g, "");
-      const bt = { id, t: Date.now(), by: w.name, people, upto: upto || null, note: clip(b.note, 200) };
+      const bt = { id, t: Date.now(), by: w.name, people, upto: rec ? null : (upto || null), note: clip(b.note, 200) }; if (rec) bt.rec = true;
       l.unshift(bt); await poSaveBatches(env, l);
       return json({ ok: true, batch: bt });
     }
@@ -153,6 +159,7 @@ async function po14(req, env, url, w, b) {
     const bt = l[i];
     if (b.action === "remove") { const n = String(b.n || ""); const pp = bt.people.find(x => x.n === n); if (!pp) return json({ error: "not_found" }, 404); if (pp.s && pp.s.i) return json({ error: "sent", message: "Already emailed; can't remove." }, 409); bt.people = bt.people.filter(x => x.n !== n); await poSaveBatches(env, l); return json({ ok: true, batch: bt }); }
     if (b.action === "delete") { if (bt.people.some(x => x.s && (x.s.i || x.s.r))) return json({ error: "sent", message: "Some emails already went out, so this batch stays." }, 409); l.splice(i, 1); await poSaveBatches(env, l); return json({ ok: true }); }
+    if (b.action === "unrelease") { const n = String(b.n || ""); const rel = await kvGet(env, "po:rel", {}); delete rel[n]; await kvPut(env, "po:rel", rel); return json({ ok: true, batch: bt }); }
     if (b.action === "note") { bt.note = clip(b.note, 200); await poSaveBatches(env, l); return json({ ok: true, batch: bt }); }
     return json({ error: "bad_action" }, 400);
   }
@@ -162,13 +169,13 @@ async function po14(req, env, url, w, b) {
     const l = await poBatches(env); const bt = l.find(x => x.id === b.id); if (!bt) return json({ error: "not_found", message: "Batch not found." }, 404);
     const cfg = await poCfg(env); const L = await poBuild(env); const by = new Map((L.rows || []).map(x => [x.n, x]));
     const want = new Set((Array.isArray(b.nums) ? b.nums : []).map(String));
-    const todo = bt.people.filter(x => want.has(x.n) && !(x.s && x.s[kind]) && !(kind === "r" && !(x.s && x.s.i)) && !["bought", "cancelled"].includes((by.get(x.n) || {}).st)).slice(0, 25);
+    const todo = bt.people.filter(x => want.has(x.n) && !(x.s && x.s[kind]) && !(kind === "r" && !(x.s && x.s.i)) && !["bought", "cancelled", "released"].includes((by.get(x.n) || {}).st)).slice(0, 25);
     if (!todo.length) return json({ ok: true, sent: 0, batch: bt });
     const dk = "po:day:" + dayKey(); const day = await kvGet(env, dk, { n: 0 });
     if ((day.n || 0) + todo.length > cfg.daily) return json({ error: "daily_limit", message: "That would pass today's limit of " + cfg.daily + " pre-order emails (" + (day.n || 0) + " sent today). Resend's free plan allows 100 a day. Send the rest tomorrow, or raise the limit in Pre-order settings if you upgraded Resend." }, 429);
     const set = Object.assign({ from: "Meehl Solutions <orders@meehlsolutions.com>" }, (await kvGet(env, "set:mail", null)) || {});
     const base = url.origin;
-    const msgs = todo.map(x => { const m = poMail(cfg, kind, x, base, x.tok); const o = { from: set.from, to: [x.em], subject: m.subject, html: m.html, text: m.text, tags: [{ name: "kind", value: kind === "r" ? "preorder_reminder" : "preorder_invite" }, { name: "order", value: String(x.n).replace(/[^0-9A-Za-z_-]/g, "") || "x" }] }; if (set.reply_to) o.reply_to = set.reply_to; return o; });
+    const msgs = todo.map(x => { const m = poMail(cfg, kind, x, base, x.tok, !!bt.rec); const o = { from: set.from, to: [x.em], subject: m.subject, html: m.html, text: m.text, tags: [{ name: "kind", value: kind === "r" ? "preorder_reminder" : bt.rec ? "preorder_lastcall" : "preorder_invite" }, { name: "order", value: String(x.n).replace(/[^0-9A-Za-z_-]/g, "") || "x" }] }; if (set.reply_to) o.reply_to = set.reply_to; return o; });
     const idem = "po-" + bt.id + "-" + kind + "-" + (await sha256hex(todo.map(x => x.n).join(","))).slice(0, 24);
     const r = await fetch("https://api.resend.com/emails/batch", { method: "POST", headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json", "idempotency-key": idem }, body: JSON.stringify(msgs) });
     const rb = await r.json().catch(() => ({}));
@@ -178,12 +185,12 @@ async function po14(req, env, url, w, b) {
     const log = await kvGet(env, "maillog", []);
     todo.forEach((x, j) => {
       x.s = x.s || {}; x.s[kind] = { t: now, id: ids[j] || "", by: w.name };
-      if (kind === "i") inv[x.n] = { b: bt.id, t: now }; else if (inv[x.n]) inv[x.n].r = (inv[x.n].r || 0) + 1;
-      log.unshift({ t: now, to: x.em, subject: msgs[j].subject, order: x.n, kind: kind === "r" ? "po-remind" : "po-invite", id: ids[j] || "", who: w.name });
+      if (kind === "i" && !bt.rec) inv[x.n] = { b: bt.id, t: now }; else if (inv[x.n]) inv[x.n].r = (inv[x.n].r || 0) + 1;
+      log.unshift({ t: now, to: x.em, subject: msgs[j].subject, order: x.n, kind: kind === "r" ? "po-remind" : bt.rec ? "po-lastcall" : "po-invite", id: ids[j] || "", who: w.name });
     });
     inv._u = now;
     day.n = (day.n || 0) + todo.length; await kvPut(env, dk, day, 3);
-    if (kind === "i") { bt.sent = bt.sent || now; if (bt.people.every(x => x.s && x.s.i) && bt.upto && +bt.upto > +cfg.through) { const c2 = (await kvGet(env, "po:cfg", null)) || {}; c2.through = +bt.upto; c2.updated = dayKey(); await kvPut(env, "po:cfg", c2); } }
+    if (kind === "i") { bt.sent = bt.sent || now; if (!bt.rec && bt.people.every(x => x.s && x.s.i) && bt.upto && +bt.upto > +cfg.through) { const c2 = (await kvGet(env, "po:cfg", null)) || {}; c2.through = +bt.upto; c2.updated = dayKey(); await kvPut(env, "po:cfg", c2); } }
     else bt.rem = now;
     await poSaveBatches(env, l); await kvPut(env, "po:inv", inv); await kvPut(env, "maillog", log.slice(0, 1000));
     return json({ ok: true, sent: todo.length, batch: bt });
@@ -216,6 +223,19 @@ async function poPublic(req, env, url, ctx) {
     const tok = p.slice(5); const cfg = env.PACK_KV ? await poCfg(env) : PO_DEF;
     if (PO_TOK.test(tok) && env.PACK_KV) await later(poHit(env, tok, "c"));
     return new Response(null, { status: 302, headers: { location: cfg.buyUrl, "cache-control": "no-store", "x-robots-tag": "noindex" } });
+  }
+  if (p.startsWith("/t/r/")) {
+    const tok = p.slice(5); const H = (body, st) => new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Meehl Solutions</title><style>body{margin:0;background:#eef1f4;color:#161b21;font:16px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif}.top{background:#20262d;color:#fff;padding:14px 18px;font:italic 800 20px/1 Arial Black,Arial,sans-serif}main{max-width:480px;margin:28px auto;padding:0 16px}.card{background:#fff;border:1px solid #d5dbe2;border-radius:14px;padding:22px}button{margin-top:14px;width:100%;font:700 16px inherit;padding:13px;border:0;border-radius:10px;background:#20262d;color:#fff;cursor:pointer}a{color:#1d5fd1}</style></head><body><div class="top">MEEHL SOLUTIONS</div><main><div class="card">' + body + '</div></main></body></html>', { status: st || 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" } });
+    if (!PO_TOK.test(tok) || !env.PACK_KV) return H("<p>This link isn't valid.</p>", 404);
+    const l = await poBatches(env); let pp = null, bt = null; for (const x of l) { const f = (x.people || []).find(y => y.tok === tok); if (f) { pp = f; bt = x; break; } }
+    if (!pp) return H("<p>This link isn't valid anymore. Reply to our email and we'll sort it out.</p>", 404);
+    const cfg = await poCfg(env);
+    if (req.method === "POST") {
+      const rel = await kvGet(env, "po:rel", {}); if (!rel[pp.n]) { rel[pp.n] = { t: Date.now(), b: bt.id }; await kvPut(env, "po:rel", rel); }
+      const k = "po:ev:" + tok; const e = (await kvGet(env, k, null)) || {}; e.rel = e.rel || Date.now(); e.o = e.o || Date.now(); await kvPut(env, k, e, 200);
+      return H("<h2 style=\"margin-top:0\">Thanks for letting us know</h2><p>We've released your spot for pre-order #" + poEsc(pp.n) + ". If you change your mind, just reply to our email.</p>");
+    }
+    return H("<h2 style=\"margin-top:0\">Release your pre-order spot?</h2><p>This releases your Meehl Solutions Trickler pre-order #" + poEsc(pp.n) + " so we can offer it to the next person. Nothing was charged.</p><form method=\"post\"><button type=\"submit\">Yes, release my spot</button></form><p style=\"margin-top:18px\">Still want it? <a href=\"" + poEsc(cfg.buyUrl) + "\">Buy your Trickler here</a>.</p>");
   }
   const pubCors = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type" };
   if (p.startsWith("/api/pub/") && req.method === "OPTIONS") return new Response(null, { status: 204, headers: pubCors });

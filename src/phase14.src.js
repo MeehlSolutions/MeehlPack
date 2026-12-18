@@ -1,6 +1,6 @@
 /* ---------- Phase 14: Trickler pre-order line, invite batches, tracked order-update emails ---------- */
 const PO={sub:store.get("poSub")||"next", data:null, batches:null, busy:false, err:"", open:null, f:"waiting", q:"", pick:null, extra:[], idxBusy:false};
-const PO_ST={waiting:["Waiting",""], invited:["Invited","warn"], bought:["Bought","ok"], cancelled:["Cancelled","bad"], done:["Fulfilled",""], skipped:["Pulled ahead",""]};
+const PO_ST={waiting:["Waiting",""], invited:["Invited","warn"], bought:["Bought","ok"], cancelled:["Cancelled","bad"], done:["Fulfilled",""], skipped:["Pulled ahead",""], released:["Released",""]};
 async function poLoad(refresh){
   if(PO.busy) return; PO.busy=true; PO.err="";
   try{ const [a,b]=await Promise.all([apiJ("/api/x/po/line"+(refresh?"?refresh=1":"")), apiJ("/api/x/po/batches")]); PO.data=a; PO.batches=b.batches||[]; }catch(e){ PO.err=errMsg(e); }
@@ -17,11 +17,11 @@ const poBy=()=>{ const m=new Map(); poRows().forEach(x=>m.set(x.n,x)); return m;
 const poDays=t=>Math.floor((Date.now()-t)/86400000);
 const poFd=d=>{ if(!d) return ""; const t=new Date(String(d).slice(0,10)+"T20:00:00Z"); return t.toLocaleDateString(undefined,{month:"numeric",day:"numeric",year:"2-digit",timeZone:"UTC"}); };
 function poInBatch(){ const s=new Set(); (PO.batches||[]).forEach(b=>b.people.forEach(p=>{ if(!(p.s&&p.s.i)) s.add(p.n); })); return s; }
-function poStats(b){ const by=poBy(); const ev=b.ev||{}; const o={n:b.people.length, sent:0, opened:0, clicked:0, bought:0, units:0, rem:0, bounced:0, remDue:0};
+function poStats(b){ const by=poBy(); const ev=b.ev||{}; const o={n:b.people.length, sent:0, opened:0, clicked:0, bought:0, units:0, rem:0, bounced:0, remDue:0, rel:0};
   const cfg=(PO.data&&PO.data.cfg)||{};
-  b.people.forEach(p=>{ const s=p.s||{}; if(s.i) o.sent++; if(s.r) o.rem++; const e=ev[p.n]; if(e&&e.o) o.opened++; if(e&&e.c) o.clicked++; if(/bounced|complained/.test(p.le||"")) o.bounced++;
+  b.people.forEach(p=>{ const s=p.s||{}; if(s.i) o.sent++; if(s.r) o.rem++; const e=ev[p.n]; if(e&&e.o) o.opened++; if(e&&e.c) o.clicked++; if(/bounced|complained/.test(p.le||"")) o.bounced++; if((by.get(p.n)||{}).st==="released") o.rel++;
     const x=by.get(p.n); if(x && x.st==="bought" && s.i){ o.bought++; o.units+=x.q||1; }
-    if(s.i && !s.r && !(x&&/bought|cancelled/.test(x.st)) && poDays(s.i.t)>=(cfg.remind||4)) o.remDue++; });
+    if(s.i && !s.r && !(x&&/bought|cancelled|released/.test(x.st)) && poDays(s.i.t)>=(cfg.remind||4)) o.remDue++; });
   return o; }
 
 function renderPreorders(v){
@@ -42,10 +42,10 @@ function renderPreorders(v){
   tile("Inviting through", "#"+cfg.through, cfg.updated?"updated "+poFd(cfg.updated):"");
   tile("Emails today", (D.today||0)+" / "+(cfg.daily||100), "daily limit");
   c.append(tiles);
-  const subs=el("div","g-subs"); [["next","Next batch"],["batches","Batches"],["line","Whole line"],["set","Settings"]].forEach(([k,t])=>{ if(k==="set" && !isAtLeast("admin")) return;
+  const subs=el("div","g-subs"); [["next","Next batch"],["rec","Recover"],["batches","Batches"],["line","Whole line"],["set","Settings"]].forEach(([k,t])=>{ if(k==="set" && !isAtLeast("admin")) return;
     const b=el("button","btn sm "+(PO.sub===k?"":"ghost"),t); b.type="button"; b.onclick=()=>{ PO.sub=k; PO.open=null; store.set("poSub",k); renderBoard(); }; subs.append(b); }); c.append(subs);
   if(PO.open){ const b=(PO.batches||[]).find(x=>x.id===PO.open); if(b) return poBatch(c,b); PO.open=null; }
-  if(PO.sub==="next") return poNext(c); if(PO.sub==="batches") return poBatchList(c); if(PO.sub==="line") return poLine(c); return poSettings(c);
+  if(PO.sub==="next") return poNext(c); if(PO.sub==="rec") return poRec(c); if(PO.sub==="batches") return poBatchList(c); if(PO.sub==="line") return poLine(c); return poSettings(c);
 }
 
 // ----- next batch -----
@@ -82,18 +82,18 @@ function poBatchList(c){
   const t=el("div","bt-table x-pob"); const h=el("div","bt-row bt-h"); ["Batch","Created","People","Sent","Opened","Clicked","Bought","Reminders"].forEach(s=>h.append(el("span",null,s))); t.append(h);
   L.forEach(b=>{ const s=poStats(b); const r=el("div","bt-row"); r.onclick=()=>{ PO.open=b.id; renderBoard(); poBatchEv(b.id); };
     const pct=(a)=>s.sent?Math.round(a*100/s.sent)+"%":"";
-    r.append(el("b",null,b.id), el("span","bt-sub",fmtDT(b.t)+" · "+(b.by||"")), el("span",null,String(s.n)), el("span",null,s.sent?s.sent+(s.sent<s.n?" of "+s.n:""):"Not sent"),
-      el("span",null,b.ev?s.opened+" "+pct(s.opened):"…"), el("span",null,b.ev?s.clicked+" "+pct(s.clicked):"…"), el("span",s.bought?"bt-ok":null,s.bought+" "+pct(s.bought)), el("span","bt-sub",s.rem?s.rem+" sent":(s.remDue?s.remDue+" due":""))); t.append(r); });
+    r.append(el("b",null,b.id+(b.rec?" · last call":"")), el("span","bt-sub",fmtDT(b.t)+" · "+(b.by||"")), el("span",null,String(s.n)), el("span",null,s.sent?s.sent+(s.sent<s.n?" of "+s.n:""):"Not sent"),
+      el("span",null,b.ev?s.opened+" "+pct(s.opened):"…"), el("span",null,b.ev?s.clicked+" "+pct(s.clicked):"…"), el("span",s.bought?"bt-ok":null,s.bought+" "+pct(s.bought)), el("span","bt-sub",(s.rem?s.rem+" sent":(s.remDue?s.remDue+" due":""))+(s.rel?" · "+s.rel+" released":""))); t.append(r); });
   c.append(t);
 }
 async function poBatchEv(id){ try{ const r=await apiJ("/api/x/po/batches?id="+encodeURIComponent(id)); const nb=(r.batches||[]).find(x=>x.id===id); const i=PO.batches.findIndex(x=>x.id===id); if(nb&&i>=0){ PO.batches[i]=nb; if(BT.view==="preorders") renderBoard(); } }catch(e){} }
-function poFill(tpl, p){ const cfg=PO.data.cfg; const v={first:(String(p.nm||"").trim().split(/\s+/)[0]||"there").replace(/^./,m=>m.toUpperCase()), name:p.nm, order:p.n, date:new Date(String(p.d).slice(0,10)+"T20:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"}), qty:p.q||1, buy_link:cfg.buyUrl, qty_line:(p.q||1)>1?"You reserved "+p.q+" units on this pre-order.":""};
+function poFill(tpl, p){ const cfg=PO.data.cfg; const v={first:(String(p.nm||"").trim().split(/\s+/)[0]||"there").replace(/^./,m=>m.toUpperCase()), name:p.nm, order:p.n, date:new Date(String(p.d).slice(0,10)+"T20:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"}), qty:p.q||1, buy_link:cfg.buyUrl, qty_line:(p.q||1)>1?"You reserved "+p.q+" units on this pre-order.":"", release_link:"(link: release my spot)", invited:p.iw?new Date(p.iw+"T20:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"}):"an earlier date"};
   return String(tpl||"").replace(/\{(\w+)\}/g,(m,k)=>v[k]!=null?String(v[k]):m).replace(/[ \t]+\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim(); }
 function poPreview(b, kind){
   const cfg=PO.data.cfg; const p=b.people[0]; if(!p) return;
-  const m=modal((kind==="r"?"Reminder":"Invite")+" preview · "+b.id, 640);
+  const rc=b.rec&&kind==="i"; const m=modal((kind==="r"?"Reminder":rc?"Last call":"Invite")+" preview · "+b.id, 640);
   m.box.append(el("div","bt-sub","From your order address (Orders > More > Email settings). Shown for #"+p.n+" "+p.nm+". Each person gets their own name, order # and date."),
-    lblEl("Subject"), el("div","bo-prev",poFill(kind==="r"?cfg.rsubject:cfg.subject,p)), lblEl("Message"), el("div","bo-prev",poFill(kind==="r"?cfg.rbody:cfg.body,p)),
+    lblEl("Subject"), el("div","bo-prev",poFill(rc?cfg.csubject:kind==="r"?cfg.rsubject:cfg.subject,p)), lblEl("Message"), el("div","bo-prev",poFill(rc?cfg.cbody:kind==="r"?cfg.rbody:cfg.body,p)),
     el("p","hint","The link becomes a blue \"Buy your Trickler\" button. Change the wording in Pre-orders > Settings."), rowOf(cancelBtn(m.close)));
 }
 async function poSend(b, kind, nums, btn){
@@ -108,26 +108,27 @@ function poBatch(c,b){
   c.append(rowOf(xBtn("← All batches",()=>{ PO.open=null; PO.sub="batches"; renderBoard(); }), el("b",null,b.id), el("span","bt-sub","Created "+fmtDT(b.t)+" by "+(b.by||"")+(b.upto?" · banner goes to #"+b.upto:""))));
   const tiles=el("div","eod-tiles"); const tile=(k,v2)=>{ const t=el("div","eod-tile"); t.append(el("div","k",k), el("div","v",String(v2))); tiles.append(t); };
   const pct=a=>s.sent?" ("+Math.round(a*100/s.sent)+"%)":"";
-  tile("People",s.n); tile("Emailed",s.sent); tile("Opened",s.opened+pct(s.opened)); tile("Clicked",s.clicked+pct(s.clicked)); tile("Bought",s.bought+pct(s.bought)); if(s.bounced) tile("Bounced",s.bounced);
+  tile("People",s.n); tile("Emailed",s.sent); if(b.rec) tile("Released",s.rel); tile("Opened",s.opened+pct(s.opened)); tile("Clicked",s.clicked+pct(s.clicked)); tile("Bought",s.bought+pct(s.bought)); if(s.bounced) tile("Bounced",s.bounced);
   c.append(tiles);
   const lead=isAtLeast("lead");
-  const unsent=b.people.filter(p=>!(p.s&&p.s.i) && !/bought|cancelled/.test((by.get(p.n)||{}).st||"")).map(p=>p.n);
-  const remN=b.people.filter(p=>p.s&&p.s.i&&!p.s.r&&!/bought|cancelled/.test((by.get(p.n)||{}).st||"")).map(p=>p.n);
+  const unsent=b.people.filter(p=>!(p.s&&p.s.i) && !/bought|cancelled|released/.test((by.get(p.n)||{}).st||"")).map(p=>p.n);
+  const remN=b.people.filter(p=>p.s&&p.s.i&&!p.s.r&&!/bought|cancelled|released/.test((by.get(p.n)||{}).st||"")).map(p=>p.n);
   const acts=el("div","row"); acts.style.flexWrap="wrap";
-  acts.append(xBtn("Preview invite",()=>poPreview(b,"i")));
-  if(unsent.length){ let ask=false; const sb=xBtn("Send invites to "+unsent.length,()=>{ if(!ask){ ask=true; sb.textContent="Tap again to email "+unsent.length+" people"; sb.className="btn sm buy"; return; } poSend(b,"i",unsent,sb); },""); if(!lead||!PO.data.mail) sb.disabled=true; acts.append(sb); }
+  acts.append(xBtn(b.rec?"Preview last call":"Preview invite",()=>poPreview(b,"i")));
+  if(unsent.length){ let ask=false; const sb=xBtn((b.rec?"Send last call to ":"Send invites to ")+unsent.length,()=>{ if(!ask){ ask=true; sb.textContent="Tap again to email "+unsent.length+" people"; sb.className="btn sm buy"; return; } poSend(b,"i",unsent,sb); },""); if(!lead||!PO.data.mail) sb.disabled=true; acts.append(sb); }
   if(s.sent){ acts.append(xBtn("Preview reminder",()=>poPreview(b,"r")));
     if(remN.length){ const first=Math.min(...b.people.filter(p=>p.s&&p.s.i).map(p=>p.s.i.t)); const due=poDays(first)>=(cfg.remind||4);
       let ask=false; const rb=xBtn("Send reminder to "+remN.length+" not bought"+(due?"":" (early)"),()=>{ if(!ask){ ask=true; rb.textContent="Tap again to remind "+remN.length+" people"; rb.className="btn sm buy"; return; } poSend(b,"r",remN,rb); }); if(!lead||!PO.data.mail) rb.disabled=true; acts.append(rb); }
     acts.append(xBtn("Check delivery",async(e)=>{ const bt=e.target; bt.disabled=true; try{ const r=await apiJ("/api/x/po/delivery",{id:b.id}); const j=PO.batches.findIndex(x=>x.id===b.id); if(j>=0) PO.batches[j]=Object.assign(r.batch,{ev:PO.batches[j].ev}); MC.toast("Checked "+r.checked,"ok"); renderBoard(); }catch(err){ bt.disabled=false; MC.toast(errMsg(err),"bad"); } }));
   }
   acts.append(xBtn("Refresh opens",()=>poBatchEv(b.id)));
+  if(s.sent) acts.append(xBtn("Call list (CSV)",()=>poCallList(b)));
   if(!s.sent && !s.rem && lead){ let ask=false; const del=xBtn("Delete batch",async()=>{ if(!ask){ ask=true; del.textContent="Tap again to delete"; return; } try{ await apiJ("/api/x/po/batch",{action:"delete", id:b.id}); PO.batches=PO.batches.filter(x=>x.id!==b.id); PO.open=null; renderBoard(); }catch(e){ MC.toast(errMsg(e),"bad"); } }); acts.append(del); }
   c.append(acts);
   if(!b.ev) c.append(el("p","hint","Loading opens…"));
   const t=el("div","bt-table x-pop"); const h=el("div","bt-row bt-h"); ["Pre-order","Name","Email","Qty","Emailed","Opened","Clicked","Now",""].forEach(x=>h.append(el("span",null,x))); t.append(h);
   b.people.forEach(p=>{ const x=by.get(p.n)||{}; const e=ev[p.n]||{}; const S=p.s||{}; const r=el("div","bt-row"); r.style.cursor="default";
-    const now=x.st==="bought"?el("span","bt-ok","Bought #"+x.bn+(x.bd?" "+poFd(x.bd):"")):/bounced|complained/.test(p.le||"")?el("span","tag bad",p.le):x.st?stTag(PO_ST,x.st):el("span","bt-sub","");
+    const now=x.st==="released"?el("span","tag","Released "+(x.rt?fmtD(x.rt):"")):x.st==="bought"?el("span","bt-ok","Bought #"+x.bn+(x.bd?" "+poFd(x.bd):"")):/bounced|complained/.test(p.le||"")?el("span","tag bad",p.le):x.st?stTag(PO_ST,x.st):el("span","bt-sub","");
     const sentTxt=(S.i?fmtD(S.i.t):"Not yet")+(S.r?" · reminded "+fmtD(S.r.t):"")+(p.le&&!/bounced|complained/.test(p.le)?" · "+p.le:"");
     const rm=(!S.i && lead)?xBtn("Remove",async()=>{ try{ const r2=await apiJ("/api/x/po/batch",{action:"remove", id:b.id, n:p.n}); const j=PO.batches.findIndex(y=>y.id===b.id); PO.batches[j]=Object.assign(r2.batch,{ev:PO.batches[j].ev}); renderBoard(); }catch(err){ MC.toast(errMsg(err),"bad"); } }):el("span");
     r.append(el("b",null,"#"+p.n), el("span",null,p.nm), el("span","bt-sub",p.em), el("span",null,String(p.q||1)), el("span","bt-sub",sentTxt),
@@ -135,10 +136,49 @@ function poBatch(c,b){
   c.append(t);
 }
 
+// ----- recover: invited but never bought -----
+function poRecHeld(){ const s=new Set(); (PO.batches||[]).forEach(b=>{ if(b.rec) b.people.forEach(p=>s.add(p.n)); }); return s; }
+function poRec(c){
+  const cfg=PO.data.cfg; const held=poRecHeld(); const dayMs=86400000;
+  if(!PO.rp) PO.rp={size:Math.min(100,cfg.daily||100), min:5, off:new Set(), show:"new"};
+  const invDate=x=>x.it?x.it:(x.iw?Date.parse(x.iw+"T20:00:00Z"):0);
+  const all=poRows().filter(x=>x.st==="invited" && x.em);
+  const done=all.filter(x=>held.has(x.n)), fresh=all.filter(x=>!held.has(x.n));
+  const old=fresh.filter(x=>{ const t=invDate(x); return t && Date.now()-t>=PO.rp.min*dayMs; }).sort((a,b)=>invDate(a)-invDate(b)||(+a.n)-(+b.n));
+  c.append(el("p","hint","People who were invited but haven't bought. A last-call email asks them to buy, or to release their spot with one tap (it shows a confirm page, so email scanners can't release it by accident). Releasing doesn't cancel anything in Squarespace; it just marks them Released here. Already in a last-call batch: "+done.length+"."));
+  const waves={}; fresh.forEach(x=>{ const t=invDate(x); const k=t?new Date(t).toLocaleDateString(undefined,{month:"short",day:"numeric"}):"unknown"; waves[k]=(waves[k]||0)+1; });
+  const tiles=el("div","eod-tiles"); Object.entries(waves).forEach(([k,v])=>{ const t=el("div","eod-tile"); t.append(el("div","k","Invited "+k), el("div","v",String(v))); tiles.append(t); }); c.append(tiles);
+  const sz=xIn(PO.rp.size,"","80px"); sz.type="number"; sz.onchange=()=>{ PO.rp.size=Math.max(1,Math.min(100,parseInt(sz.value,10)||100)); renderBoard(); };
+  const mn=xIn(PO.rp.min,"","70px"); mn.type="number"; mn.onchange=()=>{ PO.rp.min=Math.max(0,parseInt(mn.value,10)||0); renderBoard(); };
+  c.append(rowOf(el("span",null,"Group size"), sz, el("span",null,"Invited at least"), mn, el("span",null,"days ago")));
+  const list=old.slice(0,PO.rp.size);
+  if(!list.length){ c.append(el("p","hint","No one matches. Lower the days, or everyone is already in a last-call batch.")); return; }
+  const t=el("div","bt-table x-po"); const h=el("div","bt-row bt-h"); ["","Pre-order","Invited","Name","Email","Qty","Phone"].forEach(x=>h.append(el("span",null,x))); t.append(h);
+  const sel=()=>list.filter(x=>!PO.rp.off.has(x.n)); const cntEl=el("b",null,"");
+  const upd=()=>{ cntEl.textContent=sel().length+" people"; };
+  list.forEach(x=>{ const r=el("div","bt-row"); r.style.cursor="default"; const cb=el("input"); cb.type="checkbox"; cb.checked=!PO.rp.off.has(x.n); cb.onchange=()=>{ cb.checked?PO.rp.off.delete(x.n):PO.rp.off.add(x.n); upd(); };
+    const t2=invDate(x); r.append(cb, el("b",null,"#"+x.n), el("span","bt-sub",t2?fmtD(t2):""), el("span",null,x.nm), el("span","bt-sub",x.em), el("span",null,String(x.q)), el("span","bt-sub",x.ph||"")); t.append(r); });
+  upd();
+  const go=xBtn("Create last-call batch",async()=>{ const s2=sel(); if(!s2.length) return MC.toast("Pick at least one","bad"); go.disabled=true;
+    try{ const r=await apiJ("/api/x/po/batch",{action:"create", rec:true, nums:s2.map(x=>x.n)}); PO.rp=null; PO.batches.unshift(r.batch); PO.open=r.batch.id; PO.sub="batches"; store.set("poSub","batches"); renderBoard(); MC.toast("Batch created. Preview it, then send.","ok"); }
+    catch(e){ go.disabled=false; MC.toast(errMsg(e),"bad"); } },"");
+  if(!isAtLeast("lead")){ go.disabled=true; go.title="Needs a Lead or Admin"; }
+  c.append(t, rowOf(cntEl, el("span","bt-sub",old.length+" match in total. Resend allows "+(cfg.daily||100)+" emails a day."), go));
+}
+function poCallList(b){
+  const by=poBy(); const ev=b.ev||{}; const q=v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"';
+  const rows=b.people.filter(p=>!/bought|cancelled|released/.test((by.get(p.n)||{}).st||"")).map(p=>{ const x=by.get(p.n)||{}; const e=ev[p.n]||{};
+    return [p.n, p.nm, p.em, p.ph||x.ph||"", p.q||1, poFd(p.d), e.o?"yes":"no", e.c?"yes":"no", /bounced|complained/.test(p.le||"")?p.le:""]; });
+  rows.sort((a,b2)=>(b2[7]==="yes")-(a[7]==="yes")||(b2[6]==="yes")-(a[6]==="yes"));
+  const csv=[["Pre-order","Name","Email","Phone","Qty","Placed","Opened","Clicked","Bounced"],...rows].map(r=>r.map(q).join(",")).join("\n");
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"})); a.download="call-list-"+b.id+".csv"; document.body.append(a); a.click(); a.remove();
+  MC.toast(rows.length+" people on the call list (clicked first, then opened)","ok");
+}
+
 // ----- whole line -----
 function poLine(c){
   const R=poRows(); const cnt=PO.data.counts||{};
-  const chips=el("div","qchips"); [["waiting","Waiting"],["invited","Invited"],["bought","Bought"],["cancelled","Cancelled"],["done","Fulfilled"],["skipped","Pulled ahead"],["all","All"]].forEach(([k,t])=>{ const n=k==="all"?R.length:(cnt[k]||0); const b=el("button","qchip"+(PO.f===k?" on":""),t); b.append(el("i",null,String(n))); b.type="button"; b.onclick=()=>{ PO.f=k; renderBoard(); }; chips.append(b); });
+  const chips=el("div","qchips"); [["waiting","Waiting"],["invited","Invited"],["bought","Bought"],["cancelled","Cancelled"],["done","Fulfilled"],["skipped","Pulled ahead"],["released","Released"],["all","All"]].forEach(([k,t])=>{ const n=k==="all"?R.length:(cnt[k]||0); const b=el("button","qchip"+(PO.f===k?" on":""),t); b.append(el("i",null,String(n))); b.type="button"; b.onclick=()=>{ PO.f=k; renderBoard(); }; chips.append(b); });
   const q=xIn(PO.q,"Search: order #, name, email"); q.style.maxWidth="340px"; q.oninput=()=>{ PO.q=q.value; clearTimeout(PO.qt); PO.qt=setTimeout(()=>{ renderBoard(); const n=document.querySelector("#batchView input.txt"); if(n){ n.focus(); n.setSelectionRange(n.value.length,n.value.length); } },250); };
   c.append(rowOf(q), chips);
   const words=String(PO.q||"").toLowerCase().split(/\s+/).filter(Boolean);
@@ -147,7 +187,7 @@ function poLine(c){
   const waitPos=new Map(); let i=0; R.forEach(x=>{ if(x.st==="waiting") waitPos.set(x.n,++i); });
   const t=el("div","bt-table x-pol"); const h=el("div","bt-row bt-h"); ["Pre-order","Placed","Name","Email","Qty","Status","Detail"].forEach(s=>h.append(el("span",null,s))); t.append(h);
   L.slice(0,400).forEach(x=>{ const r=el("div","bt-row"); r.style.cursor="default";
-    const det=x.st==="bought"?"Bought #"+x.bn+" "+poFd(x.bd)+(x.bq&&x.bq<x.q?" ("+x.bq+" of "+x.q+")":""):x.st==="waiting"?"Place "+waitPos.get(x.n):x.st==="invited"?(x.ib==="earlier"?"Invited before this system":"Batch "+x.ib+" "+(x.it?fmtD(x.it):"")+(x.ir?" · reminded":"")):"";
+    const det=x.st==="bought"?"Bought #"+x.bn+" "+poFd(x.bd)+(x.bq&&x.bq<x.q?" ("+x.bq+" of "+x.q+")":""):x.st==="released"?"Released "+(x.rt?fmtD(x.rt):""):x.st==="waiting"?"Place "+waitPos.get(x.n):x.st==="invited"?(x.ib==="earlier"?"Invited before this system"+(x.iw?" ("+poFd(x.iw)+")":""):"Batch "+x.ib+" "+(x.it?fmtD(x.it):"")+(x.ir?" · reminded":"")):"";
     r.append(el("b",null,"#"+x.n), el("span","bt-sub",poFd(x.d)), el("span",null,x.nm), el("span","bt-sub",x.em), el("span",null,String(x.q)), stTag(PO_ST,x.st), el("span","bt-sub",det)); t.append(r); });
   c.append(t); if(L.length>400) c.append(el("p","hint","Showing the first 400 of "+L.length+". Search to narrow it down."));
 }
@@ -167,7 +207,10 @@ function poSettings(c){
   c.append(el("div","qhead","Reminder email"));
   f.rsubject=xIn(cfg.rsubject,""); f.rbody=el("textarea","bt-ta"); f.rbody.value=cfg.rbody; f.rbody.style.minHeight="180px";
   c.append(lblEl("Subject"), f.rsubject, lblEl("Message"), f.rbody);
-  const save=xBtn("Save settings",async()=>{ save.disabled=true; const o={}; ["through","size","remind","daily"].forEach(k=>o[k]=+f[k].value); ["buyUrl","subject","body","rsubject","rbody","skip","legacy"].forEach(k=>o[k]=f[k].value);
+  c.append(el("div","qhead","Last-call email (Recover)"), el("p","hint","Also takes {invited} (the date we first emailed them) and {release_link} (put it on its own line)."));
+  f.csubject=xIn(cfg.csubject,""); f.cbody=el("textarea","bt-ta"); f.cbody.value=cfg.cbody; f.cbody.style.minHeight="220px";
+  c.append(lblEl("Subject"), f.csubject, lblEl("Message"), f.cbody);
+  const save=xBtn("Save settings",async()=>{ save.disabled=true; const o={}; ["through","size","remind","daily"].forEach(k=>o[k]=+f[k].value); ["buyUrl","subject","body","rsubject","rbody","csubject","cbody","skip","legacy"].forEach(k=>o[k]=f[k].value);
     try{ const r=await apiJ("/api/x/po/cfg",o); PO.data.cfg=r.cfg; err(""); MC.toast("Saved","ok"); poLoad(); }catch(e){ err(errMsg(e)); } save.disabled=false; },"");
   let ask=false; const reset=xBtn("Reset email text",async()=>{ if(!ask){ ask=true; reset.textContent="Tap again to reset the wording"; return; } try{ const r=await apiJ("/api/x/po/cfg",{reset:true}); PO.data.cfg=r.cfg; renderBoard(); }catch(e){ err(errMsg(e)); } });
   c.append(rowOf(save, reset));
