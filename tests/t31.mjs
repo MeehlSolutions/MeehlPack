@@ -133,13 +133,17 @@ await pg.evaluate(()=>document.querySelectorAll(".mc-modal-open").forEach(n=>n.r
 const n0=resend.length;
 await pg.click("#batchView button:has-text('Send invites to 2')"); await pg.waitForTimeout(200); ok(resend.length===n0,"first tap doesn't send");
 await pg.click("#batchView button:has-text('Tap again')"); await pg.waitForTimeout(1500); ok(resend.length===n0+1&&resend[n0].arr.length===2,"second tap sends");
+{ const mt=await pg.$eval(".mc-modal-open",e=>e.innerText.replace(/\s+/g," ")).catch(()=>""); ok(/Emails sent/.test(mt)&&/2 of 2 invites went out/.test(mt),"send confirmation: "+mt.slice(0,160)); await pg.screenshot({path:"/tmp/recv/t31-confirm.png"}); await pg.evaluate(()=>document.querySelectorAll(".mc-modal-open").forEach(n=>n.remove())); }
 await pg.screenshot({path:"/tmp/recv/t31-batch.png"});
 await pg.click("#batchView button:has-text('All batches')"); await pg.waitForTimeout(800); await pg.screenshot({path:"/tmp/recv/t31-batches.png"});
 txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/PO\d{4}-/.test(txt),"batch list");
 await pg.click("#batchView button:has-text('Recover')"); await pg.waitForTimeout(500);
 const mn=await pg.$("#batchView input[type=number]:nth-of-type(1)");
 txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); console.log("recover:",txt.slice(300,700)); await pg.screenshot({path:"/tmp/recv/t31-recover.png"});
-ok(/Already in a last-call batch/.test(txt),"recover tab");
+ok(/Already sent or saved a last call/.test(txt),"recover tab");
+await pg.click("#batchView button:has-text('Waiting for reply')"); await pg.waitForTimeout(900);
+txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); console.log("wait:",txt.length, txt.slice(-300)); await pg.screenshot({path:"/tmp/recv/t31-wait.png", fullPage:true});
+ok(/WAITING FOR REPLY 1/i.test(txt)&&/#3922/.test(txt)&&!/#1950/.test(txt)&&/RELEASED 1/i.test(txt),"waiting for reply tab");
 
 await pg.click("#batchView button:has-text('Batches')"); await pg.waitForTimeout(400);
 txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/last call/.test(txt),"rec batch in list");

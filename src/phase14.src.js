@@ -42,10 +42,10 @@ function renderPreorders(v){
   tile("Inviting through", "#"+cfg.through, cfg.updated?"updated "+poFd(cfg.updated):"");
   tile("Emails today", (D.today||0)+" / "+(cfg.daily||100), "daily limit");
   c.append(tiles);
-  const subs=el("div","g-subs"); [["next","Next batch"],["rec","Recover"],["batches","Batches"],["line","Whole line"],["set","Settings"]].forEach(([k,t])=>{ if(k==="set" && !isAtLeast("admin")) return;
+  const subs=el("div","g-subs"); [["next","Next batch"],["rec","Recover"],["wait","Waiting for reply"],["batches","Batches"],["line","Whole line"],["set","Settings"]].forEach(([k,t])=>{ if(k==="set" && !isAtLeast("admin")) return;
     const b=el("button","btn sm "+(PO.sub===k?"":"ghost"),t); b.type="button"; b.onclick=()=>{ PO.sub=k; PO.open=null; store.set("poSub",k); renderBoard(); }; subs.append(b); }); c.append(subs);
   if(PO.open){ const b=(PO.batches||[]).find(x=>x.id===PO.open); if(b) return poBatch(c,b); PO.open=null; }
-  if(PO.sub==="next") return poNext(c); if(PO.sub==="rec") return poRec(c); if(PO.sub==="batches") return poBatchList(c); if(PO.sub==="line") return poLine(c); return poSettings(c);
+  if(PO.sub==="next") return poNext(c); if(PO.sub==="rec") return poRec(c); if(PO.sub==="wait") return poWait(c); if(PO.sub==="batches") return poBatchList(c); if(PO.sub==="line") return poLine(c); return poSettings(c);
 }
 
 // ----- next batch -----
@@ -112,8 +112,7 @@ function poDemo(box, kind, nums){
 }
 async function poCreateAndSend(o, kind, btn){
   btn.disabled=true; btn.textContent="Creating…";
-  try{ const r=await apiJ("/api/x/po/batch",Object.assign({action:"create"},o)); PO.batches.unshift(r.batch); await poSend(r.batch,"i",r.batch.people.map(p=>p.n),btn);
-    PO.open=r.batch.id; PO.sub="batches"; store.set("poSub","batches"); renderBoard(); }
+  try{ const r=await apiJ("/api/x/po/batch",Object.assign({action:"create"},o)); PO.batches.unshift(r.batch); PO.open=null; PO.sub=r.batch.rec?"wait":"batches"; store.set("poSub",PO.sub); await poSend(r.batch,"i",r.batch.people.map(p=>p.n),btn); renderBoard(); }
   catch(e){ btn.disabled=false; btn.textContent="Try again"; MC.toast(errMsg(e),"bad"); }
 }
 function poSendBtn(label, getN, run){
@@ -130,11 +129,54 @@ function poPreview(b, kind){
     el("p","hint","The link becomes a blue \"Buy your Trickler\" button. Change the wording in Pre-orders > Settings."), rowOf(cancelBtn(m.close)));
 }
 async function poSend(b, kind, nums, btn){
-  const total=nums.length; let done=0; btn.disabled=true;
+  const total=nums.length; let done=0, stopErr=""; btn.disabled=true;
   try{ for(let i=0;i<nums.length;i+=25){ btn.textContent="Sending "+done+" of "+total+"…"; const r=await apiJ("/api/x/po/send",{id:b.id, kind, nums:nums.slice(i,i+25)}); done+=r.sent||0; const j=PO.batches.findIndex(x=>x.id===b.id); if(j>=0) PO.batches[j]=Object.assign(r.batch,{ev:PO.batches[j].ev}); }
     MC.toast("Sent "+done+" email"+(done===1?"":"s"),"ok"); }
-  catch(e){ MC.toast((done?"Sent "+done+", then stopped: ":"")+errMsg(e),"bad"); }
-  await poLoad(); poBatchEv(b.id);
+  catch(e){ stopErr=errMsg(e); MC.toast((done?"Sent "+done+", then stopped: ":"")+stopErr,"bad"); }
+  await poLoad(); await poBatchEv(b.id);
+  poSentConfirm(b.id, kind, nums, stopErr);
+}
+// after a send: what really went out, read back from the batch
+function poSentConfirm(id, kind, nums, stopErr){
+  const b=(PO.batches||[]).find(x=>x.id===id); if(!b) return;
+  const want=new Set(nums.map(String)); const ppl=b.people.filter(p=>want.has(String(p.n)));
+  const key=kind==="r"?"r":"i"; const ok=ppl.filter(p=>p.s&&p.s[key]), bad=ppl.filter(p=>!(p.s&&p.s[key]));
+  const what=kind==="r"?"reminder":b.rec?"last-call email":"invite";
+  const m=modal(bad.length?"Some emails didn't go out":"Emails sent", 620);
+  const fb=el("div","fb "+(bad.length?(ok.length?"warn":"bad"):"ok"));
+  fb.textContent=ok.length+" of "+ppl.length+" "+what+(ppl.length===1?"":"s")+" went out"+(ok.length?" ("+fmtDT((ok[0].s[key]||{}).t||Date.now())+")":"")+".";
+  m.box.append(fb);
+  if(b.rec && kind!=="r" && ok.length) m.box.append(el("p","hint",ok.length+" "+(ok.length===1?"person has":"people have")+" moved off Recover into Waiting for reply. Anyone who buys or releases their spot drops off that list on its own."));
+  if(kind==="i" && !b.rec && ok.length) m.box.append(el("p","hint","They now show as Invited. People who don't buy turn up in Recover after a few days."));
+  if(bad.length){ m.box.append(el("div","qhead","Not sent")); const l=el("div","bt-sub"); l.textContent=bad.slice(0,30).map(p=>"#"+p.n+" "+p.nm+(p.le?" ("+p.le+")":"")).join(" · ")+(bad.length>30?" · and "+(bad.length-30)+" more":""); m.box.append(l);
+    m.box.append(el("p","hint",(stopErr?"Stopped: "+stopErr+". ":"")+"Open the batch and send again to retry the ones that didn't go out.")); }
+  const acts=[];
+  if(b.rec && kind!=="r" && ok.length) acts.push(xBtn("Open Waiting for reply",()=>{ m.close(); PO.open=null; PO.sub="wait"; store.set("poSub","wait"); renderBoard(); },"sm"));
+  acts.push(xBtn("Open the batch",()=>{ m.close(); PO.open=id; PO.sub="batches"; store.set("poSub","batches"); renderBoard(); },"ghost sm"));
+  acts.push(cancelBtn(m.close)); m.box.append(rowOf(...acts));
+}
+// people who got a last call and haven't bought or released yet
+function poWait(c){
+  const by=poBy(); const rec=(PO.batches||[]).filter(b=>b.rec);
+  if(!PO.wEv){ PO.wEv=true; rec.forEach(b=>{ if(!b.ev) poBatchEv(b.id); }); }
+  const seen=new Map(); // latest last call per person
+  rec.forEach(b=>b.people.forEach(p=>{ const t=p.s&&p.s.i&&p.s.i.t; if(!t) return; const o=seen.get(p.n); if(!o||o.t<t) seen.set(p.n,{p,b,t,e:(b.ev||{})[p.n]||{}}); }));
+  const all=[...seen.values()].map(o=>Object.assign(o,{x:by.get(o.p.n)||{}}));
+  const wait=all.filter(o=>!/bought|cancelled|released|done/.test(o.x.st||"")), bought=all.filter(o=>/bought|done/.test(o.x.st||"")), rel=all.filter(o=>o.x.st==="released");
+  c.append(el("p","hint","Everyone who was sent a last-call email and hasn't bought or released their spot. When someone buys or taps Release, they drop off this list on its own. Clicked and opened come first: they're the best ones to call."));
+  const tiles=el("div","eod-tiles"); const tile=(k,v)=>{ const t=el("div","eod-tile"); t.append(el("div","k",k), el("div","v",String(v))); tiles.append(t); };
+  tile("Waiting for reply",wait.length); tile("Opened",wait.filter(o=>o.e.o).length); tile("Clicked",wait.filter(o=>o.e.c).length); tile("Bought after last call",bought.length); tile("Released",rel.length); c.append(tiles);
+  if(!wait.length){ c.append(el("p","hint",all.length?"No one is waiting. Everyone who got a last call has bought or released.":"No last-call emails sent yet. Send them from Recover.")); return; }
+  wait.sort((a,b)=>(!!b.e.c-!!a.e.c)||(!!b.e.o-!!a.e.o)||a.t-b.t);
+  const csv=()=>{ const q=v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"';
+    const rows=[["Pre-order","Name","Email","Phone","Qty","Last call sent","Opened","Clicked"],...wait.map(o=>[o.p.n,o.p.nm,o.p.em,o.p.ph||o.x.ph||"",o.p.q||1,new Date(o.t).toLocaleDateString(),o.e.o?"yes":"no",o.e.c?"yes":"no"])];
+    const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([rows.map(r=>r.map(q).join(",")).join("\n")],{type:"text/csv"})); a.download="waiting-for-reply.csv"; document.body.append(a); a.click(); a.remove(); };
+  c.append(rowOf(xBtn("Download call list",csv,"ghost sm"), el("span","bt-sub",wait.length+(wait.length===1?" person":" people"))));
+  const t=el("div","bt-table x-po po-wait"); const h=el("div","bt-row bt-h"); ["Pre-order","Last call","Name","Email","Phone","Opened / clicked"].forEach(x=>h.append(el("span",null,x))); t.append(h);
+  wait.forEach(o=>{ const r=el("div","bt-row"); r.style.cursor="default"; const d=poDays(o.t);
+    r.append(el("b",null,"#"+o.p.n), el("span","bt-sub",fmtD(o.t)+" · "+(d?d+" day"+(d===1?"":"s")+" ago":"today")), el("span",null,o.p.nm), el("span","bt-sub",o.p.em), el("span","bt-sub",o.p.ph||o.x.ph||""),
+      el("span",o.e.c?"bt-ok":"bt-sub",o.e.c?"Clicked":o.e.o?"Opened":"Not opened yet")); t.append(r); });
+  c.append(t);
 }
 function poBatch(c,b){
   const cfg=PO.data.cfg; const by=poBy(); const s=poStats(b); const ev=b.ev||{};
@@ -178,7 +220,7 @@ function poRec(c){
   const all=poRows().filter(x=>x.st==="invited" && x.em);
   const done=all.filter(x=>held.has(x.n)), fresh=all.filter(x=>!held.has(x.n));
   const old=fresh.filter(x=>{ const t=invDate(x); return t && Date.now()-t>=PO.rp.min*dayMs; }).sort((a,b)=>invDate(a)-invDate(b)||(+a.n)-(+b.n));
-  c.append(el("p","hint","People who were invited but haven't bought. A last-call email asks them to buy, or to release their spot with one tap (it shows a confirm page, so email scanners can't release it by accident). Releasing doesn't cancel anything in Squarespace; it just marks them Released here. Already in a last-call batch: "+done.length+"."));
+  c.append(el("p","hint","People who were invited but haven't bought. A last-call email asks them to buy, or to release their spot with one tap (it shows a confirm page, so email scanners can't release it by accident). Releasing doesn't cancel anything in Squarespace; it just marks them Released here. Already sent or saved a last call: "+done.length+" (see Waiting for reply)."));
   const waves={}; fresh.forEach(x=>{ const t=invDate(x); const k=t?new Date(t).toLocaleDateString(undefined,{month:"short",day:"numeric"}):"unknown"; waves[k]=(waves[k]||0)+1; });
   const tiles=el("div","eod-tiles"); Object.entries(waves).forEach(([k,v])=>{ const t=el("div","eod-tile"); t.append(el("div","k","Invited "+k), el("div","v",String(v))); tiles.append(t); }); c.append(tiles);
   const sz=xIn(PO.rp.size,"","80px"); sz.type="number"; sz.onchange=()=>{ PO.rp.size=Math.max(1,Math.min(100,parseInt(sz.value,10)||100)); renderBoard(); };
@@ -280,6 +322,6 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabPreorders"); if(e) e.setAttr
   ".x-pob .bt-row{grid-template-columns:130px 170px 70px 90px 90px 90px 90px minmax(90px,1fr);align-items:center}"+
   ".x-pop .bt-row{grid-template-columns:80px minmax(120px,1fr) minmax(170px,1.3fr) 40px minmax(120px,1fr) 110px 110px minmax(110px,1fr) 80px;align-items:center;font-size:13.5px}"+
   ".x-pol .bt-row{grid-template-columns:80px 80px minmax(130px,1fr) minmax(180px,1.4fr) 45px 110px minmax(140px,1.2fr);align-items:center;font-size:13.5px}"+
-  ".po-demo{margin-top:12px;background:var(--surface-2)}.po-meta{display:grid;gap:2px;font-size:13.5px;margin:8px 0}.po-meta b{color:var(--muted);font-weight:600}.po-frame{width:100%;height:520px;border:1px solid var(--line);border-radius:10px;background:#fff}"+
+  ".po-wait .bt-row{grid-template-columns:80px 140px minmax(120px,1fr) minmax(180px,1.4fr) 130px 140px!important}.po-demo{margin-top:12px;background:var(--surface-2)}.po-meta{display:grid;gap:2px;font-size:13.5px;margin:8px 0}.po-meta b{color:var(--muted);font-weight:600}.po-frame{width:100%;height:520px;border:1px solid var(--line);border-radius:10px;background:#fff}"+
   "@media (max-width:900px){.x-po .bt-row,.x-pob .bt-row,.x-pop .bt-row,.x-pol .bt-row{grid-template-columns:1fr 1fr}}";
   document.head.append(s); })();
