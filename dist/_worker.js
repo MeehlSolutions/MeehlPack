@@ -232,18 +232,18 @@ function poMail(cfg, kind, p, base, tok, rec) {
     + kit("f6ce6a30-6645-45e3-96b3-dca725702c62/meehl-trickler-standard-kit.jpg", "Standard Kit", "The Trickler with our starter accessories, for less than buying them one by one.")
     + kit("69fc260f-61b4-4cd9-b5ec-828a76bc9789/meehl-trickler-ultimate-kit.jpg", "Ultimate Kit", "The full bench setup, with our biggest bundle savings.")
     + "</tr></table>";
-  const spec = (big, small) => '<td width="33%" align="center" valign="top" style="' + F + 'padding:14px 4px"><div style="font-size:20px;font-weight:800;color:#ffffff">' + big + '</div><div style="font-size:12px;color:#aab4c0;margin-top:2px">' + small + "</div></td>";
-  const specs = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#20262d" style="background:#20262d;border-radius:12px;margin:22px 0 0"><tr>'
-    + spec("6&ndash;8 s", "per charge") + spec("&plusmn;0.02 gr", "typical accuracy") + spec("Stick", "powders, built for them")
-    + '</tr><tr><td colspan="3" align="center" style="' + F + 'padding:0 14px 16px;font-size:13px;color:#d6dde5;font-style:italic">Built by a competitor, for competitors.</td></tr></table>';
+  const hold = lc ? "" : '<p style="margin:0 0 10px"><b style="color:#161b21">How long we hold it:</b> your Trickler is held for 5 business days from the date of ' + (kind === "r" ? "your first ready-to-buy email" : "this email") + '. After that it is offered to the next customer in line. You can still order later, but your order will be filled with the next available unit.</p>';
+  const specs = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f6f9" style="background:#f4f6f9;border-left:4px solid #1d5fd1;border-radius:8px;margin:22px 0 0"><tr><td style="' + F + 'padding:16px 18px;font-size:14px;line-height:1.55;color:#3b4552">'
+    + '<div style="font-size:12px;font-weight:700;letter-spacing:.12em;color:#1d5fd1;text-transform:uppercase;margin-bottom:8px">Good to know</div>'
+    + hold + '<p style="margin:0"><b style="color:#161b21">When it ships:</b> your Trickler and any in-stock accessories ship within 10 business days of your order being placed.</p></td></tr></table>';
   const html = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><style>@media (max-width:480px){.ms-w{font-size:15px!important}.ms-n{font-size:10px!important}.ms-p{padding-left:18px!important;padding-right:18px!important}}</style></head>'
     + '<body style="margin:0;padding:0;background:#eef1f5">'
     + '<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#eef1f5;font-size:1px;line-height:1px">' + poEsc(pre) + "&#8204;&nbsp;".repeat(40) + "</div>"
     + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eef1f5" style="background:#eef1f5"><tr><td align="center" style="padding:24px 10px">'
     + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background:#ffffff;border-radius:14px;overflow:hidden">'
-    + '<tr><td bgcolor="#20262d" style="background:#20262d;padding:18px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
-    + '<td class="ms-w" style="font:italic 900 19px/1 \'Arial Black\',Arial,sans-serif;white-space:nowrap;letter-spacing:.03em;color:#ffffff">MEEHL SOLUTIONS</td>'
-    + '<td class="ms-n" align="right" style="' + F + 'font-size:12px;font-weight:700;letter-spacing:.1em;color:#aab4c0;padding-left:12px;white-space:nowrap">PRE-ORDER #' + poEsc(p.n) + "</td></tr></table></td></tr>"
+    + '<tr><td bgcolor="#ffffff" style="background:#ffffff;padding:16px 24px;border-bottom:1px solid #e3e8ee"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+    + '<td valign="middle"><img src="' + IMG + 'b1bd6bda-558e-49c8-a299-2764fb35e167/Maine-logo.png?format=300w" width="84" height="84" alt="Meehl Solutions" style="display:block;width:84px;height:84px;border:0"></td>'
+    + '<td class="ms-n" align="right" valign="middle" style="' + F + 'font-size:12px;font-weight:700;letter-spacing:.1em;color:#5a6573;padding-left:12px;white-space:nowrap">PRE-ORDER #' + poEsc(p.n) + "</td></tr></table></td></tr>"
     + '<tr><td bgcolor="#ffffff" style="background:#ffffff"><a href="' + poEsc(buy) + '"><img src="' + IMG + '0f24dc7d-c299-45bb-8f0f-473e0b0ae2d1/IMG_8970.JPG?format=1000w" width="600" alt="The Meehl Solutions Trickler" style="display:block;width:100%;max-width:600px;height:auto;border:0"></a></td></tr>'
     + '<tr><td class="ms-p" style="padding:28px 26px 8px;' + F + 'font-size:16px;line-height:1.6;color:#161b21">'
     + '<div style="font-size:12px;font-weight:700;letter-spacing:.12em;color:#1d5fd1;text-transform:uppercase;margin-bottom:6px">' + (lc ? "Last call" : kind === "r" ? "Reminder" : "Order update") + "</div>"
