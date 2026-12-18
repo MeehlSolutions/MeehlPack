@@ -1,7 +1,7 @@
 /* ---------- Phase 17 (Dec 18): Team: schedule, availability, time off, swaps, closed days, announcements ----------
    Server: /api/x/team (GET all) and /api/x/team/{avail,shift,off,swap,closed,news,cfg}. Anyone can see it; Leads
    build the schedule and approve time off and swaps; Admin sets team settings. Clock in/out stays in QuickBooks. */
-const TM={data:null, busy:false, err:"", sub:store.get("tmSub")||"me", week:null, offF:"pending"};
+const TM={data:null, busy:false, err:"", sub:store.get("tmSub")||"me", week:null, offF:"pending", cv:store.get("tmCv")||"m30", start:null, who:"all"};
 const TM_KIND={vacation:["Vacation","ok"], sick:["Sick","bad"], personal:["Personal","warn"], unpaid:["Unpaid","warn"]};
 const TM_ST={pending:["Waiting for OK","warn"], approved:["Approved","ok"], denied:["Denied","bad"], cancelled:["Cancelled",""], open:["Up for grabs","warn"], taken:["Taken, needs OK","warn"]};
 const TM_DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
@@ -72,6 +72,8 @@ function tmMine(c){
     if(x.dnote) r.append(el("span","bt-sub",x.dnote)); if(x.st!=="denied" && x.from>=today) r.append(xBtn("Cancel",()=>tmPost("/off",{action:"cancel",id:x.id},"Cancelled")));
     o.append(r); });
   grid.append(o);
+  // dates I can work (date range + hours)
+  const cw=el("div","card tm-in"); cw.style.gridColumn="1/-1"; c.append(cw); tmReqList(cw, me.id);
   // availability
   const av=el("div","card tm-in"); av.style.gridColumn="1/-1"; c.append(av); tmAvail(av, me.id);
 }
@@ -109,6 +111,9 @@ function tmOffDlg(uid){
 
 // ----- calendar -----
 function tmCal(c){
+  const vs=el("div","qchips"); [["m30","30 days"],["wk","Week"]].forEach(([k,t])=>{ const b=el("button","qchip"+(TM.cv===k?" on":""),t); b.type="button"; b.onclick=()=>{ TM.cv=k; store.set("tmCv",k); renderBoard(); }; vs.append(b); });
+  c.append(rowOf(vs, xBtn("I can work these dates",()=>tmReqDlg(),"sm")));
+  if(TM.cv!=="wk") return tmMonth(c);
   const T=TM.data.team; const lead=tmLead(); const today=tmToday();
   if(!TM.week) TM.week=tmMon(today);
   const wk=TM.week; const days=[0,1,2,3,4,5,6].map(i=>tmDay(wk,i));
@@ -124,6 +129,7 @@ function tmCal(c){
       b.onclick=()=> (lead || (p.id===tmMe().id && d>=today)) ? tmShiftDlg(d,sh) : null; cell.append(b); }
     else if((lead || (p.id===tmMe().id && d>=today)) && !(off&&off.st==="approved")){ const b=el("button","tm-add","+"); b.type="button"; b.title="Add a shift"; b.onclick=()=>tmShiftDlg(d,null,p.id); cell.append(b); }
     if(off) cell.append(el("span","tag "+(off.st==="approved"?(TM_KIND[off.kind]||["",""])[1]:"warn"),(TM_KIND[off.kind]||[off.kind])[0]+(off.st==="pending"?"?":"")));
+    else if(!sh){ const rq=tmReqOn(p.id,d); if(rq) cell.prepend(el("span","tm-chip k-av","Can "+tmT(rq.start)+"–"+tmT(rq.end))); }
     return cell; };
   if(innerWidth<760){ // phone: one card per day
     days.forEach(d=>{ const x=info(d); const card=el("div","tm-day"+(d===today?" today":"")+(x.short?" short":""));
@@ -155,6 +161,98 @@ function tmShiftDlg(d, sh, uid){
   fill(); if(sh){ f.value=sh.from; to.value=sh.to; }
   const acts=[xBtn("Save",async()=>{ if(await tmPost("/shift",{action:"set",id:sh&&sh.id,date:day.value,uid:who.value,from:f.value,to:to.value,note:note.value},"Saved")) m.close(); },"sm")];
   if(sh){ let ask=false; const rm=xBtn("Remove shift",async()=>{ if(!ask){ ask=true; rm.textContent="Tap again to remove"; rm.className="btn sm buy"; return; } if(await tmPost("/shift",{action:"del",date:d,id:sh.id},"Removed")) m.close(); }); acts.push(rm); }
+  acts.push(cancelBtn(m.close)); m.box.append(rowOf(...acts));
+}
+
+
+// ----- dates I can work: a date range + hours each day -----
+// newest request covering the day wins
+function tmReqOn(uid,d){ let best=null; (TM.data.team.reqs||[]).forEach(r=>{ if(r.uid===uid && r.from<=d && r.to>=d && (r.days||[]).includes(tmDow(d)) && (!best||r.t>best.t)) best=r; }); return best; }
+const tmDaysTxt=r=>{ const D=r.days||[]; if(D.length===7) return "every day"; if(D.length===5&&[1,2,3,4,5].every(i=>D.includes(i))) return "weekdays"; if(D.length===2&&D.includes(0)&&D.includes(6)) return "weekends"; return [1,2,3,4,5,6,0].filter(i=>D.includes(i)).map(i=>TM_DOW[i]).join(", "); };
+function tmReqList(box, uid){
+  const T=TM.data.team; const today=tmToday(); const mine=uid===tmMe().id;
+  box.append(rowOf(el("div","qhead",mine?"Dates I can work":tmName(uid)+" can work"), xBtn("Add dates I can work",()=>tmReqDlg(uid),"sm")),
+    el("p","hint","Pick a date range and the hours you can work each day. It shows on the Team calendar in green so a Lead can schedule you."));
+  const L=(T.reqs||[]).filter(r=>r.uid===uid && r.to>=today).sort((a,b)=>a.from<b.from?-1:1);
+  if(!L.length) box.append(el("p","hint","None yet."));
+  L.forEach(r=>{ const row=el("div","tm-row"); row.append(el("b",null,tmRange(r)), el("span","tm-chip k-av",tmT(r.start)+" – "+tmT(r.end)), el("span","bt-sub",tmDaysTxt(r)+(r.note?" · "+r.note:"")));
+    row.append(xBtn("Put on schedule",async()=>{ const x=await tmPost("/req",{action:"shifts",id:r.id}); if(x) MC.toast((x.changed||0)+" shift"+(x.changed===1?"":"s")+" added","ok"); }));
+    let ask=false; const del=xBtn("Delete",()=>{ if(!ask){ ask=true; del.textContent="Tap again to delete"; del.className="btn sm buy"; return; } tmPost("/req",{action:"del",id:r.id},"Deleted"); }); row.append(del);
+    box.append(row); });
+}
+function tmReqDlg(uid, day){
+  const T=TM.data.team; const me=tmMe(); const lead=tmLead(); uid=uid||me.id;
+  const m=modal("Dates I can work",560); const err=xErr(m.box);
+  const ppl=lead?xSel(tmPeople().map(p=>[p.id,p.name]),uid):null;
+  const f=el("input","bt-sel"); f.type="date"; f.value=day||tmToday(); if(!lead) f.min=tmToday();
+  const to=el("input","bt-sel"); to.type="date"; to.value=day||tmDay(f.value,13); if(!lead) to.min=tmToday();
+  f.onchange=()=>{ if(to.value<f.value) to.value=f.value; };
+  const a=(T.avail[uid]||{}).week||{}; const any=Object.values(a).find(x=>x&&x.on);
+  const st=el("input","bt-sel"); st.type="time"; st.value=any?any.from:T.cfg.from; const en=el("input","bt-sel"); en.type="time"; en.value=any?any.to:T.cfg.to;
+  const days=el("div","tm-days"); const cbs=[1,2,3,4,5,6,0].map(i=>{ const l=el("label","bt-chk"); const cb=el("input"); cb.type="checkbox"; cb.checked=T.cfg.open.includes(i); l.append(cb, document.createTextNode(TM_DOW[i])); days.append(l); return [i,cb]; });
+  const quick=rowOf(...[["Every day",[0,1,2,3,4,5,6]],["Weekdays",[1,2,3,4,5]],["Weekends",[0,6]]].map(([t,D])=>{ const b=el("button","qchip",t); b.type="button"; b.onclick=()=>cbs.forEach(([i,cb])=>cb.checked=D.includes(i)); return b; }));
+  const note=xIn("","Note (optional), e.g. can stay late if needed");
+  const sh=el("input"); sh.type="checkbox"; const shl=el("label","bt-chk"); shl.append(sh, document.createTextNode("Also put these days on the schedule as shifts"));
+  if(ppl){ m.box.append(lblEl("Who"), ppl); }
+  m.box.append(lblEl("Dates"), rowOf(el("span",null,"From"), f, el("span",null,"to"), to), lblEl("Hours each day"), rowOf(st, el("span",null,"to"), en), lblEl("Which days"), days, quick, note, shl,
+    el("p","hint","Skipped automatically when putting it on the schedule: closed days, approved time off and days you're already on."));
+  m.box.append(rowOf(xBtn("Submit",async()=>{
+    if(!f.value||!to.value) return err("Pick the first and last day."); if(to.value<f.value) return err("The last day is before the first day.");
+    if(!st.value||!en.value||st.value>=en.value) return err("Pick a start time before the end time.");
+    const D=cbs.filter(x=>x[1].checked).map(x=>x[0]); if(!D.length) return err("Tick at least one day.");
+    const x=await tmPost("/req",{action:"add",uid:ppl?ppl.value:uid,from:f.value,to:to.value,start:st.value,end:en.value,days:D,note:note.value,shifts:sh.checked});
+    if(x){ MC.toast(sh.checked?"Saved, "+(x.changed||0)+" shift"+(x.changed===1?"":"s")+" added":"Saved. It's on the calendar.","ok"); m.close(); } },"sm"), cancelBtn(m.close)));
+}
+
+// ----- 30-day color-coded calendar -----
+const TM_LEG=[["k-sh","Scheduled"],["k-av","Can work"],["k-off","Time off"],["k-offp","Time off, waiting for OK"],["k-cl","Shop closed"]];
+function tmItems(d){ // everything on a day, per person
+  const T=TM.data.team; const out=[]; const ppl=tmPeople().filter(p=>TM.who==="all"||p.id===TM.who);
+  ppl.forEach(p=>{ const sh=(T.shifts[d]||[]).find(s=>s.uid===p.id); const off=tmOffOn(p.id,d);
+    if(off&&off.st==="approved") out.push({p, k:"k-off", t:(TM_KIND[off.kind]||[off.kind])[0]+(off.part?" ("+off.part+")":""), o:off});
+    else if(sh) out.push({p, k:"k-sh", t:tmT(sh.from)+"–"+tmT(sh.to), s:sh});
+    else { const rq=tmReqOn(p.id,d); if(rq) out.push({p, k:"k-av", t:tmT(rq.start)+"–"+tmT(rq.end), r:rq}); }
+    if(off&&off.st==="pending") out.push({p, k:"k-offp", t:(TM_KIND[off.kind]||[off.kind])[0]+"?", o:off}); });
+  const ord={"k-sh":0,"k-av":1,"k-offp":2,"k-off":3}; return out.sort((a,b)=>ord[a.k]-ord[b.k]||a.p.name.localeCompare(b.p.name));
+}
+function tmMonth(c){
+  const T=TM.data.team; const today=tmToday(); if(!TM.start) TM.start=today;
+  const s0=TM.start, s1=tmDay(s0,29);
+  const who=xSel([["all","Everyone"]].concat(tmPeople().map(p=>[p.id,p.name])),TM.who); who.onchange=()=>{ TM.who=who.value; renderBoard(); };
+  c.append(rowOf(xBtn("←",()=>{ TM.start=tmDay(s0,-30); renderBoard(); }), el("b",null,tmFd(s0,{month:"short",day:"numeric"})+" – "+tmFd(s1,{month:"short",day:"numeric",year:"numeric"})), xBtn("→",()=>{ TM.start=tmDay(s0,30); renderBoard(); }), xBtn("Today",()=>{ TM.start=today; renderBoard(); }), who));
+  const leg=el("div","tm-leg"); TM_LEG.forEach(([k,t])=>{ const x=el("span","tm-lg"); x.append(el("i","tm-sw "+k), document.createTextNode(t)); leg.append(x); }); c.append(leg);
+  const phone=innerWidth<760;
+  const g=el("div","tm-mo"+(phone?" ph":""));
+  if(!phone){ [1,2,3,4,5,6,0].forEach(i=>g.append(el("div","tm-mh",TM_DOW[i]))); }
+  const first=phone?s0:tmMon(s0); const last=phone?s1:tmDay(tmMon(s1),6);
+  for(let d=first; d<=last; d=tmDay(d,1)){
+    const inR=d>=s0&&d<=s1; const cl=tmClosed(d); const shut=(cl&&cl.kind!=="carrier")||!T.cfg.open.includes(tmDow(d));
+    const cell=el("button","tm-md"+(inR?"":" out")+(d===today?" today":"")+(shut?" k-cl":"")+(d<today?" past":"")); cell.type="button";
+    const top=el("div","tm-mt"); top.append(el("b",null,phone?tmFd(d,{weekday:"short",month:"short",day:"numeric"}):(tmFd(d,{day:"numeric"})+(d.slice(8)==="01"||d===first?" "+tmFd(d,{month:"short"}):""))));
+    const items=inR?tmItems(d):[]; const n=items.filter(x=>x.k==="k-sh").length;
+    if(inR&&!shut) top.append(el("span","tm-n"+(n?"":" zero"),n+" on"));
+    cell.append(top);
+    if(cl) cell.append(el("div","tm-cln"+(cl.kind==="carrier"?" car":""),(cl.kind==="carrier"?"Carriers: ":"")+cl.name));
+    const max=phone?20:4; items.slice(0,max).forEach(x=>{ const ch=el("div","tm-chip "+x.k); ch.append(el("b",null,TM.who==="all"?x.p.name.split(" ")[0]:""), document.createTextNode((TM.who==="all"?" ":"")+x.t)); ch.title=x.p.name+": "+x.t; cell.append(ch); });
+    if(items.length>max) cell.append(el("div","bt-sub","+"+(items.length-max)+" more"));
+    if(phone && inR && !items.length && !cl) cell.append(el("div","bt-sub",shut?"Closed":"No one yet"));
+    if(inR) cell.onclick=()=>tmDayDlg(d); else cell.disabled=true;
+    g.append(cell);
+  }
+  c.append(g, el("p","hint","Tap a day to see who's on and to add a shift or dates you can work. Green is when people said they can work; blue is the schedule."));
+}
+function tmDayDlg(d){
+  const T=TM.data.team; const lead=tmLead(); const me=tmMe(); const today=tmToday();
+  const m=modal(tmFd(d,{weekday:"long",month:"long",day:"numeric"}),560); const cl=tmClosed(d);
+  if(cl) m.box.append(el("div","fb "+(cl.kind==="carrier"?"warn":"bad"),(cl.kind==="carrier"?"Carriers closed: ":"Shop closed: ")+cl.name));
+  const was=TM.who; TM.who="all"; const items=tmItems(d); TM.who=was;
+  if(!items.length) m.box.append(el("p","hint","No one is scheduled or has said they can work."));
+  items.forEach(x=>{ const r=el("div","tm-row"); r.append(el("b",null,x.p.name), el("span","tm-chip "+x.k,TM_LEG.find(l=>l[0]===x.k)[1]+" · "+x.t));
+    const mine=x.p.id===me.id; const can=lead||(mine&&d>=today);
+    if(x.k==="k-sh" && can) r.append(xBtn("Change",()=>{ m.close(); tmShiftDlg(d,x.s); }));
+    if(x.k==="k-av" && can && !(T.shifts[d]||[]).some(s=>s.uid===x.p.id)) r.append(xBtn("Schedule this day",async()=>{ if(await tmPost("/shift",{action:"set",date:d,uid:x.p.id,from:x.r.start,to:x.r.end,note:""},"Scheduled")) m.close(); },"sm"));
+    m.box.append(r); });
+  const acts=[]; if(lead||d>=today){ acts.push(xBtn(lead?"Add a shift":"Add my shift",()=>{ m.close(); tmShiftDlg(d,null,lead?null:me.id); }), xBtn("I can work…",()=>{ m.close(); tmReqDlg(me.id,d); })); }
   acts.push(cancelBtn(m.close)); m.box.append(rowOf(...acts));
 }
 
@@ -243,5 +341,13 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabTeam"); if(e) e.setAttribute
   ".tm-day{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:10px}.tm-day.today{border-color:var(--brand)}.tm-day.short .tm-dh .bt-sub{color:var(--bad);font-weight:700}.tm-day .tm-dh{padding:0 0 4px}.tm-day .tm-cell{border:0;min-height:0;padding:0;margin-left:auto}"+
   "body.tm-on .dock{display:none}body.tm-on main{padding-bottom:90px!important}"+
   "@media (max-width:700px){.tm-av{display:grid;grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr);gap:6px}.tm-av>.tm-avh{grid-column:1/-1}.tm-av .bt-sel{width:100%;min-width:0;padding:8px 4px;font-size:14px}.tm-av>:nth-child(n+5){grid-column:1/-1}.tm-row b{min-width:0}.tm-two{grid-template-columns:1fr}}"+
+".tm-chip{display:block;padding:2px 6px;border-radius:6px;font:600 12px/1.35 var(--f-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}span.tm-chip{display:inline-block}.tm-chip b{font-weight:800}"+
+  ".k-sh.tm-chip,.tm-sw.k-sh{background:var(--brand);color:var(--brand-ink)}.k-av.tm-chip,.tm-sw.k-av{background:var(--ok-bg);color:var(--ok);box-shadow:inset 0 0 0 1px var(--ok)}.k-off.tm-chip,.tm-sw.k-off{background:var(--bad-bg);color:var(--bad)}.k-offp.tm-chip,.tm-sw.k-offp{background:var(--warn-bg);color:var(--warn);outline:1px dashed var(--warn);outline-offset:-1px}.tm-sw.k-cl{background:repeating-linear-gradient(45deg,var(--surface-2) 0 4px,var(--line) 4px 6px)}"+
+  ".tm-leg{display:flex;flex-wrap:wrap;gap:12px;margin:10px 0 4px;font-size:13px}.tm-lg{display:inline-flex;gap:6px;align-items:center}.tm-sw{display:inline-block;width:14px;height:14px;border-radius:4px}"+
+  ".tm-mo{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:8px}.tm-mh{font:700 12px var(--f-body);color:var(--muted);text-transform:uppercase;padding:2px 6px}"+
+  ".tm-md{all:unset;box-sizing:border-box;cursor:pointer;display:grid;align-content:start;gap:3px;min-height:112px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);min-width:0}.tm-md:hover{border-color:var(--brand)}.tm-md:focus-visible{outline:3px solid var(--brand)}"+
+  ".tm-md.out{opacity:.35;cursor:default;background:transparent}.tm-md.past{opacity:.6}.tm-md.today{border:2px solid var(--brand)}.tm-md.k-cl{background:repeating-linear-gradient(45deg,var(--surface-2) 0 6px,transparent 6px 12px)}"+
+  ".tm-mt{display:flex;justify-content:space-between;gap:4px;font-size:13px}.tm-n{font:700 11px var(--f-body);color:var(--muted)}.tm-n.zero{color:var(--bad)}.tm-cln{font:700 11.5px var(--f-body);color:var(--bad)}.tm-cln.car{color:var(--warn)}"+
+  ".tm-mo.ph{grid-template-columns:1fr}.tm-mo.ph .tm-md{min-height:0}.tm-mo.ph .tm-chip{white-space:normal}"+
   ".tm-off{display:grid;gap:6px;margin-top:10px;background:var(--surface)}.tm-off .tm-row{border-top:0;padding:0}.tm-days{display:flex;flex-wrap:wrap;gap:12px}";
   document.head.append(s); })();
