@@ -145,3 +145,16 @@
     "#recvFrame{display:block;width:100%;border:0;background:var(--bg)}";
   document.head.append(st);
 })();
+
+/* ---------- moved to meehl.work (Dec 18): the old workers.dev address hands this computer's saved settings
+   (boxes, printers, scale, views; not the PIN) to the new address in the URL fragment, which never reaches a server. ---------- */
+(function(){
+  if(!/\.workers\.dev$/.test(location.hostname) || window!==window.top) return;
+  try{ const o={}; for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(k!=="packPin") o[k]=localStorage.getItem(k); }
+    const enc=btoa(unescape(encodeURIComponent(JSON.stringify(o))));
+    location.replace("https://meehl.work"+location.pathname+"#import="+enc);
+  }catch(e){ location.replace("https://meehl.work"+location.pathname); }
+})();
+(function(){ try{ const m=/#import=([^&]+)/.exec(location.hash); if(!m) return; const o=JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+  let n=0; for(const k in o){ if(k!=="packPin" && localStorage.getItem(k)==null){ localStorage.setItem(k,o[k]); n++; } }
+  history.replaceState(null,"",location.pathname); if(n) location.reload(); }catch(e){} })();

@@ -1,0 +1,14 @@
+import { createRequire } from "module"; const require=createRequire("/node-tools/node_modules/");
+const { chromium } = require("playwright");
+const worker=(await import("/mnt/project-files/pack-station/_worker.js?"+Date.now())).default;
+const kv=new Map(); const PACK_KV={ async get(k,t){ const v=kv.get(k); return v==null?null:(t==="json"?JSON.parse(v):v); }, async put(k,v){ kv.set(k,v); }, async delete(k){kv.delete(k);}, async list(){ return {keys:[],list_complete:true}; } };
+const env={PACK_PIN:"1234",PACK_KV}; globalThis.fetch=async()=>new Response("{}");
+const b=await chromium.launch(); const ctx=await b.newContext(); const pg=await ctx.newPage();
+pg.on("pageerror",e=>console.log("PAGEERR",e.message));
+await pg.route("**/*", async rt=>{ const q=rt.request(); const u=q.url(); if(!/meehl-pack\.x\.workers\.dev|meehl\.work/.test(u)) return rt.fulfill({body:""}); const r=await worker.fetch(new Request(u,{method:q.method(),headers:q.headers(),body:q.postData()||undefined}),env); const h=Object.fromEntries(r.headers); rt.fulfill({status:r.status,headers:h,body:Buffer.from(await r.arrayBuffer())}); });
+await pg.goto("https://meehl-pack.x.workers.dev/"); await pg.evaluate(()=>{ localStorage.setItem("packPin","1234"); localStorage.setItem("boxPresets",'[{"name":"Test box","l":1,"w":2,"h":3}]'); });
+await pg.reload(); await pg.waitForTimeout(4000);
+console.log("now at", pg.url(), await pg.title());
+console.log("box", await pg.evaluate(()=>localStorage.getItem("boxPresets")), "pin", await pg.evaluate(()=>localStorage.getItem("packPin")));
+await pg.fill("#pin","1234").catch(()=>{}); await pg.click("#b").catch(()=>{}); await pg.waitForTimeout(3000); console.log("after sign in", pg.url(), await pg.title());
+await b.close();

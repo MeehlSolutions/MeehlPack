@@ -184,6 +184,7 @@ input:focus{outline:2px solid #1d5fd1;border-color:transparent}button{font:700 1
 <body><form id="f"><h1>Meehl Solutions</h1><p>Staff only. Type your PIN to sign in on this device.</p><input id="pin" type="password" inputmode="numeric" autocomplete="current-password" aria-label="PIN" autofocus><div class="err" id="e" role="alert"></div><button id="b">Sign in</button></form>
 <script>
 var f=document.getElementById("f"),i=document.getElementById("pin"),e=document.getElementById("e"),b=document.getElementById("b");
+try{var m=/#import=([^&]+)/.exec(location.hash);if(m){var o=JSON.parse(decodeURIComponent(escape(atob(m[1]))));for(var k in o){if(k!=="packPin"&&localStorage.getItem(k)==null)localStorage.setItem(k,o[k]);}history.replaceState(null,"",location.pathname);document.querySelector("p").textContent="Settings from the old address were brought over. Type your PIN once to sign in here.";}}catch(_){ }
 function go(pin,quiet){b.disabled=true;fetch("/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pin:pin})}).then(function(r){return r.json().then(function(j){return [r.status,j]})}).then(function(x){
  if(x[0]===200){try{localStorage.setItem("packPin",pin)}catch(_){ } location.reload();return;}
  b.disabled=false;if(!quiet){e.textContent=(x[1]&&x[1].message)||"Wrong PIN.";i.value="";i.focus();}}).catch(function(){b.disabled=false;e.textContent="Can't reach the server. Try again.";});}
