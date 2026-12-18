@@ -131,7 +131,7 @@ function poMail(cfg, kind, p, base, tok, rec) {
     + '<tr><td bgcolor="#20262d" style="background:#20262d;padding:18px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
     + '<td class="ms-w" style="font:italic 900 19px/1 \'Arial Black\',Arial,sans-serif;white-space:nowrap;letter-spacing:.03em;color:#ffffff">MEEHL SOLUTIONS</td>'
     + '<td class="ms-n" align="right" style="' + F + 'font-size:12px;font-weight:700;letter-spacing:.1em;color:#aab4c0;padding-left:12px;white-space:nowrap">PRE-ORDER #' + poEsc(p.n) + "</td></tr></table></td></tr>"
-    + '<tr><td style="background:#f4f6f9"><a href="' + poEsc(buy) + '"><img src="' + IMG + '85ca2225-b87a-4978-b459-b511ccef1cb2/Meehl+Solutions+Trickler.jpeg?format=1000w" width="600" alt="The Meehl Solutions Trickler" style="display:block;width:100%;max-width:600px;height:auto;border:0"></a></td></tr>'
+    + '<tr><td bgcolor="#ffffff" style="background:#ffffff"><a href="' + poEsc(buy) + '"><img src="' + IMG + '0f24dc7d-c299-45bb-8f0f-473e0b0ae2d1/IMG_8970.JPG?format=1000w" width="600" alt="The Meehl Solutions Trickler" style="display:block;width:100%;max-width:600px;height:auto;border:0"></a></td></tr>'
     + '<tr><td class="ms-p" style="padding:28px 26px 8px;' + F + 'font-size:16px;line-height:1.6;color:#161b21">'
     + '<div style="font-size:12px;font-weight:700;letter-spacing:.12em;color:#1d5fd1;text-transform:uppercase;margin-bottom:6px">' + (lc ? "Last call" : kind === "r" ? "Reminder" : "Order update") + "</div>"
     + '<h1 style="margin:0 0 6px;font-size:27px;line-height:1.2;font-weight:800;color:#161b21">' + head + "</h1>"
