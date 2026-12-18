@@ -203,16 +203,57 @@ function poMail(cfg, kind, p, base, tok, rec) {
   const fill = t => String(t || "").replace(/\{(\w+)\}/g, (m, k) => v[k] != null ? String(v[k]) : m).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   const subject = fill(rec && kind === "i" ? cfg.csubject : kind === "r" ? cfg.rsubject : cfg.subject).slice(0, 200);
   const text = fill(rec && kind === "i" ? cfg.cbody : kind === "r" ? cfg.rbody : cfg.body);
+  const IMG = "https://images.squarespace-cdn.com/content/v1/6910fffd64ee25558d6d1079/";
+  const F = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;";
+  const BTN = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:26px 0 22px"><tr><td align="center" bgcolor="#1d5fd1" style="border-radius:10px"><a href="' + poEsc(buy) + '" style="display:block;padding:16px 22px;' + F + 'font-size:17px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:10px">Buy your Trickler &rarr;</a></td></tr></table>';
+  let btnDone = false;
   const paras = text.split(/\n{2,}/).map(par => {
     const t = par.trim();
-    if (t === buy) return '<p style="margin:22px 0"><a href="' + poEsc(buy) + '" style="background:#1d5fd1;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:8px;display:inline-block">Buy your Trickler</a></p>';
-    if (t === rl) return '<p style="margin:0 0 18px"><a href="' + poEsc(rl) + '" style="color:#5a6573">I don\'t want it anymore: release my spot</a></p>';
-    return '<p style="margin:0 0 14px">' + poEsc(t).replace(/\n/g, "<br>").split(poEsc(buy)).join('<a href="' + poEsc(buy) + '" style="color:#1d5fd1">' + poEsc(cfg.buyUrl) + "</a>").split(poEsc(rl)).join('<a href="' + poEsc(rl) + '" style="color:#5a6573">release my spot</a>') + "</p>";
-  }).join("");
-  const html = '<!doctype html><html><body style="margin:0;padding:0;background:#ffffff"><div style="max-width:560px;margin:0 auto;padding:24px 18px;font:15px/1.55 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#161b21">'
-    + '<div style="font:italic 800 18px/1 Arial Black,Arial,sans-serif;letter-spacing:.02em;margin-bottom:18px">MEEHL SOLUTIONS</div>' + paras
-    + '<p style="margin:24px 0 0;color:#5a6573;font-size:12px">Order update for pre-order #' + poEsc(p.n) + '. You are getting this because you reserved a Meehl Solutions Trickler.</p>'
-    + '<img src="' + poEsc(base + "/t/o/" + tok + ".gif") + '" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px"></div></body></html>';
+    if (t === buy) { btnDone = true; return BTN; }
+    if (t === rl) return '<p style="margin:0 0 18px;text-align:center"><a href="' + poEsc(rl) + '" style="color:#5a6573;font-size:14px">I don\'t want it anymore: release my spot</a></p>';
+    return '<p style="margin:0 0 16px">' + poEsc(t).replace(/\n/g, "<br>").split(poEsc(buy)).join('<a href="' + poEsc(buy) + '" style="color:#1d5fd1">' + poEsc(cfg.buyUrl) + "</a>").split(poEsc(rl)).join('<a href="' + poEsc(rl) + '" style="color:#5a6573">release my spot</a>') + "</p>";
+  }).join("") + (btnDone ? "" : BTN);
+  const lc = rec && kind === "i";
+  const fn = poEsc(v.first || "");
+  const head = lc ? "Still want your Trickler" + (fn ? ", " + fn : "") + "?" : kind === "r" ? "Your Trickler is still waiting" + (fn ? ", " + fn : "") + "." : "Your Trickler is ready" + (fn ? ", " + fn : "") + ".";
+  const sub = lc ? "Your spot is still held, but not for much longer." : kind === "r" ? "Your place in line is held. It just needs checkout." : "Your wait is over. Your place in line came up.";
+  const pre = lc ? "Your Trickler spot is still held. Buy it or release it in one click." : "Your place in line came up. Your Meehl Trickler is ready to order.";
+  const step = (n, label, note, st) => {
+    const c = st === "done" ? "#1f9d55" : st === "now" ? "#1d5fd1" : "#c9d1da";
+    const dot = '<div style="width:30px;height:30px;line-height:30px;border-radius:15px;margin:0 auto 6px;background:' + (st === "next" ? "#ffffff" : c) + ';border:2px solid ' + c + ';color:' + (st === "next" ? "#8a95a3" : "#ffffff") + ';font-weight:700;font-size:14px;text-align:center">' + (st === "done" ? "&#10003;" : n) + "</div>";
+    return '<td width="33%" align="center" valign="top" style="' + F + 'padding:0 4px">' + dot + '<div style="font-size:13px;font-weight:700;color:' + (st === "next" ? "#8a95a3" : "#161b21") + '">' + label + '</div><div style="font-size:12px;color:#5a6573">' + note + "</div></td>";
+  };
+  const steps = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 26px;background:#f4f6f9;border-radius:12px"><tr><td style="padding:16px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+    + step(1, "Reserved", poEsc(v.date || "Pre-order #" + p.n), "done") + step(2, "Ready to buy", lc ? "Waiting on you" : "Today", "now") + step(3, "Ships out", "From Oregon", "next")
+    + "</tr></table></td></tr></table>";
+  const kit = (img, nm, d) => '<td width="50%" valign="top" style="padding:0 6px"><a href="' + poEsc(buy) + '" style="text-decoration:none;color:#161b21"><img src="' + IMG + img + '?format=500w" width="250" alt="' + nm + '" style="display:block;width:100%;max-width:250px;height:auto;border:0;border-radius:10px;background:#f4f6f9"><div style="' + F + 'font-size:14px;font-weight:700;margin:8px 0 2px">' + nm + '</div><div style="' + F + 'font-size:13px;color:#5a6573;line-height:1.4">' + d + "</div></a></td>";
+  const kits = lc ? "" : '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 6px;border-top:1px solid #e3e8ee"><tr><td style="padding:24px 0 12px;' + F + '"><div style="font-size:12px;font-weight:700;letter-spacing:.12em;color:#1d5fd1;text-transform:uppercase">Make it a kit</div><div style="font-size:18px;font-weight:800;color:#161b21;margin-top:4px">Save when you bundle at checkout</div></td></tr></table>'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px"><tr>'
+    + kit("f6ce6a30-6645-45e3-96b3-dca725702c62/meehl-trickler-standard-kit.jpg", "Standard Kit", "The Trickler with our starter accessories, for less than buying them one by one.")
+    + kit("69fc260f-61b4-4cd9-b5ec-828a76bc9789/meehl-trickler-ultimate-kit.jpg", "Ultimate Kit", "The full bench setup, with our biggest bundle savings.")
+    + "</tr></table>";
+  const spec = (big, small) => '<td width="33%" align="center" valign="top" style="' + F + 'padding:14px 4px"><div style="font-size:20px;font-weight:800;color:#ffffff">' + big + '</div><div style="font-size:12px;color:#aab4c0;margin-top:2px">' + small + "</div></td>";
+  const specs = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#20262d" style="background:#20262d;border-radius:12px;margin:22px 0 0"><tr>'
+    + spec("6&ndash;8 s", "per charge") + spec("&plusmn;0.02 gr", "typical accuracy") + spec("Stick", "powders, built for them")
+    + '</tr><tr><td colspan="3" align="center" style="' + F + 'padding:0 14px 16px;font-size:13px;color:#d6dde5;font-style:italic">Built by a competitor, for competitors.</td></tr></table>';
+  const html = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><style>@media (max-width:480px){.ms-w{font-size:15px!important}.ms-n{font-size:10px!important}.ms-p{padding-left:18px!important;padding-right:18px!important}}</style></head>'
+    + '<body style="margin:0;padding:0;background:#eef1f5">'
+    + '<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#eef1f5;font-size:1px;line-height:1px">' + poEsc(pre) + "&#8204;&nbsp;".repeat(40) + "</div>"
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eef1f5" style="background:#eef1f5"><tr><td align="center" style="padding:24px 10px">'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background:#ffffff;border-radius:14px;overflow:hidden">'
+    + '<tr><td bgcolor="#20262d" style="background:#20262d;padding:18px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+    + '<td class="ms-w" style="font:italic 900 19px/1 \'Arial Black\',Arial,sans-serif;white-space:nowrap;letter-spacing:.03em;color:#ffffff">MEEHL SOLUTIONS</td>'
+    + '<td class="ms-n" align="right" style="' + F + 'font-size:12px;font-weight:700;letter-spacing:.1em;color:#aab4c0;padding-left:12px;white-space:nowrap">PRE-ORDER #' + poEsc(p.n) + "</td></tr></table></td></tr>"
+    + '<tr><td style="background:#f4f6f9"><a href="' + poEsc(buy) + '"><img src="' + IMG + '85ca2225-b87a-4978-b459-b511ccef1cb2/Meehl+Solutions+Trickler.jpeg?format=1000w" width="600" alt="The Meehl Solutions Trickler" style="display:block;width:100%;max-width:600px;height:auto;border:0"></a></td></tr>'
+    + '<tr><td class="ms-p" style="padding:28px 26px 8px;' + F + 'font-size:16px;line-height:1.6;color:#161b21">'
+    + '<div style="font-size:12px;font-weight:700;letter-spacing:.12em;color:#1d5fd1;text-transform:uppercase;margin-bottom:6px">' + (lc ? "Last call" : kind === "r" ? "Reminder" : "Order update") + "</div>"
+    + '<h1 style="margin:0 0 6px;font-size:27px;line-height:1.2;font-weight:800;color:#161b21">' + head + "</h1>"
+    + '<p style="margin:0 0 22px;font-size:16px;color:#5a6573">' + sub + "</p>"
+    + steps + paras + kits + specs
+    + "</td></tr>"
+    + '<tr><td style="padding:22px 26px 26px;' + F + 'font-size:12px;line-height:1.5;color:#5a6573;border-top:1px solid #e3e8ee">Questions? Just reply to this email and a real person at Meehl Solutions will answer.<br><br>Order update for pre-order #' + poEsc(p.n) + ". You are getting this because you reserved a Meehl Solutions Trickler. No payment was taken for your reservation.</td></tr>"
+    + "</table></td></tr></table>"
+    + '<img src="' + poEsc(base + "/t/o/" + tok + ".gif") + '" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px"></body></html>';
   return { subject, text: text.split(buy).join(cfg.buyUrl), html };
 }
 async function poEvents(env, people) {
