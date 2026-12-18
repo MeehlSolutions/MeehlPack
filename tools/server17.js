@@ -26,7 +26,7 @@ function reqToShifts(t, r, start) {
   let n = 0;
   for (let d = start; d <= r.to; d = tDay(d, 1)) {
     if (!r.days.includes(tDow(d))) continue;
-    if (t.closed.some(c => c.date === d && c.kind !== "carrier")) continue;
+    if (!t.cfg.open.includes(tDow(d)) || t.closed.some(c => c.date === d && c.kind !== "carrier")) continue;
     if (t.off.some(o => o.uid === r.uid && o.st === "approved" && o.from <= d && o.to >= d)) continue;
     const L = t.shifts[d] = t.shifts[d] || []; if (L.some(x => x.uid === r.uid)) continue;
     L.push({ id: tId(), uid: r.uid, from: r.start, to: r.end, note: "" }); n++;
@@ -147,7 +147,7 @@ async function team17(req, env, url, w, b) {
     const a = b.action; const today = dayKey();
     if (a === "add") {
       if (!T_DATE.test(b.from) || !T_DATE.test(b.to) || b.to < b.from) return bad("Pick the first and last day.");
-      if (!lead && b.to < today) return bad("Pick days from today on.");
+      if (!lead && b.from < today) return bad("Pick days from today on.");
       if (tDay(b.from, 92) < b.to) return bad("Keep it to 3 months at a time.");
       if (!T_TIME.test(b.start) || !T_TIME.test(b.end) || b.start >= b.end) return bad("Pick a start time before the end time.");
       const days = Array.isArray(b.days) ? [...new Set(b.days.map(Number).filter(n => n >= 0 && n <= 6))] : [0, 1, 2, 3, 4, 5, 6];

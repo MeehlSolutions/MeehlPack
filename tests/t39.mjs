@@ -15,7 +15,7 @@ const today=(await W("/api/x/team"))[1].today; const add=(d,n)=>{ const x=new Da
 const mreq=r.team.reqs[0].id;
 [st,r]=await W("/api/x/team/req",{action:"add",from:add(today,2),to:add(today,1),start:"09:00",end:"15:00"},"4444"); ok(st===400,"end before start refused");
 [st,r]=await W("/api/x/team/req",{action:"add",from:add(today,2),to:add(today,4),start:"15:00",end:"09:00"},"4444"); ok(st===400,"bad hours refused");
-[st,r]=await W("/api/x/team/req",{action:"add",from:add(today,-9),to:add(today,-2),start:"09:00",end:"15:00"},"4444"); ok(st===400,"past range refused for packer");
+[st,r]=await W("/api/x/team/req",{action:"add",from:add(today,-1),to:add(today,2),start:"09:00",end:"15:00"},"4444"); ok(st===400,"range starting in the past refused for packer");
 [st,r]=await W("/api/x/team/req",{action:"add",uid:ids.Mary,from:add(today,1),to:add(today,3),start:"09:00",end:"15:00"},"5555"); ok(st===403,"Bob can't submit for Mary");
 [st,r]=await W("/api/x/team/req",{action:"del",id:mreq},"5555"); ok(st===403,"Bob can't delete Mary's");
 [st,r]=await W("/api/x/team/req",{action:"add",from:today,to:add(today,6),start:"12:00",end:"17:00",shifts:true},"5555"); ok(st===200&&r.changed===7,"Bob submits + puts on schedule: "+r.changed);
@@ -24,6 +24,10 @@ const mreq=r.team.reqs[0].id;
 [st,r]=await W("/api/x/team/off",{action:"request",from:add(today,5),to:add(today,5),kind:"personal"},"5555");
 [st,r]=await W("/api/x/team/req",{action:"shifts",id:mreq},"6666"); const exp=[...Array(20)].map((_,i)=>add(today,i+1)).filter(d=>{ const w=new Date(d+"T12:00:00Z").getUTCDay(); return w>=1&&w<=5&&d!==add(today,8)&&d!==add(today,9); }).length;
 ok(st===200&&r.changed===exp,"lead puts Mary's range on schedule, skipping closed + time off: "+r.changed+"/"+exp);
+{ [st,r]=await W("/api/x/team/cfg",{cfg:{open:[1,2,3,4,5]}}); const before=Object.values(r.team.shifts).flat().length;
+  [st,r]=await W("/api/x/team/req",{action:"add",from:add(today,21),to:add(today,27),start:"08:00",end:"12:00",shifts:true},"6666"); ok(st===200&&r.changed===5,"weekends skipped when shop closed weekends: "+r.changed);
+  [st,r]=await W("/api/x/team/req",{action:"del",id:r.id},"6666"); await W("/api/x/team/cfg",{cfg:{open:[0,1,2,3,4,5,6]}});
+  const t0=(await W("/api/x/team"))[1].team; for(const d of Object.keys(t0.shifts)) if(d>=add(today,21)) for(const x of t0.shifts[d]) await W("/api/x/team/shift",{action:"del",date:d,id:x.id},"6666"); }
 const b=await chromium.launch();
 async function as(pin,vp){ const pg=await b.newPage({viewport:vp||{width:1500,height:950}}); pg.on("pageerror",e=>{ errs.push(e.message); console.log("PAGEERR",e.message); });
   await pg.route("**/*", async rt=>{ const q=rt.request(), u=q.url(); if(!u.startsWith("http://t.local")) return rt.fulfill({body:""});

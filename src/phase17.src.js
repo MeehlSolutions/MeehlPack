@@ -15,13 +15,13 @@ const tmMe=()=>TM.data&&TM.data.me||{};
 const tmLead=()=>isAtLeast("lead");
 const tmName=id=>((TM.data&&TM.data.people||[]).find(p=>p.id===id)||{}).name||"Someone";
 const tmToday=()=>TM.data&&TM.data.today||new Date().toISOString().slice(0,10);
-function tmOffOn(uid,d,st){ return (TM.data.team.off||[]).find(o=>o.uid===uid && o.from<=d && o.to>=d && (st?o.st===st:/pending|approved/.test(o.st))); }
+function tmOffOn(uid,d,st){ const L=(TM.data.team.off||[]).filter(o=>o.uid===uid && o.from<=d && o.to>=d); if(st) return L.find(o=>o.st===st); return L.find(o=>o.st==="approved")||L.find(o=>o.st==="pending"); }
 const tmClosed=d=>(TM.data.team.closed||[]).find(c=>c.date===d);
 const tmShifts=d=>(TM.data.team.shifts[d]||[]).slice().sort((a,b)=>a.from<b.from?-1:a.from>b.from?1:tmName(a.uid).localeCompare(tmName(b.uid)));
 async function tmLoad(){ if(TM.busy) return; TM.busy=true; try{ TM.data=await apiJ("/api/x/team"); TM.err=""; }catch(e){ TM.err=errMsg(e); } TM.busy=false; if(BT.view==="team") renderBoard(); tmBadge(); }
 async function tmPost(path, body, okMsg){ try{ TM.data=await apiJ("/api/x/team"+path, body); if(okMsg) MC.toast(okMsg,"ok"); renderBoard(); tmBadge(); return TM.data; }catch(e){ MC.toast(errMsg(e),"bad"); return null; } }
 // people who are only the main PIN aren't scheduled unless they have shifts
-const tmPeople=()=>(TM.data.people||[]).filter(p=>!p.owner || Object.values(TM.data.team.shifts).some(L=>L.some(s=>s.uid===p.id)) || TM.data.team.avail[p.id]);
+const tmPeople=()=>(TM.data.people||[]).filter(p=>!p.owner || p.id===tmMe().id || Object.values(TM.data.team.shifts).some(L=>L.some(s=>s.uid===p.id)) || TM.data.team.avail[p.id] || (TM.data.team.reqs||[]).some(r=>r.uid===p.id));
 function tmTodo(){ if(!TM.data) return 0; const t=TM.data.team; return (t.off||[]).filter(o=>o.st==="pending").length; }
 function tmBadge(){ const b=$("tabTeam"); if(!b) return; const n=tmLead()?tmTodo():0; b.textContent="Team"+(n?" ("+n+")":""); }
 
@@ -134,7 +134,7 @@ function tmCal(c){
   if(innerWidth<760){ // phone: one card per day
     days.forEach(d=>{ const x=info(d); const card=el("div","tm-day"+(d===today?" today":"")+(x.short?" short":""));
       const h=el("div","tm-dh"); h.append(el("b",null,tmFd(d,{weekday:"long",month:"numeric",day:"numeric"})), el("span","bt-sub",x.cl?x.cl.name:x.open?x.n+" working":"Closed")); card.append(h);
-      ppl.forEach(p=>{ const sh=(T.shifts[d]||[]).find(s=>s.uid===p.id); const off=tmOffOn(p.id,d); if(!sh && !off) return; const r=el("div","tm-row"); r.append(el("span",null,p.name), cellFor(p,d)); card.append(r); });
+      ppl.forEach(p=>{ const sh=(T.shifts[d]||[]).find(s=>s.uid===p.id); const off=tmOffOn(p.id,d); if(!sh && !off && !tmReqOn(p.id,d)) return; const r=el("div","tm-row"); r.append(el("span",null,p.name), cellFor(p,d)); card.append(r); });
       if(lead || d>=today) card.append(xBtn(lead?"Add a shift":"Add my shift",()=>tmShiftDlg(d,null,lead?null:tmMe().id)));
       c.append(card); });
     return;
@@ -209,9 +209,9 @@ const TM_LEG=[["k-sh","Scheduled"],["k-av","Can work"],["k-off","Time off"],["k-
 function tmItems(d){ // everything on a day, per person
   const T=TM.data.team; const out=[]; const ppl=tmPeople().filter(p=>TM.who==="all"||p.id===TM.who);
   ppl.forEach(p=>{ const sh=(T.shifts[d]||[]).find(s=>s.uid===p.id); const off=tmOffOn(p.id,d);
+    if(sh) out.push({p, k:"k-sh", t:tmT(sh.from)+"–"+tmT(sh.to), s:sh});
     if(off&&off.st==="approved") out.push({p, k:"k-off", t:(TM_KIND[off.kind]||[off.kind])[0]+(off.part?" ("+off.part+")":""), o:off});
-    else if(sh) out.push({p, k:"k-sh", t:tmT(sh.from)+"–"+tmT(sh.to), s:sh});
-    else { const rq=tmReqOn(p.id,d); if(rq) out.push({p, k:"k-av", t:tmT(rq.start)+"–"+tmT(rq.end), r:rq}); }
+    else if(!sh){ const rq=tmReqOn(p.id,d); if(rq) out.push({p, k:"k-av", t:tmT(rq.start)+"–"+tmT(rq.end), r:rq}); }
     if(off&&off.st==="pending") out.push({p, k:"k-offp", t:(TM_KIND[off.kind]||[off.kind])[0]+"?", o:off}); });
   const ord={"k-sh":0,"k-av":1,"k-offp":2,"k-off":3}; return out.sort((a,b)=>ord[a.k]-ord[b.k]||a.p.name.localeCompare(b.p.name));
 }
