@@ -140,7 +140,7 @@ function renderGrid(v){
   }
   function drawBar(){
     bar.textContent="";
-    const sel=selOrders(); const rdy=sel.filter(x=>{ const i=batchInfo(x); return i.pk||i.loose; });
+    const sel=selOrders(); const rdy=sel.filter(btCan);
     bar.append(el("div","bt-count", sel.length? sel.length+" ticked · "+rdy.length+" can batch" : "Tick orders for pick lists, packing slips or a batch. Click a row to pack it."));
     const mk=(t,fn,cls,dis)=>{ const b=el("button","btn "+(cls||"ghost"),t); b.type="button"; b.disabled=!!dis; if(dis) b.classList.add("off"); b.onclick=fn; bar.append(b); return b; };
     mk("Pick lists, 1 per order ("+sel.length+")", ()=>printPickEach(sel), "ghost", !sel.length);
