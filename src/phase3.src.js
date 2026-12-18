@@ -87,7 +87,7 @@ function splitRow(r){
 }
 
 // ----- carrier pickups -----
-const PU={day:null, carrier:null, sel:null, start:"12:00", end:"17:00", notes:"", eod:null, data:null, ask:null, busy:"", err:"", msg:""};
+const PU={day:null, carrier:null, sel:null, start:(localStorage.getItem("puStart")||"09:00"), end:(localStorage.getItem("puEnd")||"15:00"), notes:"Bay door", eod:null, data:null, ask:null, busy:"", err:"", msg:""};
 const PU_FEES={ "se-5298012":"USPS Package Pickup is free.", "se-5298013":"UPS may charge an on-call pickup fee to your UPS account (no fee if you have a daily pickup).", "se-5298014":"FedEx may charge a pickup fee for Ground; Express pickups are usually free." };
 function puLoad(){
   apiJ("/api/ship/pickups").then(r=>{ PU.data=r; renderBoard(); }).catch(e=>{ PU.data={err:errMsg(e), pickups:[], log:[]}; renderBoard(); });
@@ -117,7 +117,7 @@ function renderPickup(v){
   if(!PU.eod){ c.append(el("p","hint","Loading packages…")); puLoadDay(); return; }
   // contact
   const ct=PU.data.contact; const cr=el("div","note-box"+(ct&&ct.phone?" ok":"")); cr.style.display="flex"; cr.style.justifyContent="space-between"; cr.style.alignItems="center"; cr.style.gap="10px";
-  cr.append(el("span",null, ct&&ct.phone ? "Contact: "+ct.name+" · "+ct.phone+" · "+ct.email : "Add a pickup contact first (name, email, phone)."));
+  cr.append(el("span",null, ct&&ct.phone ? "Pickup name: Tia Meehl · "+ct.phone+" · "+ct.email : "Add a pickup contact first (name, email, phone)."));
   const ce=el("button","btn ghost sm",ct&&ct.phone?"Edit":"Add contact"); ce.type="button"; ce.onclick=openPickupContact; cr.append(ce); c.append(cr);
   // day
   const dr=el("div","row"); dr.style.cssText="align-items:center;flex-wrap:wrap;margin-top:12px";
@@ -143,11 +143,11 @@ function renderPickup(v){
     c.append(t);
     // window + notes
     const wr=el("div","row"); wr.style.cssText="align-items:center;flex-wrap:wrap;margin-top:12px";
-    const s1=el("input","bt-sel"); s1.type="time"; s1.value=PU.start; s1.onchange=()=>{ PU.start=s1.value; PU.ask=null; };
-    const s2=el("input","bt-sel"); s2.type="time"; s2.value=PU.end; s2.onchange=()=>{ PU.end=s2.value; PU.ask=null; };
+    const s1=el("input","bt-sel"); s1.type="time"; s1.value=PU.start; s1.onchange=()=>{ PU.start=s1.value; localStorage.setItem("puStart",s1.value); PU.ask=null; };
+    const s2=el("input","bt-sel"); s2.type="time"; s2.value=PU.end; s2.onchange=()=>{ PU.end=s2.value; localStorage.setItem("puEnd",s2.value); PU.ask=null; };
     s1.setAttribute("aria-label","Ready from"); s2.setAttribute("aria-label","Ready until");
     wr.append(el("label","lbl","Ready from"), s1, el("label","lbl","until"), s2); c.append(wr);
-    const nt=el("input","txt"); nt.placeholder="Note for the driver (optional), e.g. Packages at the shop door"; nt.value=PU.notes; nt.style.cssText="width:100%;margin-top:10px;font:500 15px var(--f-body)"; nt.oninput=()=>{ PU.notes=nt.value; }; c.append(nt);
+    const nt=el("input","txt"); nt.placeholder="Where the driver picks up (Bay door if left empty)"; nt.value=PU.notes; nt.style.cssText="width:100%;margin-top:10px;font:500 15px var(--f-body)"; nt.oninput=()=>{ PU.notes=nt.value; }; c.append(nt);
     if(e.id && PU_FEES[e.id]) c.append(el("p","hint",PU_FEES[e.id]));
     const n=PU.sel.size; const can=n && ct && ct.phone && e.id && !PU.busy;
     const key=PU.day+e.id+n+PU.start+PU.end;
