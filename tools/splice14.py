@@ -26,9 +26,9 @@ rep('  if (!url.pathname.startsWith("/api/") || req.method === "OPTIONS") return
 # x13 dispatch
 rep('    if (p === "/api/x/me") {', '    if (p.startsWith("/api/x/po/")) return await po14(req, env, url, w, b);\n    if (p === "/api/x/me") {')
 # gates
-rep('"/api/ship/customcat"]);', '"/api/ship/customcat", "/api/x/po/cfg"]);')
+rep('"/api/ship/customcat"]);', '"/api/ship/customcat", "/api/x/po/cfg", "/api/x/po/fulfill"]);')
 rep('"/api/x/claim", "/api/x/audit"]);', '"/api/x/claim", "/api/x/audit", "/api/x/po/batch", "/api/x/po/send", "/api/x/po/delivery"]);')
-rep('"/api/bomark": "Backorder mark",', '"/api/bomark": "Backorder mark", "/api/x/po/send": "Pre-order emails", "/api/x/po/batch": "Pre-order batch", "/api/x/po/cfg": "Pre-order settings",')
+rep('"/api/bomark": "Backorder mark",', '"/api/bomark": "Backorder mark", "/api/x/po/send": "Pre-order emails", "/api/x/po/batch": "Pre-order batch", "/api/x/po/cfg": "Pre-order settings", "/api/x/po/fulfill": "Marked pre-orders fulfilled",')
 # cron: keep the customer index + pre-order line fresh
 rep('async scheduled(event, env, ctx) { ', 'async scheduled(event, env, ctx) { ctx.waitUntil(custStep(env).then(() => poBuild(env)).catch(e => console.log("po err", e && e.message))); ')
 # Squarespace rows: real field names (region, phoneNumber) + zip; re-read once

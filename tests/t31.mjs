@@ -94,6 +94,13 @@ rr=await worker.fetch(new Request("http://t.local/t/r/bogus12345"),env); ok(rr.s
 [st,r]=await W("/api/x/po/line"); const by3=Object.fromEntries(r.rows.map(x=>[x.n,x])); ok(by3["1950"].st==="released"&&r.counts.released===1,"released in line");
 [st,r]=await W("/api/x/po/send",{id:RB.id,kind:"r",nums:["1950","3922"]}); ok(r.sent===1,"no reminder to released ("+r.sent+")");
 [st,r]=await W("/api/x/po/cfg",{cbody:"{buy_link} only"}); ok(st===400,"last call needs release link");
+// fulfill bought pre-orders
+{ const sqCalls=[]; const _ff=globalThis.fetch; globalThis.fetch=async(u,init={})=>{ if(String(u).includes("/fulfillments")){ sqCalls.push([String(u),init.body]); return new Response(null,{status:204}); } return _ff(u,init); };
+[st,r]=await W("/api/x/po/fulfill",{nums:["1962","1961","1964"]}); ok(st===200&&r.results[0].ok&&r.results[1].ok===false&&r.results[2].ok,"fulfill results "+JSON.stringify(r.results));
+ok(sqCalls.length===2&&sqCalls[0][0].endsWith("/orders/c/fulfillments")&&JSON.parse(sqCalls[0][1]).shouldSendNotification===false,"fulfill call, no email "+JSON.stringify(sqCalls[0]));
+[st,r]=await W("/api/x/po/fulfill",{nums:["1962"]}); ok(r.results[0].already&&sqCalls.length===2,"no double fulfill");
+[st,r]=await W("/api/x/po/fulfill",{nums:["1962"]},"5555"); ok(st===403,"packer can't fulfill");
+globalThis.fetch=_ff; }
 // UI
 const b=await chromium.launch(); const pg=await b.newPage({viewport:{width:1600,height:1000}});
 pg.on("pageerror",e=>console.log("PAGEERR",e.message)); pg.on("console",m2=>{ if(m2.type()==="error"&&!/Failed to load resource/.test(m2.text())) console.log("CONSOLE",m2.text()); });

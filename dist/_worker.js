@@ -44,8 +44,8 @@ const APP = {
 export default APP;
 
 // ===== Phase 14 start: Trickler pre-order line, invite batches, tracked order-update emails, public banner status =====
-const PO_V = 3;
-const PO_PRE_SKU = new Set(["MS-TRK-PRE", "MS-TRK-PRE-FX123", "SQ7382314", "SQ5516793"]);
+const PO_V = 4;
+const PO_PRE_SKU = new Set(["MS-TRK-PRE", "MS-TRK-PRE-FX123", "SQ7382314", "SQ5516793", "SQ3354348"]);
 const PO_TRK_SKU = /^MS-TRK(-(STD|ULT))?(-FX123)?(-CVR)?$/;
 const poIsPre = (sku, nm) => PO_PRE_SKU.has(String(sku || "").toUpperCase()) || (/pre[ -]?order/i.test(nm || "") && /trickler/i.test(nm || ""));
 const poIsTrk = (sku, nm) => !poIsPre(sku, nm) && (PO_TRK_SKU.test(String(sku || "").toUpperCase()) || /^meehl solutions trickler( ·|$)/i.test(String(nm || "").trim()));
@@ -79,10 +79,10 @@ async function poBuild(env, force) {
   const sig = (idx.at || 0) + ":" + (cfg.legacyThrough) + ":" + Object.keys(inv).length + ":" + (cfg.skip || []).join(",") + ":" + (cfg.legacy || []).join(",") + ":" + (inv._u || 0) + ":" + Object.keys(rel).length + ":" + JSON.stringify(cfg.waves || []);
   if (cached && !force && cached.sig === sig && cached.v === PO_V) return Object.assign(cached, { prog });
   const pre = [], byEm = {}, byNk = {};
-  for (const r of Object.values(idx.rows || {})) {
+  for (const [rk, r] of Object.entries(idx.rows || {})) {
     let pq = 0, tq = 0;
     for (const it of r.it || []) { const [sku, q, nm] = it; if (poIsPre(sku, nm)) pq += q || 1; else if (poIsTrk(sku, nm)) tq += q || 1; }
-    if (r.src === "web" && pq && !tq) pre.push({ r, q: pq });
+    if (r.src === "web" && pq && !tq) pre.push({ r, q: pq, sid: rk.slice(3) });
     if (tq && (r.src !== "web" || (r.tot || 0) > 0) && !/^(cancel+ed)$/.test(r.st)) {
       const b = { n: r.n, d: r.d, q: tq, src: r.src };
       const em = String(r.em || "").trim().toLowerCase(); if (em) (byEm[em] = byEm[em] || []).push(b);
@@ -91,12 +91,12 @@ async function poBuild(env, force) {
   }
   const skip = new Set((cfg.skip || []).map(String)), legacy = new Set((cfg.legacy || []).map(String));
   const seen = new Set(); const rows = [];
-  for (const { r, q } of pre) {
+  for (const { r, q, sid } of pre) {
     const n = String(r.n || ""); if (!n || seen.has(n)) continue; seen.add(n);
     const em = String(r.em || "").trim().toLowerCase();
     const cands = [...(byEm[em] || []), ...(byNk[poNk(r)] || [])].filter(b => b.d >= r.d && b.n !== n).sort((a, b) => a.d < b.d ? -1 : 1);
     const buy = cands.find(b => b.src === "web") || cands[0];
-    const x = { n, d: r.d, nm: r.nm || "", em, q, ci: r.ci || "", stt: r.stt || "", cc: r.cc || "", ph: r.ph || "" };
+    const x = { n, d: r.d, nm: r.nm || "", em, q, ci: r.ci || "", stt: r.stt || "", cc: r.cc || "", ph: r.ph || "", sid, ful: /fulfilled/.test(r.st) ? 1 : 0 };
     const iv = inv[n];
     if (/cancel/.test(r.st)) x.st = "cancelled";
     else if (buy) { x.st = "bought"; x.bn = buy.n; x.bd = buy.d; x.bq = cands.reduce((a, b) => a + b.q, 0); }
@@ -240,6 +240,22 @@ async function po14(req, env, url, w, b) {
     await poSaveBatches(env, l); await kvPut(env, "po:inv", inv); await kvPut(env, "maillog", log.slice(0, 1000));
     return json({ ok: true, sent: todo.length, batch: bt });
   }
+  if (p === "/api/x/po/fulfill" && post) {
+    // Mark $0 pre-orders fulfilled in Squarespace (no customer email). Only rows the line shows as bought.
+    const L = await poBuild(env); const by = new Map((L.rows || []).map(x => [x.n, x]));
+    const nums = (Array.isArray(b.nums) ? b.nums : []).map(String).slice(0, 20);
+    const idx = await kvGet(env, "cust:idx", null); const out = [];
+    for (const n of nums) {
+      const x = by.get(n);
+      if (!x || x.st !== "bought" || !x.sid) { out.push({ n, ok: false, err: "not a bought pre-order" }); continue; }
+      if (x.ful) { out.push({ n, ok: true, already: true }); continue; }
+      const r = await fetch("https://api.squarespace.com/1.0/commerce/orders/" + encodeURIComponent(x.sid) + "/fulfillments", { method: "POST", headers: { authorization: "Bearer " + env.SQUARESPACE_API_KEY, "content-type": "application/json", "user-agent": "MeehlPackStation/1.0" }, body: JSON.stringify({ shouldSendNotification: false, shipments: [] }) });
+      if (r.ok || r.status === 204) { out.push({ n, ok: true }); if (idx && idx.rows["sq:" + x.sid]) idx.rows["sq:" + x.sid].st = "fulfilled"; }
+      else { const t = await r.text().catch(() => ""); out.push({ n, ok: false, err: "HTTP " + r.status + " " + clip(t, 160) }); if (r.status === 401 || r.status === 403) break; }
+    }
+    if (idx && out.some(o => o.ok && !o.already)) { idx.at = Date.now(); await kvPut(env, "cust:idx", idx); }
+    return json({ ok: true, results: out });
+  }
   if (p === "/api/x/po/delivery" && post) {
     if (!env.RESEND_API_KEY) return json({ error: "mail_not_configured" }, 501);
     const l = await poBatches(env); const bt = l.find(x => x.id === b.id); if (!bt) return json({ error: "not_found" }, 404);
@@ -317,7 +333,7 @@ async function whoForPin(env, pin) {
 async function identify(req, env) { try { const w = await whoForPin(env, req.headers.get("x-pack-pin")); if (w) WHO.set(req, w); return w; } catch (e) { return null; } }
 const whoOf = req => WHO.get(req) || null;
 const roleAtLeast = (w, r) => !!w && (ROLE_N[w.role] || 0) >= ROLE_N[r];
-const GATE_ADMIN = new Set(["/api/x/staff", "/api/x/guardcfg", "/api/x/costs", "/api/setting", "/api/presets", "/api/profiles", "/api/ship/customcat", "/api/x/po/cfg"]);
+const GATE_ADMIN = new Set(["/api/x/staff", "/api/x/guardcfg", "/api/x/costs", "/api/setting", "/api/presets", "/api/profiles", "/api/ship/customcat", "/api/x/po/cfg", "/api/x/po/fulfill"]);
 const GATE_LEAD = new Set(["/api/ship/void", "/api/ship/reship", "/api/ship/return/buy", "/api/ship/manual", "/api/ship/pickup", "/api/ship/pickup/cancel", "/api/x/warranty", "/api/x/claim", "/api/x/audit", "/api/x/po/batch", "/api/x/po/send", "/api/x/po/delivery"]);
 function roleGate(req, url) {
   const w = whoOf(req); if (!w || w.role === "admin") return null;
@@ -332,7 +348,7 @@ const AUDIT_PATHS = {
   "/api/ship/pickup": "Scheduled pickup", "/api/ship/pickup/cancel": "Cancelled pickup", "/api/mail": "Sent email", "/api/stock/adjust": "Changed stock", "/api/setting": "Changed settings",
   "/api/presets": "Changed box presets", "/api/profiles": "Changed ship profiles", "/api/ship/customcat": "Changed customs catalog", "/api/ship/customs": "Saved customs", "/api/sales": "Sale",
   "/api/x/staff": "Changed staff", "/api/x/guardcfg": "Changed guardrails", "/api/x/costs": "Changed product costs", "/api/x/rma": "Returns", "/api/x/warranty": "Warranty order",
-  "/api/x/claim": "Carrier claim", "/api/x/custnote": "Customer note", "/api/x/intlnote": "International invoice note", "/api/bomark": "Backorder mark", "/api/x/po/send": "Pre-order emails", "/api/x/po/batch": "Pre-order batch", "/api/x/po/cfg": "Pre-order settings",
+  "/api/x/claim": "Carrier claim", "/api/x/custnote": "Customer note", "/api/x/intlnote": "International invoice note", "/api/bomark": "Backorder mark", "/api/x/po/send": "Pre-order emails", "/api/x/po/batch": "Pre-order batch", "/api/x/po/cfg": "Pre-order settings", "/api/x/po/fulfill": "Marked pre-orders fulfilled",
 };
 async function auditAfter(env, req, url, bodyTxt, res) {
   try {
