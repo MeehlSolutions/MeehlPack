@@ -68,7 +68,7 @@ async function mainFetch(req, env, ctx) {
   return res;
 }
 // ----- label guardrails (checked on every buy) -----
-async function guardCfg(env) { return Object.assign({ over: 15, pct: 10, bigBuy: 100, block: [] }, (await kvGet(env, "set:guard", null)) || {}); }
+async function guardCfg(env) { return Object.assign({ over: 15, pct: 10, bigBuy: 100, block: [], idle: 15 }, (await kvGet(env, "set:guard", null)) || {}); }
 async function guardBuy(env, req, s, rate, amt, b) {
   const g = await guardCfg(env); const w = whoOf(req);
   const svc = (String(rate.service_code || "") + " " + String(rate.service_type || "")).toLowerCase();
@@ -125,7 +125,7 @@ async function x13(req, env, url) {
   const post = req.method === "POST"; const b = post ? await req.json().catch(() => ({})) : {};
   const who = w.name;
   try {
-    if (p === "/api/x/me") { const st = await staffGet(env); const g = await guardCfg(env); return json({ name: w.name, role: w.role, owner: !!w.owner, staff: st.people.filter(x => !x.off).length, bigBuy: g.bigBuy }); }
+    if (p === "/api/x/me") { const st = await staffGet(env); const g = await guardCfg(env); return json({ name: w.name, role: w.role, owner: !!w.owner, staff: st.people.filter(x => !x.off).length, bigBuy: g.bigBuy, idle: g.idle }); }
     if (p === "/api/x/staff") {
       const st = await staffGet(env, true);
       const pub = () => st.people.map(x => ({ id: x.id, name: x.name, role: x.role, off: !!x.off, t: x.t }));
@@ -158,7 +158,8 @@ async function x13(req, env, url) {
     }
     if (p === "/api/x/guardcfg") {
       if (!post) return json(await guardCfg(env));
-      const g = { over: Math.max(0, Math.min(500, +b.over || 0)), pct: Math.max(0, Math.min(100, +b.pct || 0)), bigBuy: Math.max(0, Math.min(5000, +b.bigBuy || 0)), block: (Array.isArray(b.block) ? b.block : []).map(x => clip(x, 40).trim()).filter(Boolean).slice(0, 20) };
+      const old = await guardCfg(env);
+      const g = { idle: b.idle != null ? Math.max(0, Math.min(480, parseInt(b.idle, 10) || 0)) : old.idle, over: b.over != null ? Math.max(0, Math.min(500, +b.over || 0)) : old.over, pct: b.pct != null ? Math.max(0, Math.min(100, +b.pct || 0)) : old.pct, bigBuy: b.bigBuy != null ? Math.max(0, Math.min(5000, +b.bigBuy || 0)) : old.bigBuy, block: Array.isArray(b.block) ? b.block.map(x => clip(x, 40).trim()).filter(Boolean).slice(0, 20) : old.block };
       await kvPut(env, "set:guard", g); return json({ ok: true, cfg: g });
     }
     if (p === "/api/x/guard/eod") { const d = url.searchParams.get("day") || dayKey(); if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_day" }, 400); return json(await guardEod(env, d)); }

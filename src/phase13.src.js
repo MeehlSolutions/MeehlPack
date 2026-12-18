@@ -32,6 +32,14 @@ function meMenu(){
   if(isAtLeast("admin")) row("Label guardrails…","Blocked services, over-paid check, approval limit.", openGuardCfg);
   m.box.append(rowOf(cancelBtn(m.close)));
 }
+// auto sign-out: staff PINs only, after ME.idle minutes with no clicks, keys or scans (Owner's main PIN stays signed in)
+let idleAt=Date.now();
+["pointerdown","keydown","touchstart","wheel"].forEach(ev=>document.addEventListener(ev,()=>{ idleAt=Date.now(); },{capture:true, passive:true}));
+setInterval(()=>{ if(!PIN || ME.owner || !ME.loaded || !(ME.idle>0)) return; if(Date.now()-idleAt < ME.idle*60000) return;
+  const was=ME.name; store.del("packPin"); PIN=""; Object.assign(ME,{name:"", role:"admin", owner:true, loaded:false}); meChip(); idleAt=Date.now();
+  document.querySelectorAll(".mc-modal-open").forEach(n=>n.remove());
+  askPin(was+" was signed out after "+(ME.idle||15)+" minutes with no activity. Type your PIN.").then(()=>meLoad());
+}, 20000);
 async function switchUser(){
   store.del("packPin"); PIN=""; Object.assign(ME,{name:"", role:"admin", owner:true, loaded:false}); meChip();
   const pm=$("pinMsg"); await askPin("Type your PIN."); if(pm) pm.textContent="Enter the pack-station PIN.";
@@ -40,7 +48,7 @@ async function switchUser(){
 
 // ===== staff & roles (Admin) =====
 async function openStaff(){
-  const m=modal("Staff & roles", 720); const body=el("div"); m.box.append(body); const err=xErr(m.box);
+  const m=modal("Staff & roles", 900); const body=el("div"); m.box.append(body); const err=xErr(m.box);
   let people=[];
   const load=async()=>{ try{ people=(await apiJ("/api/x/staff")).people||[]; err(""); }catch(e){ err(errMsg(e)); } draw(); };
   const save=async(o)=>{ try{ people=(await apiJ("/api/x/staff", o)).people||[]; err(""); draw(); MC.toast("Saved","ok"); meLoad(); return true; }catch(e){ err(errMsg(e)); return false; } };
@@ -59,6 +67,9 @@ async function openStaff(){
     const nm=xIn("","Name"), rl=xSel(ROLES.map(x=>[x[0],x[1]]),"packer"), pn=xIn("","PIN (4-8 digits)","150px"); pn.inputMode="numeric";
     const add=xBtn("Add",async()=>{ if(await save({action:"add", name:nm.value.trim(), role:rl.value, pin:pn.value.trim()})){ nm.value=""; pn.value=""; } },"");
     body.append(rowOf(nm, rl, pn, add));
+    body.append(el("div","qhead","Auto sign-out"));
+    const idl=xIn(ME.idle==null?15:ME.idle,"","80px"); idl.type="number"; idl.min="0";
+    body.append(rowOf(el("span",null,"Sign people out after"), idl, el("span",null,"minutes with no activity (0 = never). The main PIN stays signed in."), xBtn("Save",async()=>{ try{ await apiJ("/api/x/guardcfg",{idle:+idl.value||0}); MC.toast("Saved","ok"); meLoad(); }catch(e){ err(errMsg(e)); } })));
   };
   m.box.append(rowOf(cancelBtn(m.close))); body.append(el("p","hint","Loading…")); load();
 }

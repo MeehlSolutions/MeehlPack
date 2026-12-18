@@ -165,4 +165,7 @@ await pg.evaluate(()=>document.querySelectorAll(".mc-modal-open").forEach(n=>n.r
 // menu
 await pg.click("#meChip"); await pg.waitForTimeout(300); console.log("menu:", await pg.$eval(".mc-modal-open .card",e=>e.innerText.replace(/\s+/g," ").slice(0,300)));
 await pg.click(".mc-modal-open button:has-text('Staff & roles')"); await pg.waitForTimeout(600); await pg.screenshot({path:"/tmp/recv/t30-staff.png"});
+ok(/Auto sign-out/i.test(await pg.$eval(".mc-modal-open",e=>e.innerText)),"auto sign-out row in staff dialog");
+[st,r]=await W("/api/x/guardcfg",{idle:1}); ok(st===200,"idle save");
+{ const g=JSON.parse(kv.get("set:guard")||"{}"); ok(g.idle===1&&g.over===5&&g.bigBuy===5,"partial guardcfg keeps other fields "+JSON.stringify(g)); }
 await b.close();
