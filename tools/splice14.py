@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Idempotently splice tools/server14.js and its hooks into dist/_worker.js (and the project-files copy)."""
+import re, sys
+W = sys.argv[1] if len(sys.argv) > 1 else 'dist/_worker.js'
+s = open(W).read()
+blk = open('tools/server14.js').read().rstrip('\n') + '\n'
+a = s.find('// ===== Phase 14 start'); b = s.find('// ===== Phase 14 end =====')
+if a >= 0:
+    s = s[:a] + blk + s[b + len('// ===== Phase 14 end =====\n'):]
+else:
+    i = s.find('// ===== Phase 13 (Dec 2026)')
+    assert i > 0
+    s = s[:i] + blk + s[i:]
+
+def rep(old, new, must=True):
+    global s
+    if new in s: return
+    if old not in s:
+        if must: raise SystemExit('anchor missing: ' + old[:80])
+        return
+    s = s.replace(old, new, 1)
+
+# public routes before the PIN check
+rep('  if (!url.pathname.startsWith("/api/") || req.method === "OPTIONS") return APP.route(req, env);',
+    '  if (url.pathname.startsWith("/t/") || url.pathname.startsWith("/api/pub/") || url.pathname === "/line" || url.pathname === "/line/") { const pub = await poPublic(req, env, url, ctx); if (pub) return pub; }\n  if (!url.pathname.startsWith("/api/") || req.method === "OPTIONS") return APP.route(req, env);')
+# x13 dispatch
+rep('    if (p === "/api/x/me") {', '    if (p.startsWith("/api/x/po/")) return await po14(req, env, url, w, b);\n    if (p === "/api/x/me") {')
+# gates
+rep('"/api/ship/customcat"]);', '"/api/ship/customcat", "/api/x/po/cfg"]);')
+rep('"/api/x/claim", "/api/x/audit"]);', '"/api/x/claim", "/api/x/audit", "/api/x/po/batch", "/api/x/po/send", "/api/x/po/delivery"]);')
+rep('"/api/bomark": "Backorder mark",', '"/api/bomark": "Backorder mark", "/api/x/po/send": "Pre-order emails", "/api/x/po/batch": "Pre-order batch", "/api/x/po/cfg": "Pre-order settings",')
+# cron: keep the customer index + pre-order line fresh
+rep('async scheduled(event, env, ctx) { ', 'async scheduled(event, env, ctx) { ctx.waitUntil(custStep(env).then(() => poBuild(env)).catch(e => console.log("po err", e && e.message))); ')
+# Squarespace rows: real field names (region, phoneNumber) + zip; re-read once
+old_sq = 'stt: clip(a.state, 20), cc: a.countryCode || "", st: String(o.fulfillmentStatus || "").toLowerCase(),'
+new_sq = 'stt: clip(a.region || a.state, 20), z: clip(a.postalCode, 10), cc: a.countryCode || "", st: String(o.fulfillmentStatus || "").toLowerCase(),'
+rep(old_sq, new_sq)
+rep('ph: clip(a.phone || b.phone, 25), ci: clip(a.city, 40),', 'ph: clip(a.phoneNumber || a.phone || b.phoneNumber || b.phone, 25), ci: clip(a.city, 40),')
+rep('  const now = Date.now(); let changed = false;\n  // ShipStation: page through everything once',
+    '  const now = Date.now(); let changed = false;\n  if (idx.sq && idx.sq.v !== 2 && !(idx.sq.err === "no_permission" && now - (idx.sq.at || 0) < 86400000)) { idx.sq = { cursor: null, done: false, count: 0, v: 2 }; changed = true; }\n  // ShipStation: page through everything once')
+open(W, 'w').write(s)
+print('spliced', W)

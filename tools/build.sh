@@ -1,0 +1,4 @@
+set -e
+cd /home/user/meehlpack; P=/mnt/project-files/pack-station
+for f in phase2 phase4 phase6 phase7 phase12 phase13 phase14; do cp src/$f.src.js $P/$f.src.js; done
+python3 tools/splice14.py dist/_worker.js; cp dist/_worker.js $P/_worker.js; python3 tools/rebuild3.py; node --check /tmp/inline.js; cp $P/_worker.js dist/_worker.js; node --check dist/_worker.js; echo BUILD_OK

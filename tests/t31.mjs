@@ -1,0 +1,120 @@
+import { createRequire } from "module"; const require=createRequire("/node-tools/node_modules/");
+const { chromium } = require("playwright"); const fs=require("fs");
+const worker=(await import("/mnt/project-files/pack-station/_worker.js?"+Date.now())).default;
+const kv=new Map(); const PACK_KV={ async get(k,t){ const v=kv.get(k); return v==null?null:(t==="json"?JSON.parse(v):v); }, async put(k,v){ kv.set(k,v); }, async list(o){ return {keys:[...kv.keys()].filter(k=>k.startsWith(o.prefix||"")).map(name=>({name}))}; } };
+const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",RESEND_API_KEY:"re_test",PACK_KV};
+const ok=(c,m)=>console.log((c?"PASS ":"FAIL ")+m);
+// seeded customer index: web pre-orders + purchases
+const rows={};
+const web=(id,n,d,nm,em,ci,stt,it,tot,st="pending")=>{ rows["sq:"+id]={src:"web",n:String(n),d,nm,em,ci,stt,cc:"US",st,tot,it}; };
+const PRE=[["MS-TRK-PRE",1,"Meehl Solutions Powder Trickler V1 (Pre Order)"]];
+web("a",1950,"2026-07-14","Old Invitee","old@x.com","Boise","ID",PRE,0);
+web("b",1961,"2026-07-16","Amy Able","amy@x.com","Reno","NV",PRE,0);
+web("c",1962,"2026-07-16","Bob Buyer","bob@x.com","Reno","NV",PRE,0);
+web("c2",4100,"2026-12-10","Bob Buyer","bob@x.com","Reno","NV",[["MS-TRK-ULT",1,"Meehl Solutions Trickler"]],699.99,"fulfilled");
+web("d",1963,"2026-07-17","Cat Cancel","cat@x.com","Bend","OR",PRE,0,"canceled");
+web("e",1964,"2026-07-17","Dan Diffmail","dan1@x.com","Austin","TX",[["SQ7382314",2,"Meehl Solutions Powder Trickler V1 (Pre Order)"]],0);
+rows["ss:se-1"]={src:"ss",n:"4150",d:"2026-12-11",nm:"Dan Diffmail",em:"dan2@x.com",ci:"Austin",stt:"TX",it:[["MS-TRK",1,"Trickler"]]};
+web("f",1965,"2026-07-18","Eve Early","eve@x.com","Miami","FL",PRE,0);
+web("g",1966,"2026-07-18","Fay Four","fay@x.com","Tampa","FL",[["MS-TRK-PRE",4,"Meehl Solutions Powder Trickler V1 (Pre Order)"]],0);
+web("h",2578,"2026-09-01","Walker","w@x.com","X","CA",PRE,0);
+web("i",3922,"2026-11-01","Velayo","v@x.com","Y","CA",PRE,0);
+kv.set("cust:idx",JSON.stringify({rows,ss:{done:true,page:1,at:Date.now()},sq:{done:true,count:9,v:2,at:Date.now()},at:Date.now()}));
+let resend=[];
+globalThis.fetch=async(u,init={})=>{ u=String(u); const J=(o,st=200)=>new Response(JSON.stringify(o),{status:st});
+  if(u.endsWith("api.resend.com/emails/batch")){ const arr=JSON.parse(init.body); resend.push({arr,idem:init.headers["idempotency-key"]}); return J({data:arr.map((x,i)=>({id:"em_"+resend.length+"_"+i}))}); }
+  if(u.includes("api.resend.com/emails/")) return J({id:"x",last_event:u.includes("_1_0")?"bounced":"delivered"});
+  if(u.includes("squarespace.com")) return J({inventory:[],pagination:{hasNextPage:false}});
+  return J({},404); };
+const W=async(path,body,pin,method)=>{ const r=await worker.fetch(new Request("http://t.local"+path,{method:method||(body?"POST":"GET"),headers:{"x-pack-pin":pin||"1234","content-type":"application/json"},body:body?JSON.stringify(body):undefined}),env); let j={}; try{ j=await r.clone().json(); }catch(e){} return [r.status,j,r]; };
+let [st,r]=await W("/api/x/po/line"); ok(st===200,"line "+st+" "+JSON.stringify(r).slice(0,120));
+const by=Object.fromEntries((r.rows||[]).map(x=>[x.n,x]));
+ok(by["1950"].st==="invited"&&by["1950"].ib==="earlier","legacy invited");
+ok(by["1961"].st==="waiting","waiting");
+ok(by["1962"].st==="bought"&&by["1962"].bn==="4100","bought same email");
+ok(by["1963"].st==="cancelled","cancelled");
+ok(by["1964"].st==="bought"&&by["1964"].q===2,"bought by name+town, old SKU, qty 2");
+ok(by["2578"].st==="skipped","pulled ahead skipped");
+ok(by["3922"].st==="invited","legacy list invited");
+ok(r.counts.waiting===3&&r.counts.wunits===6,"counts "+JSON.stringify(r.counts));
+// staff roles
+kv.set("staff",JSON.stringify({salt:"s",people:[]}));
+// batch
+[st,r]=await W("/api/x/po/batch",{action:"create",nums:["1962"]}); ok(st===400,"can't batch a buyer");
+[st,r]=await W("/api/x/po/batch",{action:"create",nums:["1961","1965","1966"],upto:"1966"}); ok(st===200&&r.batch.people.length===3,"batch created");
+const B=r.batch;
+[st,r]=await W("/api/x/po/send",{id:B.id,kind:"i",nums:["1961","1965","1966"]}); ok(st===200&&r.sent===3,"sent 3");
+const m=resend[0].arr; ok(m.length===3&&m[0].to[0]==="amy@x.com"&&/pre-order #1961 is ready/.test(m[0].subject),"subject "+m[0].subject);
+ok(/Hi Amy/.test(m[0].text)&&m[0].text.includes("https://www.meehlsolutions.com/preorder/p/meehsolutionstrickler")&&!m[0].text.includes("{"),"text body");
+ok(m[0].html.includes("/t/o/"+B.people[0].tok+".gif")&&m[0].html.includes("Buy your Trickler")&&m[0].html.includes("/t/c/"+B.people[0].tok),"html pixel + tracked button");
+ok(/You reserved 4 units/.test(m[2].text),"qty line");
+ok(resend[0].idem&&resend[0].idem.startsWith("po-"),"idempotency key");
+[st,r]=await W("/api/x/po/send",{id:B.id,kind:"i",nums:["1961"]}); ok(r.sent===0&&resend.length===1,"no double send");
+const cfg=JSON.parse(kv.get("po:cfg")); ok(cfg.through===1966,"banner moved to 1966");
+// pixel & click
+let res=await worker.fetch(new Request("http://t.local/t/o/"+B.people[0].tok+".gif"),env); ok(res.status===200&&res.headers.get("content-type")==="image/gif","pixel");
+res=await worker.fetch(new Request("http://t.local/t/c/"+B.people[1].tok+"?to=buy"),env); ok(res.status===302&&res.headers.get("location").startsWith("https://www.meehlsolutions.com/"),"click redirect");
+res=await worker.fetch(new Request("http://t.local/t/c/"+B.people[1].tok+"?to=https://evil.com"),env); ok(res.headers.get("location").startsWith("https://www.meehlsolutions.com/"),"no open redirect");
+[st,r]=await W("/api/x/po/batches?id="+B.id); const ev=r.batches[0].ev; ok(ev["1961"]&&ev["1961"].o&&ev["1965"]&&ev["1965"].c&&!ev["1966"],"events "+JSON.stringify(ev));
+// line now shows invited
+[st,r]=await W("/api/x/po/line"); const by2=Object.fromEntries(r.rows.map(x=>[x.n,x])); ok(by2["1961"].st==="invited"&&by2["1961"].ib===B.id,"invited by batch");
+// reminder: Fay buys, Amy+Eve get reminder
+const idx=JSON.parse(kv.get("cust:idx")); idx.rows["sq:z"]={src:"web",n:"4300",d:"2026-12-19",nm:"Fay Four",em:"fay@x.com",ci:"Tampa",stt:"FL",cc:"US",st:"pending",tot:600,it:[["MS-TRK",1,"Meehl Solutions Trickler"]]}; idx.at=Date.now()+5; kv.set("cust:idx",JSON.stringify(idx));
+[st,r]=await W("/api/x/po/send",{id:B.id,kind:"r",nums:["1961","1965","1966"]}); ok(r.sent===2&&/Reminder/.test(resend[1].arr[0].subject),"reminders only to non-buyers ("+r.sent+")");
+[st,r]=await W("/api/x/po/delivery",{id:B.id}); ok(st===200&&r.checked===3,"delivery check");
+// daily limit
+await W("/api/x/po/cfg",{daily:5}); [st,r]=await W("/api/x/po/batch",{action:"create",nums:["1950"]}); const B2=r.batch;
+[st,r]=await W("/api/x/po/send",{id:B2.id,kind:"i",nums:["1950"]}); ok(st===429&&r.error==="daily_limit","daily limit "+st);
+await W("/api/x/po/cfg",{daily:100});
+[st,r]=await W("/api/x/po/cfg",{body:"no link"}); ok(st===400,"body needs buy_link");
+[st,r]=await W("/api/x/po/cfg",{buyUrl:"https://evil.com/x"}); ok(st===400,"buy link must be meehlsolutions.com");
+// roles
+kv.set("staff",JSON.stringify({salt:"s",people:[]}));
+await W("/api/x/staff",{action:"add",name:"Sam",role:"packer",pin:"5555"});
+[st,r]=await W("/api/x/po/send",{id:B.id,kind:"i",nums:["1961"]},"5555"); ok(st===403,"packer can't send");
+[st,r]=await W("/api/x/po/cfg",{size:10},"5555"); ok(st===403,"packer can't change settings");
+[st,r]=await W("/api/x/po/line",null,"5555"); ok(st===200,"packer can view line");
+// public
+[st,r]=await W("/api/pub/po-status",null,"nope"); ok(st===200&&r.through===1966&&r.placed==="2026-07-18","public status "+JSON.stringify(r));
+let pr=await worker.fetch(new Request("http://t.local/api/pub/po-lookup",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({n:"1961",email:"AMY@x.com "})}),env); let pj=await pr.json(); ok(pj.found&&pj.st==="invited","lookup invited");
+pr=await worker.fetch(new Request("http://t.local/api/pub/po-lookup",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({n:"1961",email:"x@x.com"})}),env); pj=await pr.json(); ok(pj.found===false,"lookup wrong email");
+// add a later waiting order to check place
+idx.rows["sq:w"]={src:"web",n:"2000",d:"2026-07-30",nm:"Gus",em:"gus@x.com",ci:"A",stt:"B",cc:"US",st:"pending",tot:0,it:PRE}; idx.rows["sq:w2"]={src:"web",n:"2001",d:"2026-07-30",nm:"Hal",em:"hal@x.com",ci:"A",stt:"B",cc:"US",st:"pending",tot:0,it:PRE}; idx.at=Date.now()+9; kv.set("cust:idx",JSON.stringify(idx));
+await W("/api/x/po/line");
+pr=await worker.fetch(new Request("http://t.local/api/pub/po-lookup",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({n:"2001",email:"hal@x.com"})}),env); pj=await pr.json(); ok(pj.st==="waiting"&&pj.ahead===1,"place in line "+JSON.stringify(pj));
+// UI
+const b=await chromium.launch(); const pg=await b.newPage({viewport:{width:1600,height:1000}});
+pg.on("pageerror",e=>console.log("PAGEERR",e.message)); pg.on("console",m2=>{ if(m2.type()==="error"&&!/Failed to load resource/.test(m2.text())) console.log("CONSOLE",m2.text()); });
+await pg.route("**/*", async rt=>{ const q=rt.request(), u=q.url();
+  if(u.includes("cdn.jsdelivr")) return rt.fulfill({contentType:"application/javascript", body: fs.readFileSync(u.includes("qrcode")?"/tmp/recvbuild/qr/package/qrcode.js":"/tmp/recvbuild/zx/package/umd/index.min.js")});
+  if(!u.startsWith("http://t.local")) return rt.fulfill({body:""});
+  const res2=await worker.fetch(new Request(u,{method:q.method(),headers:q.headers(),body:q.postData()||undefined}),env);
+  rt.fulfill({status:res2.status,headers:Object.fromEntries(res2.headers),body:Buffer.from(await res2.arrayBuffer())}); });
+await pg.addInitScript(()=>{ localStorage.setItem("packPin","1234"); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); });
+await pg.goto("http://t.local/"); await pg.waitForTimeout(1500);
+ok(!!(await pg.$("#tabPreorders")),"Pre-orders tab");
+await pg.click("#tabPreorders"); await pg.waitForTimeout(1200);
+let txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); console.log("next:",txt.slice(0,600));
+ok(/#2000/.test(txt)&&/#2001/.test(txt)&&!/#1962/.test(txt),"next batch lists waiting");
+await pg.screenshot({path:"/tmp/recv/t31-next.png"});
+await pg.click("#batchView button:has-text('Create batch')"); await pg.waitForTimeout(900);
+txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/Send invites to 2/.test(txt),"batch detail "+txt.slice(0,200));
+await pg.click("#batchView button:has-text('Preview invite')"); await pg.waitForTimeout(300);
+const pv=await pg.$eval(".mc-modal-open .card",e=>e.innerText.replace(/\s+/g," ")); ok(/Hi Gus/.test(pv)&&/#2000/.test(pv),"preview "+pv.slice(0,200));
+await pg.screenshot({path:"/tmp/recv/t31-preview.png"}); await pg.click(".mc-modal-open button:has-text('Close')").catch(()=>pg.evaluate(()=>document.querySelectorAll(".mc-modal-open").forEach(n=>n.remove())));
+await pg.evaluate(()=>document.querySelectorAll(".mc-modal-open").forEach(n=>n.remove()));
+const n0=resend.length;
+await pg.click("#batchView button:has-text('Send invites to 2')"); await pg.waitForTimeout(200); ok(resend.length===n0,"first tap doesn't send");
+await pg.click("#batchView button:has-text('Tap again')"); await pg.waitForTimeout(1500); ok(resend.length===n0+1&&resend[n0].arr.length===2,"second tap sends");
+await pg.screenshot({path:"/tmp/recv/t31-batch.png"});
+await pg.click("#batchView button:has-text('All batches')"); await pg.waitForTimeout(800); await pg.screenshot({path:"/tmp/recv/t31-batches.png"});
+txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/PO\d{4}-/.test(txt),"batch list");
+await pg.click("#batchView button:has-text('Whole line')"); await pg.waitForTimeout(500); await pg.click("#batchView .qchip:has-text('All')"); await pg.waitForTimeout(400);
+txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/Bought #4100/.test(txt)&&/Pulled ahead/.test(txt),"whole line"); await pg.screenshot({path:"/tmp/recv/t31-line.png"});
+await pg.click("#batchView button:has-text('Settings')"); await pg.waitForTimeout(400); await pg.screenshot({path:"/tmp/recv/t31-settings.png", fullPage:true});
+txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/Copy banner code/.test(txt),"settings");
+await pg.click("#tabBatch"); await pg.waitForTimeout(500); ok(await pg.$eval("#tabPreorders",e=>e.getAttribute("aria-pressed"))==="false","leaving tab");
+const p2=await b.newPage({viewport:{width:500,height:800}}); await p2.route("**/*", async rt=>{ const q=rt.request(), u=q.url(); if(!u.startsWith("http://t.local")) return rt.fulfill({body:""}); const res2=await worker.fetch(new Request(u,{method:q.method(),headers:q.headers(),body:q.postData()||undefined}),env); rt.fulfill({status:res2.status,headers:Object.fromEntries(res2.headers),body:Buffer.from(await res2.arrayBuffer())}); });
+await p2.goto("http://t.local/line"); await p2.fill("#n","2001"); await p2.fill("#e","hal@x.com"); await p2.click("button"); await p2.waitForTimeout(600);
+txt=await p2.$eval("body",e=>e.innerText.replace(/\s+/g," ")); console.log("line page:",txt.slice(0,300)); await p2.screenshot({path:"/tmp/recv/t31-linepage.png"});
+await b.close();
