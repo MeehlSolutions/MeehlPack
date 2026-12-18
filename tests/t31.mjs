@@ -114,7 +114,7 @@ await pg.route("**/*", async rt=>{ const q=rt.request(), u=q.url();
   if(!u.startsWith("http://t.local")) return rt.fulfill({body:""});
   const res2=await worker.fetch(new Request(u,{method:q.method(),headers:q.headers(),body:q.postData()||undefined}),env);
   rt.fulfill({status:res2.status,headers:Object.fromEntries(res2.headers),body:Buffer.from(await res2.arrayBuffer())}); });
-await pg.addInitScript(()=>{ localStorage.setItem("packPin","1234"); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); });
+await pg.addInitScript(()=>{ localStorage.setItem("packPin","1234"); localStorage.setItem("nav15","0"); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); });
 await pg.goto("http://t.local/"); await pg.waitForTimeout(1500);
 ok(!!(await pg.$("#tabPreorders")),"Pre-orders tab");
 await pg.click("#tabPreorders"); await pg.waitForTimeout(1200);

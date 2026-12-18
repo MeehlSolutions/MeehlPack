@@ -67,7 +67,7 @@ await pg.route("**/*", async r=>{ const q=r.request(), u=q.url();
   if(!u.startsWith("http://t.local")) return r.fulfill({body:""});
   const res=await worker.fetch(new Request(u,{method:q.method(),headers:q.headers(),body:q.postData()||undefined}),env);
   r.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())}); });
-await pg.addInitScript(()=>{ localStorage.setItem("packPin","1234"); if(!window.__noPackTab) localStorage.setItem("packTab","1"); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); window.print=()=>{ window.__printed=(window.__printed||0)+document.querySelectorAll("#mcPrint img").length; }; });
+await pg.addInitScript(()=>{ localStorage.setItem("packPin","1234"); localStorage.setItem("nav15","0"); if(!window.__noPackTab) localStorage.setItem("packTab","1"); localStorage.setItem("mcCfg",JSON.stringify({who:"Lauren"})); window.print=()=>{ window.__printed=(window.__printed||0)+document.querySelectorAll("#mcPrint img").length; }; });
 await pg.goto("http://t.local/"); await pg.waitForTimeout(1500);
 await pg.evaluate(()=>{ window.__pdfs=[]; MC.printShipPdf=async buf=>{ window.__pdfs.push(1); }; });
 const j=async(path,body)=>pg.evaluate(async([p,b])=>{ try{ return await apiJ(p,b); }catch(e){ return {ERR:(e.body&&e.body.error)||e.message, msg:e.body&&e.body.message}; } },[path,body]);
