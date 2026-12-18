@@ -57,7 +57,7 @@ function renderExport(v){
     if(co && co.block) tags.append(el("span","tag bad","Country blocked"));
     if(unk.length) tags.append(el("span","tag warn",unk.length+" product"+(unk.length===1?"":"s")+" missing info"));
     const btn=el("button","btn sm","Customs…"); btn.type="button"; btn.onclick=()=>openCustomsOrder(x.shipment_id, x.number);
-    r.append(el("b",null,"#"+x.number), el("span",null,st.name||""), el("span",null,[st.city,st.country].filter(Boolean).join(", ")), el("span","bt-sub",x.items.map(i=>i.qty+"× "+gItemName(i)).join(", ")), tags, btn); t.append(r); }
+    r.append(el("b",null,"#"+x.number), el("span",null,st.name||""), el("span",null,[st.city,st.country].filter(Boolean).join(", ")), el("span","bt-sub",x.items.map(i=>i.qty+"× "+gItemName(i)).join(", ")), tags, typeof exRowActs==="function"?exRowActs(x,btn,tags):btn); t.append(r); }
   c.append(t);
 }
 function exProductsView(c){

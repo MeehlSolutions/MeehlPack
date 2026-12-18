@@ -52,6 +52,7 @@ function gCell(k, x){
     if(typeof mates==="function"){ const m=mates(x); if(m.length) t.append(el("span","tag","Same address as "+m.map(y=>"#"+y.number).join(", "))); }
     if(typeof addrIssues==="function"){ const ai=addrIssues(x.ship_to, x.international); if(ai.length) t.append(el("span","tag "+(ai.some(a=>a.bad)?"bad":"warn"),"⚠ "+ai.map(a=>a.t).join("; "))); }
     if(typeof isLate==="function" && isLate(x)) t.append(el("span","tag bad","Late"));
+    if(typeof custTagEls==="function") custTagEls(x).forEach(e=>t.append(e));
     td.append(t); }
   else if(k==="box"){ const info=batchInfo(x); td.append(el("span", info.pk?"bt-ok":"bt-sub", info.pk?"✓ "+pkTxt(info.pk):info.loose?"Pick box in batch":info.why)); }
   else if(k==="weight"){ const w=gWeight(x); td.textContent=w?MC.fmtOz(w):""; }

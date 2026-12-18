@@ -209,6 +209,7 @@ function renderShipped(v){
     }
     if(x.order) mk("Open order",()=>spOpen(x.order));
     if(x.shipment_id && !x.is_return) mk("Reship…",()=>spReship(x));
+    if(typeof spExtraActs==="function") spExtraActs(x, mk);
     if(!x.voided){ const vb=mk(SP.busy==="v:"+x.label_id?"Voiding…":SP.ask==="v:"+x.label_id?"Tap again to void "+money2(x.cost):"Void", ()=>spVoid(x), SP.ask==="v:"+x.label_id?"buy":"ghost"); vb.disabled=!!SP.busy; vb.title="Cancel this label for a refund (only if it hasn't been scanned by the carrier)"; }
     r.append(acts);
     const tr=SP.track[x.label_id];

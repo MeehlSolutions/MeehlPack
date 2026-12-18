@@ -153,7 +153,7 @@ function openReturn(o){ // o: {sid, number, ship_to, box?, oz?}
     try{ const r=await apiJ("/api/ship/return/rates",{shipment_id:o.sid, weight_oz:+OZ.value, dims:{l:+L.value,w:+W.value,h:+H.value}}); st.rates=r.rates||[]; st.ret=r.ret_shipment_id; st.sel=(pickRate(st.rates)||{}).rate_id||null; if(!st.rates.length) st.err="No rates came back. "+(r.errors||[]).join(" "); }
     catch(e){ st.err=errMsg(e); } st.busy=""; draw(); }
   async function buy(){ const r=st.rates.find(x=>x.rate_id===st.sel); if(!r) return; st.busy="buy"; st.err=""; draw();
-    try{ const b=await apiJ("/api/ship/return/buy",{rate_id:r.rate_id, expected_amount:r.amount, order:o.number, who:MC.cfg.who||""}); st.label=b; beep(true);
+    try{ const b=await apiJ("/api/ship/return/buy",{rate_id:r.rate_id, expected_amount:r.amount, order:o.number, who:MC.cfg.who||""}); st.label=b; beep(true); if(o.onLabel) try{ o.onLabel(b); }catch(e){}
       const blob=await authBlob("/api/ship/label?id="+encodeURIComponent(b.label_id)); st.pdf=URL.createObjectURL(blob); }
     catch(e){ st.err=errMsg(e); beep(false); } st.busy=""; draw(); MC.renderStats("stats"); }
   function draw(){ body.textContent="";
@@ -162,6 +162,8 @@ function openReturn(o){ // o: {sid, number, ship_to, box?, oz?}
       const op=el("a","btn ghost w","Open PDF (to attach)"); if(st.pdf){ op.href=st.pdf; op.target="_blank"; op.download="return-label-"+o.number+".pdf"; }
       const em=el("button","btn ghost w","Email customer"); em.onclick=()=>{ const first=String((o.ship_to&&o.ship_to.name)||"").split(/\s+/)[0]||"";
         const txt=["Hi"+(first?" "+first.charAt(0).toUpperCase()+first.slice(1).toLowerCase():"")+",","","Here's your prepaid return label for order #"+o.number+". Print the attached label, tape it to the box, and drop it off with "+svcTxt(st.label.carrier||"")+".","","Tracking number: "+(st.label.tracking||""),"","Thank you,","Meehl Solutions"].join("\n");
+        if(typeof composeMail==="function"){ composeMail({title:"Email the return label", to:o.email||"", subject:"Return label for your Meehl Solutions order #"+o.number, text:txt, order:String(o.number), kind:"return", extra:{attach_label:st.label.label_id},
+          note:"Send now attaches the label PDF for you. If you use Gmail, attach the PDF from Open PDF yourself.", onSent:()=>{ if(o.onEmailed) o.onEmailed("sent"); }, onGmail:()=>{ if(o.onEmailed) o.onEmailed("gmail"); } }); return; }
         window.open("https://mail.google.com/mail/?view=cm&fs=1&to="+encodeURIComponent(o.email||"")+"&su="+encodeURIComponent("Return label for your Meehl Solutions order #"+o.number)+"&body="+encodeURIComponent(txt),"_blank");
         MC.toast("Gmail opened. Attach the PDF, check it and press Send.","ok"); };
       const row=rowOf(pr,op,em); ok.append(row); body.append(ok); return; }

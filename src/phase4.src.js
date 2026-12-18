@@ -221,6 +221,7 @@ function renderCustomer(v){
   for(const [k,list] of people){ const p=list[0].ship_to||{}; const card=el("div","card"); card.style.marginTop="12px";
     const h=el("div","order-head"); const hl=el("div"); hl.append(el("div","order-no sm",p.name||"(no name)"), el("div","who",[p.email, list[0].phone, [p.city,p.state,p.country!=="US"?p.country:""].filter(Boolean).join(", ")].filter(Boolean).join(" · ")));
     h.append(hl, el("span","tag",list.length+" order"+(list.length===1?"":"s"))); card.append(h);
+    if(typeof clPersonExtra==="function") clPersonExtra(card, p, list);
     list.forEach(x=>{ const r=el("div","bt-lab"); r.style.gridTemplateColumns="80px 90px minmax(160px,1.5fr) minmax(160px,1.2fr) auto";
       const it=el("div"); it.append(el("div",null,(x.items||[]).map(i=>(i.qty>1?i.qty+"× ":"")+(CAT.i[resolve(i.sku)||""]?itemName(resolve(i.sku)):i.name)).join(", ")));
       if(x.notes) it.append(el("div","bt-note","Note: "+x.notes));
@@ -232,7 +233,8 @@ function renderCustomer(v){
       if(x.src==="web") sh.append(el("span","tag","Website order · "+(x.status||"")+(x.total!=null?" · "+money2(x.total):"")));
       else if(x.web) sh.append(el("div","bt-sub","Website: "+x.web));
       const op=el("button","btn ghost sm","Open"); op.type="button"; op.onclick=()=>{ setMode("pick"); $("orderInput").value=String(x.number); loadOrder(); }; if(!x.shipment_id){ op.disabled=true; op.title="Not in ShipStation"; }
-      r.append(el("b",null,"#"+x.number), el("span","bt-sub",new Date(String(x.order_date||x.created).length===10?x.order_date+"T12:00:00":(x.order_date||x.created)).toLocaleDateString()), it, sh, op); card.append(r); });
+      const opw=el("div","qtags"); opw.append(op); if(typeof clOrderExtra==="function") clOrderExtra(opw, x, p);
+      r.append(el("b",null,"#"+x.number), el("span","bt-sub",new Date(String(x.order_date||x.created).length===10?x.order_date+"T12:00:00":(x.order_date||x.created)).toLocaleDateString()), it, sh, opw); card.append(r); });
     c.append(card); }
 }
 
