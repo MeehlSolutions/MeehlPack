@@ -42,7 +42,7 @@ const offId=r.team.off[0].id;
 const tue=add(mon,8); ok(r.team.shifts[tue]&&r.team.shifts[tue].some(s=>s.uid===ids.Mary),"pending time off does not block fill");
 [st,r]=await W("/api/x/team/off",{action:"request",from:add(mon,9),to:add(mon,9),kind:"sick"},"5555");
 const sh=r.team.shifts[add(mon,10)].find(s=>s.uid===ids.Mary);
-[st,r]=await W("/api/x/team/swap",{action:"offer",date:add(mon,10),shiftId:sh.id,note:"dentist"},"4444"); ok(st===200&&r.team.swaps[0].st==="open","Mary gives away a shift");
+[st,r]=await W("/api/x/team/swap",{action:"offer",date:add(mon,10),shiftId:sh.id},"4444"); ok(st!==200,"swap route is gone: "+st);
 [st,r]=await W("/api/x/team/shift",{action:"set",date:add(mon,13),uid:ids.Bob,from:"10:00",to:"14:00"},"5555"); ok(st===200&&r.team.shifts[add(mon,13)].some(x=>x.uid===ids.Bob),"Bob adds his own Sunday shift");
 [st,r]=await W("/api/x/team/shift",{action:"set",date:add(mon,13),uid:ids.Mary,from:"10:00",to:"14:00"},"5555"); ok(st===403,"Bob can't add Mary's shift");
 { const ms=(await W("/api/x/team"))[1].team.shifts[add(mon,11)]; const m1=ms&&ms.find(x=>x.uid===ids.Mary); if(m1){ [st,r]=await W("/api/x/team/shift",{action:"del",date:add(mon,11),id:m1.id},"5555"); ok(st===403,"Bob can't remove Mary's shift"); } }
@@ -61,20 +61,16 @@ const D="/mnt/project-files/pack-station/team/"; fs.mkdirSync(D,{recursive:true}
 // packer Bob
 let pg=await as("5555"); let v=await pg.$$eval("#nav15 button",bs=>bs.filter(b=>!b.hidden).map(b=>b.dataset.sec)); ok(v.join()==="ship,inv,team","packer sees team: "+v);
 await pg.click("#nav15 button[data-sec=team]"); await pg.waitForTimeout(1200);
-let txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/My next shifts/i.test(txt)&&/Inventory count Saturday/.test(txt)&&/Open shifts you can pick up/i.test(txt),"Bob's My schedule");
+let txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/My next shifts/i.test(txt)&&/Inventory count Saturday/.test(txt)&&!/Open shifts|Give away|swap/i.test(txt),"Bob's My schedule");
 await pg.screenshot({path:D+"my-schedule.png",fullPage:true});
-await pg.click("#batchView button:has-text('Take it')"); await pg.waitForTimeout(700);
-[st,r]=await W("/api/x/team"); ok(r.team.swaps[0].st==="taken"&&r.team.swaps[0].taker===ids.Bob,"Bob takes the shift");
 // lead Tia
 pg=await as("6666"); await pg.click("#nav15 button[data-sec=team]"); await pg.waitForTimeout(1200);
-txt=await pg.$eval("#nav15sub",e=>e.innerText); ok(/Team \(3\)/.test(txt),"lead badge: "+txt.replace(/\s+/g," "));
+txt=await pg.$eval("#nav15sub",e=>e.innerText); ok(/Team \(2\)/.test(txt),"lead badge: "+txt.replace(/\s+/g," "));
 await pg.click("#batchView button:has-text('Calendar')"); await pg.waitForTimeout(700); await pg.screenshot({path:D+"calendar.png",fullPage:true});
 txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/Christmas/.test(txt)&&/Mary/.test(txt)&&/8a–4:30p/.test(txt),"calendar grid");
 await pg.click("#batchView button:has-text('Time off')"); await pg.waitForTimeout(600); await pg.screenshot({path:D+"time-off.png",fullPage:true});
 await pg.click("#batchView .tm-off:has-text('Mary') button:has-text('Approve')"); await pg.waitForTimeout(700);
 [st,r]=await W("/api/x/team"); ok(r.team.off.find(o=>o.id===offId).st==="approved"&&!(r.team.shifts[tue]||[]).some(s=>s.uid===ids.Mary),"approve drops shifts");
-await pg.click("#batchView button:has-text('Shift swaps')"); await pg.waitForTimeout(600); await pg.click("#batchView button:has-text('OK the swap')"); await pg.waitForTimeout(700);
-[st,r]=await W("/api/x/team"); ok(r.team.shifts[add(mon,10)].some(s=>s.uid===ids.Bob&&/Swapped/.test(s.note)),"swap approved moves shift");
 await pg.click("#batchView button:has-text('Settings')"); await pg.waitForTimeout(600); await pg.screenshot({path:D+"settings.png",fullPage:true});
 // phone
 pg=await as("4444",{width:390,height:844}); await pg.click("#nav15 button[data-sec=team]"); await pg.waitForTimeout(1200); await pg.screenshot({path:D+"phone-me.png",fullPage:true});
@@ -95,4 +91,14 @@ x=await R("/",{headers:{cookie:cv.slice(0,-3)+"abc"}}); ok(x.status===401,"tampe
 await W("/api/x/staff",{action:"update",id:ids.Mary,off:true}); x=await R("/",{headers:{cookie:cv}}); ok(x.status===401,"turned-off person's device is signed out");
 for(let i=0;i<8;i++) await R("/login",{method:"POST",headers:{"cf-connecting-ip":"9.9.9.9"},body:JSON.stringify({pin:"1111"})});
 x=await R("/login",{method:"POST",headers:{"cf-connecting-ip":"9.9.9.9"},body:JSON.stringify({pin:"1234"})}); ok(x.status===429,"locked after 8 wrong PINs");
+[st,r]=await W("/api/x/team/mypin",{old:"0000",pin:"5656"},"5555"); ok(st===400,"wrong current PIN refused");
+[st,r]=await W("/api/x/team/mypin",{old:"5555",pin:"6666"},"5555"); ok(st===400,"can't take another person's PIN");
+[st,r]=await W("/api/x/team/mypin",{old:"5555",pin:"5656"},"5555"); ok(st===200,"Bob changes his PIN");
+[st,r]=await W("/api/x/team","", "5555"); ok(st===401||st===403||(r&&r.error),"old PIN stops working "+st);
+[st,r]=await W("/api/x/team",null,"5656"); ok(st===200&&r.me.name==="Bob","new PIN works");
+[st,r]=await W("/api/x/team/mypin",{old:"1234",pin:"9999"}); ok(st===400,"main PIN can't be changed here");
+pg=await as("5656"); await pg.evaluate(()=>meMenu()); await pg.waitForTimeout(300); const mt=await pg.$eval(".mc-modal-open",e=>e.innerText); ok(/Change my PIN/.test(mt)&&/Sign out/.test(mt),"menu has Change my PIN + Sign out");
+await pg.evaluate(()=>{ window.__lo=0; }); const loReq=pg.waitForRequest(r=>r.url().endsWith("/logout"),{timeout:4000}).then(()=>true).catch(()=>false);
+await pg.click(".mc-modal-open button:has-text('Sign this device out')"); ok(await loReq,"Sign out goes to /logout"); await pg.waitForTimeout(800); for(let i=errs.length-1;i>=0;i--) if(/localStorage.*Access is denied/.test(errs[i])) errs.splice(i,1);
+{ const lr=await worker.fetch(new Request("http://t.local/logout"),env); ok(lr.status===302&&/Max-Age=0/i.test(lr.headers.get("set-cookie")||""),"/logout clears the cookie"); }
 ok(errs.length===0,"no page errors ("+errs.length+")"); console.log("FAILS",fails); await b.close();

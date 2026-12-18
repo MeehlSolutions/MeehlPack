@@ -1,6 +1,6 @@
-// ----- Phase 17: Team (schedule, availability, time off, swaps, closed days, announcements) -----
+// ----- Phase 17: Team (schedule, availability, time off, closed days, announcements) -----
 // One KV doc "team". People are the staff list (+ "owner" for the main PIN).
-const TEAM_DEF = () => ({ avail: {}, shifts: {}, off: [], swaps: [], closed: [], news: [], cfg: { min: 2, open: [0, 1, 2, 3, 4, 5, 6], from: "08:00", to: "16:30" } });
+const TEAM_DEF = () => ({ avail: {}, shifts: {}, off: [], swaps: [], closed: [], news: [], cfg: { open: [0, 1, 2, 3, 4, 5, 6], from: "08:00", to: "16:30" } });
 const T_DATE = /^\d{4}-\d{2}-\d{2}$/, T_TIME = /^\d{2}:\d{2}$/;
 const tId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const tDay = (d, n) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
@@ -15,7 +15,7 @@ async function teamPut(env, t) {
   const old = tDay(dayKey(), -60), old2 = tDay(dayKey(), -180);
   for (const d of Object.keys(t.shifts)) if (d < old || !(t.shifts[d] || []).length) delete t.shifts[d];
   t.off = t.off.filter(o => o.to >= old2).slice(-500);
-  t.swaps = t.swaps.filter(s => s.date >= old).slice(-300);
+  t.swaps = [];
   t.closed = t.closed.filter(c => c.date >= old2).slice(-200);
   t.news = t.news.slice(-30);
   await kvPut(env, "team", t);
@@ -34,6 +34,18 @@ async function team17(req, env, url, w, b) {
   const out = () => json({ ok: true, me: { id: w.id, name: w.name, role: w.role, owner: !!w.owner }, people, today: dayKey(), team: t });
   if (p === "/api/x/team" && !post) return out();
   if (!post) return json({ error: "not_found" }, 404);
+  if (p === "/api/x/team/mypin") { // a person changes their own PIN (the main PIN is a Cloudflare secret)
+    if (w.owner) return bad("The main station PIN is set in Cloudflare (Settings > Variables and Secrets > PACK_PIN), not here.");
+    const cur = String(req.headers.get("x-pack-pin") || ""), old = String(b.old || "").trim(), pin = String(b.pin || "").trim();
+    if (!ctEq(old, cur)) return bad("Your current PIN doesn't match.");
+    if (!/^\d{4,8}$/.test(pin)) return bad("The new PIN must be 4 to 8 digits.");
+    if (env.PACK_PIN && ctEq(pin, String(env.PACK_PIN))) return bad("Pick another PIN.");
+    const s2 = await staffGet(env, true); const h = await sha256hex(s2.salt + ":" + pin);
+    if (s2.people.some(x => x.id !== w.id && ctEq(x.h || "", h))) return bad("Pick another PIN.");
+    const me = s2.people.find(x => x.id === w.id); if (!me) return json({ error: "not_found" }, 404);
+    me.h = h; me.pt = Date.now(); await kvPut(env, "staff", s2); STAFF_CACHE = s2; STAFF_AT = Date.now();
+    return json({ ok: true });
+  }
   const uid = b.uid && b.uid !== w.id ? b.uid : w.id;
   if (uid !== w.id && !lead) return no("Only a Lead or Admin can change someone else's schedule.");
   if (b.uid && !known(b.uid)) return bad("Unknown person.");
@@ -61,7 +73,7 @@ async function team17(req, env, url, w, b) {
       Object.assign(s, { uid: b.uid, from: b.from, to: b.to, note: clip(b.note, 120) });
       await teamPut(env, t); return out();
     }
-    if (a === "del") { const s0 = (t.shifts[b.date] || []).find(x => x.id === b.id); if (s0 && !mineOk(s0.uid, b.date)) return no("You can only remove your own shifts."); if (t.shifts[b.date]) t.shifts[b.date] = t.shifts[b.date].filter(x => x.id !== b.id); t.swaps = t.swaps.filter(s => !(s.shiftId === b.id && s.st === "open")); await teamPut(env, t); return out(); }
+    if (a === "del") { const s0 = (t.shifts[b.date] || []).find(x => x.id === b.id); if (s0 && !mineOk(s0.uid, b.date)) return no("You can only remove your own shifts."); if (t.shifts[b.date]) t.shifts[b.date] = t.shifts[b.date].filter(x => x.id !== b.id); await teamPut(env, t); return out(); }
     if (a === "fillme") { // put my regular week on the schedule for the next N weeks
       const av = t.avail[w.id]; if (!av || !av.week) return bad("Save your regular week first.");
       const weeks = Math.max(1, Math.min(8, parseInt(b.weeks, 10) || 4)); let n = 0;
@@ -118,37 +130,6 @@ async function team17(req, env, url, w, b) {
     }
     return bad("bad_action");
   }
-  if (p === "/api/x/team/swap") {
-    const a = b.action;
-    if (a === "offer") {
-      const s = (t.shifts[b.date] || []).find(x => x.id === b.shiftId); if (!s) return bad("That shift is gone.");
-      if (s.uid !== w.id && !lead) return no("You can only give away your own shift.");
-      if (t.swaps.some(x => x.shiftId === s.id && x.st === "open")) return bad("That shift is already up for grabs.");
-      t.swaps.push({ id: tId(), date: b.date, shiftId: s.id, uid: s.uid, from: s.from, to: s.to, note: clip(b.note, 200), st: "open", t: Date.now(), taker: "" });
-      await teamPut(env, t); return out();
-    }
-    const s = t.swaps.find(x => x.id === b.id); if (!s) return json({ error: "not_found" }, 404);
-    if (a === "take") {
-      if (s.st !== "open") return bad("Someone already took it.");
-      if (s.uid === w.id) return bad("That's your own shift.");
-      if ((t.shifts[s.date] || []).some(x => x.uid === w.id)) return bad("You already work that day.");
-      s.st = "taken"; s.taker = w.id; s.tt = Date.now(); await teamPut(env, t); return out();
-    }
-    if (a === "cancel") {
-      if (s.uid !== w.id && s.taker !== w.id && !lead) return no();
-      if (s.taker === w.id && s.st === "taken") { s.st = "open"; s.taker = ""; } else s.st = "cancelled";
-      await teamPut(env, t); return out();
-    }
-    if (a === "decide") {
-      if (!lead) return no(); if (s.st !== "taken") return bad("No one has taken it yet.");
-      if (b.st === "approved") {
-        const sh = (t.shifts[s.date] || []).find(x => x.id === s.shiftId); if (!sh) return bad("That shift is gone.");
-        sh.uid = s.taker; sh.note = clip("Swapped from " + nameOf(s.uid), 120); s.st = "approved";
-      } else { s.st = "open"; s.taker = ""; }
-      s.dby = w.name; s.dt = Date.now(); await teamPut(env, t); return out();
-    }
-    return bad("bad_action");
-  }
   if (p === "/api/x/team/closed") {
     if (!lead) return no();
     if (b.action === "add") { if (!T_DATE.test(b.date)) return bad("Pick a day."); t.closed = t.closed.filter(c => c.date !== b.date); t.closed.push({ date: b.date, name: clip(b.name, 60) || "Closed", kind: b.kind === "carrier" ? "carrier" : "closed" }); }
@@ -167,7 +148,6 @@ async function team17(req, env, url, w, b) {
   if (p === "/api/x/team/cfg") {
     if (!admin) return no("Only an Admin can change team settings.");
     const c = b.cfg || {};
-    if (c.min != null) t.cfg.min = Math.max(0, Math.min(50, parseInt(c.min, 10) || 0));
     if (Array.isArray(c.open)) t.cfg.open = c.open.map(Number).filter(n => n >= 0 && n <= 6);
     if (T_TIME.test(c.from)) t.cfg.from = c.from; if (T_TIME.test(c.to)) t.cfg.to = c.to;
     await teamPut(env, t); return out();

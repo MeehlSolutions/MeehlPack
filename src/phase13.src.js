@@ -30,6 +30,8 @@ function meMenu(){
   m.box.append(el("p","hint", ME.staff ? "Each person has their own PIN. What they can do depends on their role, and every label, void and setting change is logged by name." : "Everyone uses the main station PIN right now. Add people in Staff & roles to give each person their own PIN."));
   const row=(t,d,fn)=>{ const b=el("button","btn ghost"); b.type="button"; b.style.cssText="width:100%;justify-content:flex-start;text-align:left;display:grid;gap:2px"; b.append(el("b",null,t), el("span","bt-sub",d)); b.onclick=()=>{ m.close(); fn(); }; m.box.append(b); };
   row("Switch user","Sign out here and type another PIN.", switchUser);
+  if(!ME.owner) row("Change my PIN","Pick a new 4 to 8 digit PIN.", changeMyPin);
+  row("Sign out","Sign this device out. Anyone using it needs a PIN to get back in.", ()=>{ store.del("packPin"); PIN=""; location.href="/logout"; });
   if(isAtLeast("admin")) row("Staff & roles…","Add people, set PINs and roles.", openStaff);
   if(isAtLeast("lead")) row("Activity log…","Who bought, voided, changed or sent what.", openAudit);
   if(isAtLeast("admin")) row("Label guardrails…","Blocked services, over-paid check, approval limit.", openGuardCfg);
@@ -606,3 +608,13 @@ if(typeof openOrdersSettings==="function"){ const _oos13=openOrdersSettings; ope
   "@media (max-width:900px){.x-st .bt-row,.x-au .bt-row,.x-rma .bt-row,.x-wty .bt-row,.x-wsum .bt-row,.x-clm .bt-row,.x-cn .bt-row,.x-pf .bt-row,.x-cost .bt-row{grid-template-columns:1fr 1fr}}";
   document.head.append(s); })();
 setTimeout(()=>{ if(PIN){ meLoad(); cnLoad(); } else meChip(); }, 1200);
+
+function changeMyPin(){
+  const m=modal("Change my PIN", 440); const err=xErr(m.box);
+  const f=(ph)=>{ const i=xIn("",ph); i.type="password"; i.inputMode="numeric"; i.autocomplete="off"; return i; };
+  const o=f("Current PIN"), n1=f("New PIN (4 to 8 digits)"), n2=f("New PIN again");
+  m.box.append(lblEl("Current PIN"), o, lblEl("New PIN"), n1, n2);
+  m.box.append(rowOf(xBtn("Save new PIN",async()=>{ const a=n1.value.trim(); if(a!==n2.value.trim()) return err("The two new PINs don't match.");
+    try{ await apiJ("/api/x/team/mypin",{old:o.value.trim(), pin:a}); PIN=a; store.set("packPin",a); m.close(); MC.toast("PIN changed. Use the new one from now on.","ok"); }catch(e){ err(errMsg(e)); } },"sm"), cancelBtn(m.close)));
+  setTimeout(()=>o.focus(),50);
+}
