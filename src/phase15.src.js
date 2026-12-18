@@ -10,6 +10,7 @@
     {k:"inv",  t:"Inventory", items:[["tabStock"],["tabRecv","F4"],["tabBarcodes"],["tabId","F3"]]},
     {k:"cust", t:"Customers", items:[["tabService"],["tabPreorders"],["tabSell"]]},
     {k:"rep",  t:"Reports",   items:[["tabAnalytics"]]},
+    {k:"team", t:"Team",      items:[["tabTeam"]]},
   ];
   // keep only tabs that exist and are not hidden (Pack is hidden unless packTab=1)
   SECTIONS.forEach(s=>{ s.items=s.items.filter(([id])=>{ const b=$(id); return b && b.style.display!=="none"; }); });
@@ -22,7 +23,7 @@
   const secBtn={};
   secs.forEach((s,i)=>{
     const b=el("button",null); b.type="button"; b.dataset.sec=s.k; b.title=s.t+" (Alt+"+(i+1)+")";
-    b.append(el("span",null,s.t), el("span","n15k","Alt "+(i+1)));
+    b.append(el("span","n15i",{ship:"📦",inv:"🗄️",cust:"👥",rep:"📊",team:"🗓️"}[s.k]||"•"), el("span",null,s.t), el("span","n15k","Alt "+(i+1)));
     b.onclick=()=>openSection(s); secBtn[s.k]=b; nav.append(b);
   });
 
@@ -60,7 +61,7 @@
   });
 
   // sections this person may see (Staff & roles); Owner and not-yet-loaded see everything
-  function allowedSecs(){ if(typeof ME==="undefined" || !ME.loaded || ME.owner) return secs.map(s=>s.k); return ME.secs || (typeof secsDefault==="function" ? secsDefault(ME.role) : secs.map(s=>s.k)); }
+  function allowedSecs(){ if(typeof ME==="undefined" || !ME.loaded || ME.owner) return secs.map(s=>s.k); return (ME.secs || (typeof secsDefault==="function" ? secsDefault(ME.role) : secs.map(s=>s.k))).concat(["team"]); }
   let secSig="";
   function applySecs(){
     const ok=allowedSecs(); const sig=ok.join(); if(sig===secSig) return; secSig=sig;
@@ -76,7 +77,7 @@
   sync();
 
   const st=document.createElement("style"); st.textContent=
-  "body.nav15on nav.tabs{display:none!important}"+
+  "body.nav15on nav.tabs{display:none!important}.n15i{display:none}"+
   ".nav15 button[hidden]{display:none!important}"+
   ".nav15{display:flex;gap:2px;background:rgba(255,255,255,.08);border-radius:10px;padding:3px}"+
   ".nav15 button,.nav15-sub button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;font:600 14px var(--f-body);color:#cfd6de}"+
@@ -92,7 +93,13 @@
   ".nav15-sub button:hover{color:#fff}"+
   ".nav15-sub button[aria-pressed=true]{color:#fff;border-bottom-color:#5b95ff}"+
   "@media (max-width:700px){body.nav15on .top-in{flex-wrap:wrap;gap:8px 10px}body.nav15on .hdr-r{display:contents}body.nav15on .brand{margin-right:auto}"+
-    ".nav15{order:9;flex:1 1 100%}.nav15 button{flex:1;justify-content:center;padding:9px 4px;font-size:13.5px}.n15k,.n15-lab{display:none}"+
+    /* phones: sections become a bottom tab bar; the scan dock sits just above it */
+    ".nav15{position:fixed;left:0;right:0;bottom:0;z-index:45;border-radius:0;background:#20262d;gap:2px;padding:5px 4px calc(5px + env(safe-area-inset-bottom,0px));box-shadow:0 -4px 16px rgba(0,0,0,.18)}"+
+    ".nav15 button{flex:1;flex-direction:column;justify-content:center;gap:1px;padding:6px 2px;font-size:11.5px;min-height:46px;border-radius:10px}.n15i{display:block!important;font-size:18px;line-height:1}.n15k,.n15-lab{display:none}"+
+    "body.nav15on header.top{z-index:44}.pinov{z-index:55}body.nav15on .dock{bottom:calc(56px + env(safe-area-inset-bottom,0px))}body.nav15on main{padding-bottom:250px}body.nav15on .bt-bar{position:static;box-shadow:none}"+
+    ".dock .row{min-width:0}.dock .row .txt{min-width:0;font-size:16px}.dock .row .btn{padding:10px 12px}"+".g-subs{flex-wrap:wrap}.btn.sm{min-height:40px}.qchip{padding:8px 11px}.stats{display:none}"+
+    ".bt-table .bt-row.bt-h{display:none}.bt-table .bt-row{grid-template-columns:auto 1fr!important;gap:3px 10px;padding:12px}.bt-table .bt-row>*{grid-column:auto!important;min-width:0;overflow-wrap:anywhere}"+
+    ".bt-table .bt-row>*:nth-child(n+3){grid-column:2!important}"+
     ".nav15-sub button{padding:11px 10px 9px;font-size:14.5px;min-height:24px}.nav15-sub{-webkit-mask-image:linear-gradient(90deg,#000 88%,rgba(0,0,0,.35));mask-image:linear-gradient(90deg,#000 88%,rgba(0,0,0,.35))}}";
   document.head.append(st);
 })();

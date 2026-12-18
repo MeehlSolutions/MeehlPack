@@ -33,12 +33,12 @@ async function as(pin){ const pg=await b.newPage({viewport:{width:1500,height:90
   await pg.addInitScript(p=>{ if(window!==window.top) return; localStorage.setItem("packPin",p); },pin);
   await pg.goto("http://t.local/"); await pg.waitForTimeout(2500); return pg; }
 const vis=pg=>pg.$$eval("#nav15 button",bs=>bs.filter(b=>!b.hidden&&getComputedStyle(b).display!=="none").map(b=>b.dataset.sec));
-let pg=await as("4444"); let v=await vis(pg); ok(v.join()==="ship,inv","packer sees Ship + Inventory: "+v);
+let pg=await as("4444"); let v=await vis(pg); ok(v.join()==="ship,inv,team","packer sees Ship + Inventory: "+v);
 await pg.keyboard.press("Alt+3"); await pg.waitForTimeout(400); ok(await pg.evaluate(()=>document.querySelector("#nav15 button[aria-pressed=true]").dataset.sec)!=="cust","Alt+3 blocked");
 [st,r]=await W("/api/x/staff",{action:"update",id,secs:["ship","cust"]}); ok(st===200&&r.people[0].secs.join()==="ship,cust","custom sections saved");
-pg=await as("4444"); v=await vis(pg); ok(v.join()==="ship,cust","custom: "+v);
+pg=await as("4444"); v=await vis(pg); ok(v.join()==="ship,cust,team","custom: "+v);
 [st,r]=await W("/api/x/staff",{action:"update",id,secs:null}); ok(r.people[0].secs===null,"reset to default");
-pg=await as("1234"); v=await vis(pg); ok(v.length===4,"owner sees all: "+v);
+pg=await as("1234"); v=await vis(pg); ok(v.length===5,"owner sees all: "+v);
 await pg.evaluate(()=>openStaff()); await pg.waitForTimeout(800); const t=await pg.$eval(".mc-modal-open",e=>e.innerText.replace(/\s+/g," ")); ok(/Sections they see/i.test(t)&&/Inventory/.test(t),"staff dialog column");
 const cbs=await pg.$$eval(".mc-modal-open .x-secs input",x=>x.map(c=>c.checked)); ok(cbs.join()==="true,true,false,false","packer default ticks "+cbs);
 await pg.click(".mc-modal-open .x-secs label:nth-child(3) input"); await pg.waitForTimeout(800);

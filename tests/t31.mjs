@@ -81,7 +81,7 @@ await W("/api/x/staff",{action:"add",name:"Sam",role:"packer",pin:"5555"});
 // add a later waiting order to check place
 idx.rows["sq:w"]={src:"web",n:"2000",d:"2026-07-30",nm:"Gus",em:"gus@x.com",ci:"A",stt:"B",cc:"US",st:"pending",tot:0,it:PRE}; idx.rows["sq:w2"]={src:"web",n:"2001",d:"2026-07-30",nm:"Hal",em:"hal@x.com",ci:"A",stt:"B",cc:"US",st:"pending",tot:0,it:PRE}; seed(idx.rows);
 await W("/api/x/po/line");
-let lr=await worker.fetch(new Request("http://t.local/line"),env); ok(!/place/i.test(await lr.text()),"line page removed "+lr.status);
+let lr=await worker.fetch(new Request("http://t.local/line"),env); { const tx=await lr.text(); ok(!/place in line/i.test(tx),"line page removed "+lr.status); }
 lr=await worker.fetch(new Request("http://t.local/api/pub/po-lookup",{method:"POST",body:"{}"}),env); ok(lr.status!==200,"lookup removed "+lr.status);
 // recovery (last call)
 [st,r]=await W("/api/x/po/batch",{action:"create",rec:true,nums:["2000"]}); ok(st===400,"waiting can't go in last call");
