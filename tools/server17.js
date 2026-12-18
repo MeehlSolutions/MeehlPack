@@ -1,6 +1,6 @@
 // ----- Phase 17: Team (schedule, availability, time off, swaps, closed days, announcements) -----
 // One KV doc "team". People are the staff list (+ "owner" for the main PIN).
-const TEAM_DEF = () => ({ avail: {}, shifts: {}, off: [], swaps: [], closed: [], news: [], cfg: { min: 2, open: [1, 2, 3, 4, 5], from: "08:00", to: "16:30" } });
+const TEAM_DEF = () => ({ avail: {}, shifts: {}, off: [], swaps: [], closed: [], news: [], cfg: { min: 2, open: [0, 1, 2, 3, 4, 5, 6], from: "08:00", to: "16:30" } });
 const T_DATE = /^\d{4}-\d{2}-\d{2}$/, T_TIME = /^\d{2}:\d{2}$/;
 const tId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const tDay = (d, n) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
