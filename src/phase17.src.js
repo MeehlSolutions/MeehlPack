@@ -58,6 +58,7 @@ function tmMine(c){
   // upcoming shifts
   const a=el("div","card tm-in"); a.append(el("div","qhead","My next shifts"));
   const mine=[]; for(let i=0;i<28;i++){ const d=tmDay(today,i); (T.shifts[d]||[]).filter(s=>s.uid===me.id).forEach(s=>mine.push([d,s])); }
+  a.append(rowOf(xBtn("Add a shift",()=>tmShiftDlg(today,null,me.id),"sm"), xBtn("Put my regular week on the next 4 weeks",async()=>{ const r=await tmPost("/shift",{action:"fillme",weeks:4}); if(r) MC.toast((r.changed||0)+" shift"+(r.changed===1?"":"s")+" added","ok"); })));
   if(!mine.length) a.append(el("p","hint","Nothing scheduled in the next 4 weeks."));
   mine.slice(0,10).forEach(([d,s])=>{ const r=el("div","tm-row"); const sw=(T.swaps||[]).find(x=>x.shiftId===s.id && /open|taken/.test(x.st));
     r.append(el("b",null,tmFd(d)), el("span",null,tmT(s.from)+" – "+tmT(s.to)+(s.note?" · "+s.note:"")));
@@ -81,14 +82,14 @@ function tmMine(c){
 const tmRange=x=>x.from===x.to?tmFd(x.from):tmFd(x.from)+" – "+tmFd(x.to);
 function tmAvail(box, uid){
   const T=TM.data.team; const cur=(T.avail[uid]||{}).week||{}; const cfg=T.cfg;
-  box.append(el("div","qhead",(uid===tmMe().id?"The days I want to work":"Days "+tmName(uid)+" wants to work")), el("p","hint","Your normal week. A Lead uses this to build the schedule, so tick the days you want and the hours you can do."));
+  box.append(el("div","qhead",(uid===tmMe().id?"My regular week":tmName(uid)+"'s regular week")), el("p","hint","Tick the days you work and your hours, save, then tap \"Put my regular week on the next 4 weeks\". You can still add, change or remove single shifts any time."));
   const rows=[]; const t=el("div","tm-avail");
   [1,2,3,4,5,6,0].forEach(i=>{ const d=cur[i]||{on:false, from:cfg.from, to:cfg.to}; const r=el("label","tm-av"); const cb=el("input"); cb.type="checkbox"; cb.checked=!!d.on;
     const f=el("input","bt-sel"); f.type="time"; f.value=d.from||cfg.from; const to=el("input","bt-sel"); to.type="time"; to.value=d.to||cfg.to;
     const sync=()=>{ f.disabled=to.disabled=!cb.checked; r.classList.toggle("on",cb.checked); }; cb.onchange=sync; sync();
     r.append(cb, el("b",null,TM_DOW[i]), f, el("span","bt-sub","to"), to); if(!cfg.open.includes(i)) r.append(el("span","bt-sub","shop usually closed")); t.append(r); rows.push([i,cb,f,to]); });
   const note=xIn((T.avail[uid]||{}).note||"","Anything else? e.g. school until June, no Fridays in March");
-  box.append(t, note, rowOf(xBtn("Save my days",()=>{ const week={}; rows.forEach(([i,cb,f,to])=>{ week[i]={on:cb.checked, from:f.value, to:to.value}; }); tmPost("/avail",{uid, week, note:note.value},"Saved"); },"sm"),
+  box.append(t, note, rowOf(xBtn("Save my week",()=>{ const week={}; rows.forEach(([i,cb,f,to])=>{ week[i]={on:cb.checked, from:f.value, to:to.value}; }); tmPost("/avail",{uid, week, note:note.value},"Saved"); },"sm"),
     el("span","bt-sub",(T.avail[uid]&&T.avail[uid].t)?"Last saved "+fmtDT(T.avail[uid].t):"Not set yet")));
 }
 function tmOffer(d,s){
@@ -130,15 +131,15 @@ function tmCal(c){
   const info=d=>{ const cl=tmClosed(d); const open=T.cfg.open.includes(tmDow(d)) && !(cl&&cl.kind!=="carrier"); const n=tmShifts(d).filter(s=>!tmOffOn(s.uid,d,"approved")).length; return {cl, open, n, short:open && n<T.cfg.min}; };
   const cellFor=(p,d)=>{ const cell=el("div","tm-cell"); const sh=(T.shifts[d]||[]).find(s=>s.uid===p.id); const off=tmOffOn(p.id,d);
     if(sh){ const sw=(T.swaps||[]).find(x=>x.shiftId===sh.id && /open|taken/.test(x.st)); const b=el("button","tm-shift"+(sw?" swap":"")+(off&&off.st==="approved"?" clash":""),tmT(sh.from)+"–"+tmT(sh.to)); b.type="button"; b.title=(sh.note||"")+(sw?" · "+TM_ST[sw.st][0]:"");
-      b.onclick=()=> lead ? tmShiftDlg(d,sh) : (p.id===tmMe().id && d>=today ? tmOffer(d,sh) : null); cell.append(b); }
-    else if(lead && !off){ const b=el("button","tm-add","+"); b.type="button"; b.title="Add a shift"; b.onclick=()=>tmShiftDlg(d,null,p.id); cell.append(b); }
+      b.onclick=()=> (lead || (p.id===tmMe().id && d>=today)) ? tmShiftDlg(d,sh) : null; cell.append(b); }
+    else if((lead || (p.id===tmMe().id && d>=today)) && !(off&&off.st==="approved")){ const b=el("button","tm-add","+"); b.type="button"; b.title="Add a shift"; b.onclick=()=>tmShiftDlg(d,null,p.id); cell.append(b); }
     if(off) cell.append(el("span","tag "+(off.st==="approved"?(TM_KIND[off.kind]||["",""])[1]:"warn"),(TM_KIND[off.kind]||[off.kind])[0]+(off.st==="pending"?"?":"")));
     return cell; };
   if(innerWidth<760){ // phone: one card per day
     days.forEach(d=>{ const x=info(d); const card=el("div","tm-day"+(d===today?" today":"")+(x.short?" short":""));
       const h=el("div","tm-dh"); h.append(el("b",null,tmFd(d,{weekday:"long",month:"numeric",day:"numeric"})), el("span","bt-sub",x.cl?x.cl.name:x.open?x.n+" working"+(x.short?" (need "+T.cfg.min+")":""):"Closed")); card.append(h);
       ppl.forEach(p=>{ const sh=(T.shifts[d]||[]).find(s=>s.uid===p.id); const off=tmOffOn(p.id,d); if(!sh && !off) return; const r=el("div","tm-row"); r.append(el("span",null,p.name), cellFor(p,d)); card.append(r); });
-      if(lead) card.append(xBtn("Add a shift",()=>tmShiftDlg(d)));
+      if(lead || d>=today) card.append(xBtn(lead?"Add a shift":"Add my shift",()=>tmShiftDlg(d,null,lead?null:tmMe().id)));
       c.append(card); });
     return;
   }
@@ -148,11 +149,12 @@ function tmCal(c){
   ppl.forEach(p=>{ const r=el("div","tm-gr"); let hrs=0; days.forEach(d=>{ const s=(T.shifts[d]||[]).find(x=>x.uid===p.id); if(s) hrs+=tmHrs(s.from,s.to); });
     const nm=el("div","tm-nm"); nm.append(el("b",null,p.name), el("span","bt-sub",hrs?Math.round(hrs*10)/10+" h":"")); r.append(nm);
     days.forEach(d=>{ const cl=info(d); const cell=cellFor(p,d); if(!cl.open) cell.classList.add("shut"); if(d===today) cell.classList.add("today"); r.append(cell); }); g.append(r); });
-  c.append(g, el("p","hint","Orange = shift up for grabs. Red outline = scheduled on an approved day off. "+(lead?"Click a shift to change or remove it.":"Click your own shift to give it away.")));
+  c.append(g, el("p","hint","Orange = shift up for grabs. Red outline = scheduled on an approved day off. "+(lead?"Click a shift to change or remove it.":"Click + on your row to add a shift, or click your shift to change it.")));
 }
 function tmShiftDlg(d, sh, uid){
   const T=TM.data.team; const m=modal(sh?"Change shift":"Add a shift",520);
-  const who=xSel(tmPeople().map(p=>[p.id,p.name]), sh?sh.uid:uid);
+  const lead=tmLead(); const me=tmMe();
+  const who=xSel((lead?tmPeople():[{id:me.id,name:me.name}]).map(p=>[p.id,p.name]), sh?sh.uid:(lead?uid:me.id)); if(!lead) who.disabled=true;
   const day=el("input","bt-sel"); day.type="date"; day.value=d; day.disabled=!!sh;
   const av=()=>{ const a=T.avail[who.value]; const w=a&&a.week&&a.week[tmDow(day.value)]; return w&&w.on?w:null; };
   const f=el("input","bt-sel"); f.type="time"; const to=el("input","bt-sel"); to.type="time";
@@ -162,6 +164,7 @@ function tmShiftDlg(d, sh, uid){
   m.box.append(lblEl("Who"), who, lblEl("Day"), day, rowOf(el("span",null,"From"), f, el("span",null,"to"), to), hint, note);
   fill(); if(sh){ f.value=sh.from; to.value=sh.to; }
   const acts=[xBtn("Save",async()=>{ if(await tmPost("/shift",{action:"set",id:sh&&sh.id,date:day.value,uid:who.value,from:f.value,to:to.value,note:note.value},"Saved")) m.close(); },"sm")];
+  if(sh && sh.uid===me.id && !(TM.data.team.swaps||[]).some(x=>x.shiftId===sh.id&&/open|taken/.test(x.st))) acts.push(xBtn("Give it away",()=>{ m.close(); tmOffer(d,sh); }));
   if(sh){ let ask=false; const rm=xBtn("Remove shift",async()=>{ if(!ask){ ask=true; rm.textContent="Tap again to remove"; rm.className="btn sm buy"; return; } if(await tmPost("/shift",{action:"del",date:d,id:sh.id},"Removed")) m.close(); }); acts.push(rm); }
   acts.push(cancelBtn(m.close)); m.box.append(rowOf(...acts));
 }

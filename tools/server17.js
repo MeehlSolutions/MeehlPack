@@ -46,17 +46,34 @@ async function team17(req, env, url, w, b) {
   }
   if (p === "/api/x/team/shift") {
     const a = b.action;
-    if (a === "set") { // add or edit one shift (Lead+); people can't book themselves
-      if (!lead) return no(); if (!T_DATE.test(b.date) || !T_TIME.test(b.from) || !T_TIME.test(b.to) || b.from >= b.to) return bad("Pick a day and a start before the end.");
+    const today = dayKey();
+    // everyone sets their own shifts (today on); Leads set anyone's, any day
+    const mineOk = (who, d) => lead || (who === w.id && d >= today);
+    if (a === "set") {
+      if (!mineOk(b.uid, b.date)) return no(b.uid !== w.id ? "You can only set your own shifts." : "You can't change past days.");
+      if (!T_DATE.test(b.date) || !T_TIME.test(b.from) || !T_TIME.test(b.to) || b.from >= b.to) return bad("Pick a day and a start before the end.");
       if (!known(b.uid)) return bad("Pick a person.");
       const L = t.shifts[b.date] = t.shifts[b.date] || [];
       let s = b.id && L.find(x => x.id === b.id);
+      if (s && !lead && s.uid !== w.id) return no("That's someone else's shift.");
       if (s && s.uid !== b.uid && L.some(x => x.uid === b.uid && x.id !== s.id)) return bad(nameOf(b.uid) + " already works that day.");
       if (!s) { if (L.some(x => x.uid === b.uid)) return bad(nameOf(b.uid) + " already works that day."); s = { id: tId() }; L.push(s); }
       Object.assign(s, { uid: b.uid, from: b.from, to: b.to, note: clip(b.note, 120) });
       await teamPut(env, t); return out();
     }
-    if (a === "del") { if (!lead) return no(); if (t.shifts[b.date]) t.shifts[b.date] = t.shifts[b.date].filter(x => x.id !== b.id); t.swaps = t.swaps.filter(s => !(s.shiftId === b.id && s.st === "open")); await teamPut(env, t); return out(); }
+    if (a === "del") { const s0 = (t.shifts[b.date] || []).find(x => x.id === b.id); if (s0 && !mineOk(s0.uid, b.date)) return no("You can only remove your own shifts."); if (t.shifts[b.date]) t.shifts[b.date] = t.shifts[b.date].filter(x => x.id !== b.id); t.swaps = t.swaps.filter(s => !(s.shiftId === b.id && s.st === "open")); await teamPut(env, t); return out(); }
+    if (a === "fillme") { // put my regular week on the schedule for the next N weeks
+      const av = t.avail[w.id]; if (!av || !av.week) return bad("Save your regular week first.");
+      const weeks = Math.max(1, Math.min(8, parseInt(b.weeks, 10) || 4)); let n = 0;
+      for (let i = 0; i < weeks * 7; i++) {
+        const d = tDay(today, i); const day = av.week[tDow(d)]; if (!day || !day.on) continue;
+        if (t.closed.some(c => c.date === d && c.kind !== "carrier")) continue;
+        if (t.off.some(o => o.uid === w.id && o.st === "approved" && o.from <= d && o.to >= d)) continue;
+        const L = t.shifts[d] = t.shifts[d] || []; if (L.some(x => x.uid === w.id)) continue;
+        L.push({ id: tId(), uid: w.id, from: day.from, to: day.to, note: "" }); n++;
+      }
+      await teamPut(env, t); const r = await out(); const j = await r.json(); j.changed = n; return json(j);
+    }
     if (a === "fill" || a === "clear") { // whole week from Monday b.week
       if (!lead) return no(); if (!T_DATE.test(b.week)) return bad("Pick a week.");
       let n = 0;

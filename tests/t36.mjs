@@ -43,6 +43,11 @@ const tue=add(mon,8); ok(r.team.shifts[tue]&&r.team.shifts[tue].some(s=>s.uid===
 [st,r]=await W("/api/x/team/off",{action:"request",from:add(mon,9),to:add(mon,9),kind:"sick"},"5555");
 const sh=r.team.shifts[add(mon,10)].find(s=>s.uid===ids.Mary);
 [st,r]=await W("/api/x/team/swap",{action:"offer",date:add(mon,10),shiftId:sh.id,note:"dentist"},"4444"); ok(st===200&&r.team.swaps[0].st==="open","Mary gives away a shift");
+[st,r]=await W("/api/x/team/shift",{action:"set",date:add(mon,13),uid:ids.Bob,from:"10:00",to:"14:00"},"5555"); ok(st===200&&r.team.shifts[add(mon,13)].some(x=>x.uid===ids.Bob),"Bob adds his own Sunday shift");
+[st,r]=await W("/api/x/team/shift",{action:"set",date:add(mon,13),uid:ids.Mary,from:"10:00",to:"14:00"},"5555"); ok(st===403,"Bob can't add Mary's shift");
+{ const ms=(await W("/api/x/team"))[1].team.shifts[add(mon,11)]; const m1=ms&&ms.find(x=>x.uid===ids.Mary); if(m1){ [st,r]=await W("/api/x/team/shift",{action:"del",date:add(mon,11),id:m1.id},"5555"); ok(st===403,"Bob can't remove Mary's shift"); } }
+[st,r]=await W("/api/x/team/shift",{action:"set",date:add(mon,-3),uid:ids.Bob,from:"10:00",to:"14:00"},"5555"); ok(st===403,"no editing past days");
+[st,r]=await W("/api/x/team/shift",{action:"fillme",weeks:2},"5555"); ok(st===200&&r.changed>=0,"Bob fills his regular week: "+r.changed);
 [st,r]=await W("/api/x/team/news",{action:"add",text:"Inventory count Saturday 9am",pin:true},"6666"); ok(st===200,"announcement");
 async function as(pin,vp){ const pg=await b.newPage({viewport:vp||{width:1500,height:950}, deviceScaleFactor:2}); pg.on("pageerror",e=>{ errs.push(e.message); console.log("PAGEERR",e.message); });
   await pg.route("**/*", async rt=>{ const q=rt.request(), u=q.url();
