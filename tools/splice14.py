@@ -22,7 +22,7 @@ def rep(old, new, must=True):
 
 # public routes before the PIN check
 rep('  if (!url.pathname.startsWith("/api/") || req.method === "OPTIONS") return APP.route(req, env);',
-    '  if (url.pathname.startsWith("/t/") || url.pathname.startsWith("/api/pub/") || url.pathname === "/line" || url.pathname === "/line/") { const pub = await poPublic(req, env, url, ctx); if (pub) return pub; }\n  if (!url.pathname.startsWith("/api/") || req.method === "OPTIONS") return APP.route(req, env);')
+    '  if (url.pathname.startsWith("/t/") || url.pathname.startsWith("/api/pub/")) { const pub = await poPublic(req, env, url, ctx); if (pub) return pub; }\n  if (!url.pathname.startsWith("/api/") || req.method === "OPTIONS") return APP.route(req, env);')
 # x13 dispatch
 rep('    if (p === "/api/x/me") {', '    if (p.startsWith("/api/x/po/")) return await po14(req, env, url, w, b);\n    if (p === "/api/x/me") {')
 # gates

@@ -87,7 +87,7 @@ function poBatchList(c){
   c.append(t);
 }
 async function poBatchEv(id){ try{ const r=await apiJ("/api/x/po/batches?id="+encodeURIComponent(id)); const nb=(r.batches||[]).find(x=>x.id===id); const i=PO.batches.findIndex(x=>x.id===id); if(nb&&i>=0){ PO.batches[i]=nb; if(BT.view==="preorders") renderBoard(); } }catch(e){} }
-function poFill(tpl, p){ const cfg=PO.data.cfg; const v={first:(String(p.nm||"").trim().split(/\s+/)[0]||"there").replace(/^./,m=>m.toUpperCase()), name:p.nm, order:p.n, date:new Date(String(p.d).slice(0,10)+"T20:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"}), qty:p.q||1, buy_link:cfg.buyUrl, line_link:location.origin+"/line", qty_line:(p.q||1)>1?"You reserved "+p.q+" units on this pre-order.":""};
+function poFill(tpl, p){ const cfg=PO.data.cfg; const v={first:(String(p.nm||"").trim().split(/\s+/)[0]||"there").replace(/^./,m=>m.toUpperCase()), name:p.nm, order:p.n, date:new Date(String(p.d).slice(0,10)+"T20:00:00Z").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"}), qty:p.q||1, buy_link:cfg.buyUrl, qty_line:(p.q||1)>1?"You reserved "+p.q+" units on this pre-order.":""};
   return String(tpl||"").replace(/\{(\w+)\}/g,(m,k)=>v[k]!=null?String(v[k]):m).replace(/[ \t]+\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim(); }
 function poPreview(b, kind){
   const cfg=PO.data.cfg; const p=b.people[0]; if(!p) return;
@@ -161,7 +161,7 @@ function poSettings(c){
   f.buyUrl=xIn(cfg.buyUrl,"https://www.meehlsolutions.com/..."); c.append(lblEl("Buy link (where the button goes)"), f.buyUrl);
   f.skip=xIn((cfg.skip||[]).join(", "),"e.g. 2578"); f.legacy=xIn((cfg.legacy||[]).join(", "),"e.g. 3922");
   c.append(lblEl("Pulled ahead (got a Trickler another way; never email)"), f.skip, lblEl("Already invited before this system (above #"+cfg.legacyThrough+")"), f.legacy);
-  c.append(el("div","qhead","Invite email"), el("p","hint","Fill-ins: {first} {name} {order} {date} {qty} {qty_line} {buy_link} {line_link}. Put {buy_link} on its own line to make it a button."));
+  c.append(el("div","qhead","Invite email"), el("p","hint","Fill-ins: {first} {name} {order} {date} {qty} {qty_line} {buy_link}. Put {buy_link} on its own line to make it a button."));
   f.subject=xIn(cfg.subject,""); f.body=el("textarea","bt-ta"); f.body.value=cfg.body; f.body.style.minHeight="220px";
   c.append(lblEl("Subject"), f.subject, lblEl("Message"), f.body);
   c.append(el("div","qhead","Reminder email"));
@@ -172,8 +172,6 @@ function poSettings(c){
   let ask=false; const reset=xBtn("Reset email text",async()=>{ if(!ask){ ask=true; reset.textContent="Tap again to reset the wording"; return; } try{ const r=await apiJ("/api/x/po/cfg",{reset:true}); PO.data.cfg=r.cfg; renderBoard(); }catch(e){ err(errMsg(e)); } });
   c.append(rowOf(save, reset));
   c.append(el("div","qhead","Website"));
-  const lp=location.origin+"/line"; const a=el("a",null,lp); a.href=lp; a.target="_blank"; a.rel="noopener";
-  const p1=el("p","hint","Place-in-line page for customers (order # + email): "); p1.append(a); c.append(p1);
   const snip="<script>\n(function(){var e=document.querySelector('.mh .status a span:not(.dot)');if(!e)return;fetch('"+location.origin+"/api/pub/po-status').then(function(r){return r.json()}).then(function(s){if(!s||!s.through)return;var f=function(d,o){return new Date(d+'T20:00:00Z').toLocaleDateString('en-US',Object.assign({timeZone:'UTC'},o))};var b=e.querySelector('b');e.textContent='';if(b)e.appendChild(b);e.appendChild(document.createTextNode(' through #'+s.through+(s.placed?' (placed '+f(s.placed,{month:'long',day:'numeric'})+')':'')+(s.updated?' \\u00b7 Updated '+f(s.updated,{month:'short',day:'numeric'}):'')+' \\u2192'));}).catch(function(){});})();\n<\/script>";
   const ta=el("textarea","bt-ta"); ta.value=snip; ta.readOnly=true; ta.style.minHeight="110px";
   c.append(el("p","hint","The home-page banner (\"Pre-orders shipping now through #…\") reads the number from here, so it moves by itself when a batch is sent. This code sits in Squarespace: Website > Website Tools > Code Injection > Footer."), ta, rowOf(xBtn("Copy banner code",()=>{ navigator.clipboard&&navigator.clipboard.writeText(snip); MC.toast("Copied","ok"); })));

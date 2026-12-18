@@ -1,4 +1,4 @@
-// ===== Phase 14 start: Trickler pre-order line, invite batches, tracked order-update emails, public status + place-in-line page =====
+// ===== Phase 14 start: Trickler pre-order line, invite batches, tracked order-update emails, public banner status =====
 const PO_V = 3;
 const PO_PRE_SKU = new Set(["MS-TRK-PRE", "MS-TRK-PRE-FX123", "SQ7382314", "SQ5516793"]);
 const PO_TRK_SKU = /^MS-TRK(-(STD|ULT))?(-FX123)?(-CVR)?$/;
@@ -68,8 +68,8 @@ function poCounts(rows) { const c = { waiting: 0, wunits: 0, invited: 0, bought:
 
 function poFirst(nm) { const f = String(nm || "").trim().split(/\s+/)[0] || ""; return f ? f.charAt(0).toUpperCase() + f.slice(1).toLowerCase() : "there"; }
 function poMail(cfg, kind, p, base, tok) {
-  const buy = base + "/t/c/" + tok + "?to=buy", line = base + "/t/c/" + tok + "?to=line";
-  const v = { first: poFirst(p.nm), name: p.nm || "", order: p.n, date: poDateTxt(p.d), qty: p.q || 1, buy_link: buy, line_link: line,
+  const buy = base + "/t/c/" + tok + "?to=buy";
+  const v = { first: poFirst(p.nm), name: p.nm || "", order: p.n, date: poDateTxt(p.d), qty: p.q || 1, buy_link: buy,
     qty_line: (p.q || 1) > 1 ? "You reserved " + p.q + " units on this pre-order." : "" };
   const fill = t => String(t || "").replace(/\{(\w+)\}/g, (m, k) => v[k] != null ? String(v[k]) : m).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   const subject = fill(kind === "r" ? cfg.rsubject : cfg.subject).slice(0, 200);
@@ -77,14 +77,13 @@ function poMail(cfg, kind, p, base, tok) {
   const paras = text.split(/\n{2,}/).map(par => {
     const t = par.trim();
     if (t === buy) return '<p style="margin:22px 0"><a href="' + poEsc(buy) + '" style="background:#1d5fd1;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:8px;display:inline-block">Buy your Trickler</a></p>';
-    if (t === line) return '<p style="margin:22px 0"><a href="' + poEsc(line) + '" style="color:#1d5fd1;font-weight:700">See your place in line</a></p>';
-    return '<p style="margin:0 0 14px">' + poEsc(t).replace(/\n/g, "<br>").split(poEsc(buy)).join('<a href="' + poEsc(buy) + '" style="color:#1d5fd1">' + poEsc(cfg.buyUrl) + "</a>").split(poEsc(line)).join('<a href="' + poEsc(line) + '" style="color:#1d5fd1">your place in line</a>') + "</p>";
+    return '<p style="margin:0 0 14px">' + poEsc(t).replace(/\n/g, "<br>").split(poEsc(buy)).join('<a href="' + poEsc(buy) + '" style="color:#1d5fd1">' + poEsc(cfg.buyUrl) + "</a>") + "</p>";
   }).join("");
   const html = '<!doctype html><html><body style="margin:0;padding:0;background:#ffffff"><div style="max-width:560px;margin:0 auto;padding:24px 18px;font:15px/1.55 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#161b21">'
     + '<div style="font:italic 800 18px/1 Arial Black,Arial,sans-serif;letter-spacing:.02em;margin-bottom:18px">MEEHL SOLUTIONS</div>' + paras
     + '<p style="margin:24px 0 0;color:#5a6573;font-size:12px">Order update for pre-order #' + poEsc(p.n) + '. You are getting this because you reserved a Meehl Solutions Trickler.</p>'
     + '<img src="' + poEsc(base + "/t/o/" + tok + ".gif") + '" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px"></div></body></html>';
-  return { subject, text: text.split(buy).join(cfg.buyUrl).split(line).join(base + "/line"), html };
+  return { subject, text: text.split(buy).join(cfg.buyUrl), html };
 }
 async function poEvents(env, people) {
   const out = {};
@@ -204,7 +203,7 @@ async function po14(req, env, url, w, b) {
   return json({ error: "not_found" }, 404);
 }
 
-// ----- public: open pixel, click redirect, banner status, place-in-line page -----
+// ----- public: open pixel, click redirect, banner status -----
 async function poPublic(req, env, url, ctx) {
   const p = url.pathname;
   const later = pr => { if (ctx && ctx.waitUntil) ctx.waitUntil(pr); else return pr; };
@@ -216,7 +215,7 @@ async function poPublic(req, env, url, ctx) {
   if (p.startsWith("/t/c/")) {
     const tok = p.slice(5); const cfg = env.PACK_KV ? await poCfg(env) : PO_DEF;
     if (PO_TOK.test(tok) && env.PACK_KV) await later(poHit(env, tok, "c"));
-    return new Response(null, { status: 302, headers: { location: url.searchParams.get("to") === "line" ? url.origin + "/line" : cfg.buyUrl, "cache-control": "no-store", "x-robots-tag": "noindex" } });
+    return new Response(null, { status: 302, headers: { location: cfg.buyUrl, "cache-control": "no-store", "x-robots-tag": "noindex" } });
   }
   const pubCors = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type" };
   if (p.startsWith("/api/pub/") && req.method === "OPTIONS") return new Response(null, { status: 204, headers: pubCors });
@@ -225,55 +224,6 @@ async function poPublic(req, env, url, ctx) {
     const row = L && (L.rows || []).find(x => x.n === String(cfg.through));
     return withCors(new Response(JSON.stringify({ through: cfg.through, placed: row ? row.d : null, updated: cfg.updated || null }), { headers: { "content-type": "application/json", "cache-control": "public, max-age=120" } }), pubCors);
   }
-  if (p === "/api/pub/po-lookup" && req.method === "POST") {
-    const ip = clip(req.headers.get("cf-connecting-ip") || "x", 60); const rk = "po:rl:" + ip; const rl = await kvGet(env, rk, { n: 0 });
-    if ((rl.n || 0) >= 20) return withCors(json({ error: "slow_down", message: "Too many tries. Please wait a few minutes." }, 429), pubCors);
-    rl.n = (rl.n || 0) + 1; await kvPut(env, rk, rl, 1);
-    const b = await req.json().catch(() => ({}));
-    const n = String(b.n || "").replace(/[^0-9]/g, ""), em = String(b.email || "").trim().toLowerCase();
-    const cfg = await poCfg(env); const L = await kvGet(env, "po:line", null); const rows = (L && L.rows) || [];
-    const x = rows.find(r => r.n === n && r.em === em);
-    if (!x) return withCors(json({ found: false }), pubCors);
-    const out = { found: true, n: x.n, placed: x.d, st: x.st, q: x.q, through: cfg.through, buy: cfg.buyUrl };
-    if (x.st === "waiting") { const ahead = rows.filter(r => r.st === "waiting" && +r.n < +x.n); out.ahead = ahead.length; out.aheadUnits = ahead.reduce((a, r) => a + (r.q || 1), 0); }
-    if (x.st === "invited" && x.it) out.invited = dayKey(new Date(x.it));
-    if (x.st === "bought") { out.bn = x.bn; out.bd = x.bd; }
-    return withCors(json(out), pubCors);
-  }
-  if (p === "/line" || p === "/line/") return new Response(PO_LINE_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } });
   return null;
 }
-const PO_LINE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Trickler pre-order: your place in line · Meehl Solutions</title>
-<style>body{margin:0;background:#eef1f4;color:#161b21;font:16px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif}
-.top{background:#20262d;color:#fff;padding:14px 18px;font:italic 800 20px/1 Arial Black,Arial,sans-serif;letter-spacing:.02em}
-main{max-width:520px;margin:24px auto;padding:0 16px}.card{background:#fff;border:1px solid #d5dbe2;border-radius:14px;padding:20px}
-h1{font-size:22px;margin:0 0 6px}p{margin:8px 0}label{display:block;font-weight:600;font-size:13px;margin:14px 0 4px;color:#5a6573}
-input{box-sizing:border-box;width:100%;font:16px inherit;padding:12px;border:1px solid #d5dbe2;border-radius:10px;background:#f6f8fa}
-button{margin-top:16px;width:100%;font:700 16px inherit;padding:13px;border:0;border-radius:10px;background:#1d5fd1;color:#fff;cursor:pointer}
-#out{margin-top:18px}.big{font-size:28px;font-weight:800}.ok{background:#e3f4ea;color:#147a3f;border-radius:10px;padding:12px}.warn{background:#fdf1d8;color:#8a5a00;border-radius:10px;padding:12px}
-a.btn{display:inline-block;margin-top:10px;background:#147a3f;color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:10px}.muted{color:#5a6573;font-size:14px}</style></head>
-<body><div class="top">MEEHL SOLUTIONS</div><main><div class="card"><h1>Where is my Trickler pre-order?</h1>
-<p class="muted" id="now"></p>
-<form id="f"><label for="n">Pre-order number</label><input id="n" inputmode="numeric" autocomplete="off" placeholder="e.g. 2150" required>
-<label for="e">Email used for the pre-order</label><input id="e" type="email" autocomplete="email" required><button type="submit">Check my place</button></form>
-<div id="out" aria-live="polite"></div></div></main>
-<script>
-const $=id=>document.getElementById(id);
-const fmt=d=>{ if(!d) return ""; const t=new Date(d+"T20:00:00Z"); return t.toLocaleDateString("en-US",{month:"long",day:"numeric",timeZone:"UTC"}); };
-fetch("/api/pub/po-status").then(r=>r.json()).then(s=>{ $("now").textContent="We're now inviting pre-orders through #"+s.through+(s.placed?" (placed "+fmt(s.placed)+")":"")+"."; }).catch(()=>{});
-const q=new URLSearchParams(location.search); if(q.get("n")) $("n").value=q.get("n");
-function show(cls, parts){ const o=$("out"); o.textContent=""; const d=document.createElement("div"); d.className=cls; parts.forEach(x=>d.append(x)); o.append(d); }
-const t=(tag,txt,cls)=>{ const e=document.createElement(tag); e.textContent=txt; if(cls) e.className=cls; return e; };
-$("f").addEventListener("submit", async ev=>{ ev.preventDefault(); $("out").textContent="Checking…";
-  try{ const r=await fetch("/api/pub/po-lookup",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({n:$("n").value,email:$("e").value})}); const j=await r.json();
-    if(j.error) return show("warn",[t("p",j.message||"Something went wrong.")]);
-    if(!j.found) return show("warn",[t("p","We couldn't find a pre-order with that number and email. Check the number in your Squarespace order confirmation, and use the same email.")]);
-    if(j.st==="waiting") return show("", [t("div",String(j.ahead),"big"), t("p",(j.ahead===1?"pre-order is":"pre-orders are")+" ahead of yours ("+j.aheadUnits+" units)."), t("p","Your pre-order #"+j.n+" was placed "+fmt(j.placed)+". We're inviting through #"+j.through+" right now. We'll email you when it's your turn.","muted")]);
-    if(j.st==="invited"){ const a=document.createElement("a"); a.className="btn"; a.href=j.buy; a.textContent="Buy your Trickler"; return show("ok",[t("p","It's your turn! "+(j.invited?"We emailed you on "+fmt(j.invited)+".":"Your invitation has gone out.")+" If you can't find the email, check spam, or buy it here:"), a]); }
-    if(j.st==="bought") return show("ok",[t("p","You bought your Trickler on order #"+j.bn+(j.bd?" ("+fmt(j.bd)+")":"")+". Thank you!")]);
-    if(j.st==="cancelled") return show("warn",[t("p","This pre-order was cancelled. Reply to any of our emails if that's a mistake.")]);
-    return show("ok",[t("p","This pre-order is closed. Questions? Reply to any of our emails.")]);
-  }catch(e){ show("warn",[t("p","Couldn't check right now. Please try again.")]); } });
-</script></body></html>`;
 // ===== Phase 14 end =====

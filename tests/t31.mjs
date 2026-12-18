@@ -45,7 +45,7 @@ kv.set("staff",JSON.stringify({salt:"s",people:[]}));
 const B=r.batch;
 [st,r]=await W("/api/x/po/send",{id:B.id,kind:"i",nums:["1961","1965","1966"]}); ok(st===200&&r.sent===3,"sent 3");
 const m=resend[0].arr; ok(m.length===3&&m[0].to[0]==="amy@x.com"&&/pre-order #1961 is ready/.test(m[0].subject),"subject "+m[0].subject);
-ok(/Hi Amy/.test(m[0].text)&&m[0].text.includes("https://www.meehlsolutions.com/preorder/p/meehsolutionstrickler")&&!m[0].text.includes("{"),"text body");
+ok(!/\/line/.test(m[0].text+m[0].html)&&/Hi Amy/.test(m[0].text)&&m[0].text.includes("https://www.meehlsolutions.com/preorder/p/meehsolutionstrickler")&&!m[0].text.includes("{"),"text body");
 ok(m[0].html.includes("/t/o/"+B.people[0].tok+".gif")&&m[0].html.includes("Buy your Trickler")&&m[0].html.includes("/t/c/"+B.people[0].tok),"html pixel + tracked button");
 ok(/You reserved 4 units/.test(m[2].text),"qty line");
 ok(resend[0].idem&&resend[0].idem.startsWith("po-"),"idempotency key");
@@ -76,12 +76,11 @@ await W("/api/x/staff",{action:"add",name:"Sam",role:"packer",pin:"5555"});
 [st,r]=await W("/api/x/po/line",null,"5555"); ok(st===200,"packer can view line");
 // public
 [st,r]=await W("/api/pub/po-status",null,"nope"); ok(st===200&&r.through===1966&&r.placed==="2026-07-18","public status "+JSON.stringify(r));
-let pr=await worker.fetch(new Request("http://t.local/api/pub/po-lookup",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({n:"1961",email:"AMY@x.com "})}),env); let pj=await pr.json(); ok(pj.found&&pj.st==="invited","lookup invited");
-pr=await worker.fetch(new Request("http://t.local/api/pub/po-lookup",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({n:"1961",email:"x@x.com"})}),env); pj=await pr.json(); ok(pj.found===false,"lookup wrong email");
 // add a later waiting order to check place
 idx.rows["sq:w"]={src:"web",n:"2000",d:"2026-07-30",nm:"Gus",em:"gus@x.com",ci:"A",stt:"B",cc:"US",st:"pending",tot:0,it:PRE}; idx.rows["sq:w2"]={src:"web",n:"2001",d:"2026-07-30",nm:"Hal",em:"hal@x.com",ci:"A",stt:"B",cc:"US",st:"pending",tot:0,it:PRE}; idx.at=Date.now()+9; kv.set("cust:idx",JSON.stringify(idx));
 await W("/api/x/po/line");
-pr=await worker.fetch(new Request("http://t.local/api/pub/po-lookup",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({n:"2001",email:"hal@x.com"})}),env); pj=await pr.json(); ok(pj.st==="waiting"&&pj.ahead===1,"place in line "+JSON.stringify(pj));
+let lr=await worker.fetch(new Request("http://t.local/line"),env); ok(!/place/i.test(await lr.text()),"line page removed "+lr.status);
+lr=await worker.fetch(new Request("http://t.local/api/pub/po-lookup",{method:"POST",body:"{}"}),env); ok(lr.status!==200,"lookup removed "+lr.status);
 // UI
 const b=await chromium.launch(); const pg=await b.newPage({viewport:{width:1600,height:1000}});
 pg.on("pageerror",e=>console.log("PAGEERR",e.message)); pg.on("console",m2=>{ if(m2.type()==="error"&&!/Failed to load resource/.test(m2.text())) console.log("CONSOLE",m2.text()); });
@@ -114,7 +113,4 @@ txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/Bought 
 await pg.click("#batchView button:has-text('Settings')"); await pg.waitForTimeout(400); await pg.screenshot({path:"/tmp/recv/t31-settings.png", fullPage:true});
 txt=await pg.$eval("#batchView",e=>e.innerText.replace(/\s+/g," ")); ok(/Copy banner code/.test(txt),"settings");
 await pg.click("#tabBatch"); await pg.waitForTimeout(500); ok(await pg.$eval("#tabPreorders",e=>e.getAttribute("aria-pressed"))==="false","leaving tab");
-const p2=await b.newPage({viewport:{width:500,height:800}}); await p2.route("**/*", async rt=>{ const q=rt.request(), u=q.url(); if(!u.startsWith("http://t.local")) return rt.fulfill({body:""}); const res2=await worker.fetch(new Request(u,{method:q.method(),headers:q.headers(),body:q.postData()||undefined}),env); rt.fulfill({status:res2.status,headers:Object.fromEntries(res2.headers),body:Buffer.from(await res2.arrayBuffer())}); });
-await p2.goto("http://t.local/line"); await p2.fill("#n","2001"); await p2.fill("#e","hal@x.com"); await p2.click("button"); await p2.waitForTimeout(600);
-txt=await p2.$eval("body",e=>e.innerText.replace(/\s+/g," ")); console.log("line page:",txt.slice(0,300)); await p2.screenshot({path:"/tmp/recv/t31-linepage.png"});
 await b.close();
