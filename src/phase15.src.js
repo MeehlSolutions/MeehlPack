@@ -100,9 +100,34 @@
     ".dock .row{min-width:0}.dock .row .txt{min-width:0;font-size:16px}.dock .row .btn{padding:10px 12px}"+".g-subs{flex-wrap:wrap}.btn.sm{min-height:40px}.qchip{padding:8px 11px}.stats{display:none}"+
     ".bt-table .bt-row.bt-h{display:none}.bt-table .bt-row{grid-template-columns:auto 1fr!important;gap:3px 10px;padding:12px}.bt-table .bt-row>*{grid-column:auto!important;min-width:0;overflow-wrap:anywhere}"+
     ".bt-table .bt-row>*:nth-child(n+3){grid-column:2!important}"+
+    /* Dec 18 phone review */
+    ".dock .fb.idle{display:none}body.nav15on main{padding-bottom:200px}"+
+    ".bt-table .bt-row>[data-l]:not(:first-child):not(:nth-child(2))::before{content:attr(data-l);display:block;font:700 10.5px var(--f-body);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-top:2px}"+
+    ".bt-table .bt-row>[data-l]{flex-wrap:wrap}.bt-table .bt-row>[data-l]::before{flex:0 0 100%}"+
+    ".bt-table.ex-p .bt-row{grid-template-columns:minmax(0,1fr)!important}.bt-table.ex-p .bt-row>*:nth-child(n){grid-column:1!important}.ex-p .bt-row>[data-l]:nth-child(2)::before{content:attr(data-l);display:block;font:700 10.5px var(--f-body);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}.ex-p .ex-in{width:100%!important}.ex-p .bt-row>div>.ex-in{flex:1;width:auto!important}"+
+    ".eod-tiles{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px}.eod-tile{padding:10px;min-width:0}.eod-tile .v{font-size:22px;overflow-wrap:anywhere}"+
+    ".mc-modal-open{padding:8px!important;align-items:start!important}.mc-modal-open>.card{width:100%!important;max-height:calc(100dvh - 16px)!important;overflow-x:hidden!important;padding:14px}"+
+    ".mc-modal-open .card *{max-width:100%}.mc-modal-open .card input,.mc-modal-open .card select,.mc-modal-open .card textarea{min-width:0}.mc-modal-open .row{flex-wrap:wrap}"+
+    ".card{min-width:0}.order-head{flex-wrap:wrap}.order-head>div:first-child{min-width:0;flex:1 1 200px}"+
+    "input,select,textarea{min-width:0}.row>*{min-width:0}"+
+    ".g-scroll{max-height:none!important;overflow:visible!important;border:0!important}.g-row.g-h{display:none!important}"+
+    ".g-row{grid-template-columns:30px minmax(0,1fr)!important;min-width:0!important;border:1px solid var(--line);border-radius:12px;margin-top:8px;padding:8px 4px;align-items:start;gap:0}"+
+    ".g-row>.g-c{grid-column:2;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;padding:2px 6px}.g-row>.g-c:first-child{grid-column:1;grid-row:1/span 30;padding-top:4px}"+
+    ".g-row>.g-c:nth-child(2){font-weight:700;font-size:15px}.g-c .bt-sub{white-space:normal!important}.g-c .qtags{flex-wrap:wrap!important}"+
+    ".g-row>.g-c[data-l]:nth-child(n+3)::before{content:attr(data-l)\" \";font:700 10.5px var(--f-body);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}"+
+    ".g-drawer{top:0!important;bottom:calc(122px + env(safe-area-inset-bottom,0px))!important;width:100vw!important;z-index:46!important}body.drawer-on #batchView .g-card,body.drawer-on #batchView .g-bar{margin-right:0!important}"+
+    ".g-f{max-width:100%;min-width:0}.g-f select{min-width:0!important;max-width:100%!important;width:100%}.g-search{min-width:0!important}"+
     ".nav15-sub button{padding:11px 10px 9px;font-size:14.5px;min-height:24px}.nav15-sub{-webkit-mask-image:linear-gradient(90deg,#000 88%,rgba(0,0,0,.35));mask-image:linear-gradient(90deg,#000 88%,rgba(0,0,0,.35))}}";
   document.head.append(st);
 })();
+
+/* phones: table rows turn into cards with the header hidden, so copy each column's header onto its cells as a small label */
+(function(){ const mq=matchMedia("(max-width:700px)");
+  function label(){ if(!mq.matches) return; document.querySelectorAll(".bt-table").forEach(t=>{ const h=t.querySelector(":scope>.bt-h"); if(!h) return; const hs=[...h.children].map(c=>c.textContent.trim());
+    t.querySelectorAll(":scope>.bt-row:not(.bt-h)").forEach(r=>{ if(r.dataset.l15===String(hs.length)) return; [...r.children].forEach((c,i)=>{ if(hs[i] && !c.hasAttribute("data-l")) c.setAttribute("data-l",hs[i]); }); r.dataset.l15=String(hs.length); }); }); 
+    document.querySelectorAll(".g-scroll").forEach(t=>{ const h=t.querySelector(".g-h"); if(!h) return; const hs=[...h.children].map(c=>c.textContent.replace(/[▲▼]/g,"").trim());
+      t.querySelectorAll(".g-row:not(.g-h)").forEach(r=>{ [...r.children].forEach((c,i)=>{ if(hs[i] && c.getAttribute("data-l")!==hs[i]) c.setAttribute("data-l",hs[i]); }); }); }); }
+  setInterval(label, 700); })();
 
 /* ---------- Receive as a tab (Dec 18): the /receive page opens inside the station in a frame
    instead of leaving the page. F4 toggles it; any other tab closes it. ---------- */
@@ -113,14 +138,15 @@
   const fr=document.createElement("iframe"); fr.title="Receive stock"; fr.id="recvFrame"; view.append(fr);
   main.after(view);
   const isOn=()=>document.body.classList.contains("recv15");
-  function size(){ const h=document.querySelector("header.top"); fr.style.height=Math.max(300, innerHeight-(h?h.getBoundingClientRect().bottom:0))+"px"; }
+  function size(){ const h=document.querySelector("header.top"); const nv=document.getElementById("nav15"); const nb=nv&&getComputedStyle(nv).position==="fixed"?nv.getBoundingClientRect().height:0; fr.style.height=Math.max(300, innerHeight-(h?h.getBoundingClientRect().bottom:0)-nb)+"px"; }
   function fit(){
     // the frame's own header (Pack / Receive links) is not needed inside the station
     let d; try{ d=fr.contentDocument; }catch(e){ return; } if(!d || !d.head) return;
     if(!d.getElementById("recv15css")){ const st=d.createElement("style"); st.id="recv15css";
       st.textContent="header.top nav.tabs,header.top .brand,header.top .stats{display:none!important}body::before{display:none}"+
         "header.top{position:static;background:transparent;padding-top:12px;padding-bottom:0}header.top .top-in{justify-content:flex-end}"+
-        "header.top .gear{color:var(--ink);border-color:var(--line);background:var(--surface)}"; d.head.append(st); }
+        "header.top .gear{color:var(--ink);border-color:var(--line);background:var(--surface)}"+
+        "input,select,textarea{min-width:0;max-width:100%}.row>*{min-width:0}.card{min-width:0;overflow-wrap:anywhere}"; d.head.append(st); }
     try{ fr.contentWindow.addEventListener("keydown", e=>{ if(e.key==="F4"){ e.preventDefault(); e.stopImmediatePropagation(); back(); } }, true); }catch(e){}
   }
   fr.addEventListener("load", fit);

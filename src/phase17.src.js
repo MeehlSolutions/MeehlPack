@@ -83,7 +83,7 @@ function tmAvail(box, uid){
   [1,2,3,4,5,6,0].forEach(i=>{ const d=cur[i]||{on:false, from:cfg.from, to:cfg.to}; const r=el("label","tm-av"); const cb=el("input"); cb.type="checkbox"; cb.checked=!!d.on;
     const f=el("input","bt-sel"); f.type="time"; f.value=d.from||cfg.from; const to=el("input","bt-sel"); to.type="time"; to.value=d.to||cfg.to;
     const sync=()=>{ f.disabled=to.disabled=!cb.checked; r.classList.toggle("on",cb.checked); }; cb.onchange=sync; sync();
-    r.append(cb, el("b",null,TM_DOW[i]), f, el("span","bt-sub","to"), to); if(!cfg.open.includes(i)) r.append(el("span","bt-sub","shop usually closed")); t.append(r); rows.push([i,cb,f,to]); });
+    const hd=el("span","tm-avh"); hd.append(cb, el("b",null,TM_DOW[i])); r.append(hd, f, el("span","bt-sub","to"), to); if(!cfg.open.includes(i)) r.append(el("span","bt-sub","shop usually closed")); t.append(r); rows.push([i,cb,f,to]); });
   const note=xIn((T.avail[uid]||{}).note||"","Anything else? e.g. school until June, no Fridays in March");
   box.append(t, note, rowOf(xBtn("Save my week",()=>{ const week={}; rows.forEach(([i,cb,f,to])=>{ week[i]={on:cb.checked, from:f.value, to:to.value}; }); tmPost("/avail",{uid, week, note:note.value},"Saved"); },"sm"),
     el("span","bt-sub",(T.avail[uid]&&T.avail[uid].t)?"Last saved "+fmtDT(T.avail[uid].t):"Not set yet")));
@@ -234,7 +234,7 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabTeam"); if(e) e.setAttribute
   ".tm-today{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 10px;font-size:14px}"+
   ".tm-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:12px}.tm-in{background:var(--surface);display:grid;gap:6px;align-content:start}"+
   ".tm-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:14px}.tm-row b{min-width:110px}"+
-  ".tm-avail{display:grid;gap:6px;margin:6px 0}.tm-av{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.tm-av.on{background:var(--ok-bg);border-color:transparent}.tm-av b{width:40px}.tm-av input[type=checkbox]{width:20px;height:20px;accent-color:var(--ok)}"+
+  ".tm-avh{display:inline-flex;gap:8px;align-items:center}.tm-avail{display:grid;gap:6px;margin:6px 0}.tm-av{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.tm-av.on{background:var(--ok-bg);border-color:transparent}.tm-av b{width:40px}.tm-av input[type=checkbox]{width:20px;height:20px;accent-color:var(--ok)}"+
   ".tm-grid{display:grid;border:1px solid var(--line);border-radius:12px;overflow:auto;margin-top:12px}.tm-gr{display:grid;grid-template-columns:150px repeat(7,minmax(96px,1fr));border-top:1px solid var(--line)}.tm-gh{border-top:0;background:var(--surface-2)}"+
   ".tm-dh{display:grid;gap:1px;padding:8px;font-size:13px}.tm-dh.today{box-shadow:inset 0 -3px 0 var(--brand)}.tm-dh.short .bt-sub{color:var(--bad);font-weight:700}.tm-dh.shut{opacity:.6}"+
   ".tm-nm{display:grid;padding:8px 10px;align-content:center}.tm-cell{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:6px;border-left:1px solid var(--line);min-height:46px}.tm-cell.shut{background:var(--surface-2)}.tm-cell.today{background:color-mix(in srgb,var(--brand) 6%,transparent)}"+
@@ -242,6 +242,6 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabTeam"); if(e) e.setAttribute
   ".tm-add{all:unset;cursor:pointer;width:26px;height:26px;display:grid;place-items:center;border-radius:7px;color:var(--muted);border:1px dashed var(--line)}.tm-add:hover{color:var(--ink);border-color:var(--brand)}.tm-shift:focus-visible,.tm-add:focus-visible{outline:3px solid var(--brand)}"+
   ".tm-day{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:10px}.tm-day.today{border-color:var(--brand)}.tm-day.short .tm-dh .bt-sub{color:var(--bad);font-weight:700}.tm-day .tm-dh{padding:0 0 4px}.tm-day .tm-cell{border:0;min-height:0;padding:0;margin-left:auto}"+
   "body.tm-on .dock{display:none}body.tm-on main{padding-bottom:90px!important}"+
-  "@media (max-width:700px){.tm-av{gap:6px}.tm-av b{width:34px}.tm-av .bt-sel{width:108px;padding:6px;font-size:14px}.tm-row b{min-width:0}.tm-two{grid-template-columns:1fr}}"+
+  "@media (max-width:700px){.tm-av{display:grid;grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr);gap:6px}.tm-av>.tm-avh{grid-column:1/-1}.tm-av .bt-sel{width:100%;min-width:0;padding:8px 4px;font-size:14px}.tm-av>:nth-child(n+5){grid-column:1/-1}.tm-row b{min-width:0}.tm-two{grid-template-columns:1fr}}"+
   ".tm-off{display:grid;gap:6px;margin-top:10px;background:var(--surface)}.tm-off .tm-row{border-top:0;padding:0}.tm-days{display:flex;flex-wrap:wrap;gap:12px}";
   document.head.append(s); })();
