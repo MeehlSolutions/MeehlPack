@@ -157,7 +157,7 @@ function renderPickup(v){
       PU.ask=null; PU.busy="book"; PU.err=""; renderBoard();
       try{ const st=new Date(PU.day+"T"+PU.start), en=new Date(PU.day+"T"+PU.end);
         const r=await apiJ("/api/ship/pickup",{label_ids:[...PU.sel], start:st.toISOString(), end:en.toISOString(), notes:PU.notes.trim(), who:MC.cfg.who||""});
-        PU.msg=e.name+" pickup booked"+(r.confirmation?" · confirmation "+r.confirmation:""); MC.toast(PU.msg,"ok"); beep(true); PU.data=null; PU.sel=null; }
+        PU.msg=e.name+" pickup booked for "+(r.booked||PU.sel.size)+" package"+((r.booked||PU.sel.size)===1?"":"s")+(r.confirmation?" · confirmation "+r.confirmation:"")+((r.left&&r.left.length)?". Left out "+r.left.length+" with a different ship-from address ("+[...new Set(r.left.map(x=>x.where||"unknown"))].join(", ")+"): "+r.left.map(x=>"#"+(x.n||x.id)).join(", ")+". Those need their own pickup or a drop-off.":""); MC.toast(PU.msg,"ok"); beep(true); PU.data=null; PU.sel=null; }
       catch(er){ PU.err=errMsg(er); beep(false); }
       PU.busy=""; renderBoard(); };
     c.append(go);
