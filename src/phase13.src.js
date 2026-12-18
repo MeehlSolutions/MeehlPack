@@ -449,15 +449,28 @@ async function pfLoad(force){ if(PF.busy || (PF.costs && !force)) return; PF.bus
 const pfCost = sku => { const C=(PF.costs&&PF.costs.items)||{}; const u=String(sku||"").toUpperCase(); const r=resolve(sku); return C[u]!=null?C[u]:r&&C[r.toUpperCase()]!=null?C[r.toUpperCase()]:null; };
 function pfCompute(D){
   const ships=D.ships||{}; const PK=D.pkg||{}; const fee=(PF.costs&&PF.costs.fee)||{pct:2.9, fixed:.3};
+  // group by ORDER: ShipStation splits bundles into one shipment per part, and the money sits on one of them (items show $0)
+  const byN={}; for(const [sid,sh] of Object.entries(ships)){ const k=sh.n?"n:"+sh.n:"s:"+sid; (byN[k]||(byN[k]=[])).push(sid); }
   const by={};
-  for(const x of D.labels||[]){ if(x.v || x.ret || !x.sid) continue; const sh=ships[x.sid]; if(!sh) continue;
-    const o=by[x.sid]||(by[x.sid]={sid:x.sid, n:sh.n, nm:sh.nm, d:x.d, intl:!!(sh.cc && sh.cc!=="US"), free:/^[RW]/.test(String(sh.n)), post:0, pkg:0, prod:sh.s||0, ship:sh.p||0, it:sh.it||null}); o.post+=(x.c||0)+(x.ins||0); o.pkg+=PK[x.id]||0; }
+  for(const x of D.labels||[]){ if(x.v || x.ret || !x.sid) continue; const sh=ships[x.sid]; if(!sh) continue; const k=sh.n?"n:"+sh.n:"s:"+x.sid;
+    let o=by[k];
+    if(!o){ const sids=byN[k]||[x.sid]; const ss=sids.map(i=>ships[i]).filter(Boolean);
+      let it=[], s=0, p=0, a=0, tx=0, hasA=false; const seenA=new Set();
+      for(const z of ss){ if(z.it) it=it.concat(z.it); s+=z.s||0;
+        if(z.a!=null){ hasA=true; const key=z.a+"|"+(z.p||0)+"|"+(z.tx||0); if(z.a>0 && seenA.has(key)) continue; if(z.a>0) seenA.add(key); a+=z.a; tx+=z.tx||0; p+=z.p||0; } else p+=z.p||0; }
+      const prod=hasA&&a>0?Math.max(s, Math.round((a-p-tx)*100)/100):s;
+      o=by[k]={sid:x.sid, sids, n:sh.n, nm:sh.nm, d:x.d, intl:!!(sh.cc && sh.cc!=="US"), free:/^[RW]/.test(String(sh.n)), post:0, pkg:0, prod, ship:p, it:it.length?it:null, parts:ss.length}; }
+    o.post+=(x.c||0)+(x.ins||0); o.pkg+=PK[x.id]||0; if(x.d<o.d) o.d=x.d; }
   const orders=[]; const prods={}; const months={}; const missing=new Map(); let noItems=0;
   for(const o of Object.values(by)){
     if(!o.it){ noItems++; }
     let cost=0, known=true;
-    for(const [sku,q,pr] of o.it||[]){ const c=pfCost(sku); if(c==null){ known=false; missing.set(sku,(missing.get(sku)||0)+q); } else cost+=c*q;
-      const k=resolve(sku)||sku; const P=prods[k]||(prods[k]={sku:k, units:0, rev:0, cost:0, known:true}); P.units+=q; P.rev+=pr*q; if(c==null) P.known=false; else P.cost+=c*q; }
+    // bundle parts come in at $0: spread the order's product money over its parts by cost (or by units when no cost is set)
+    const IT=o.it||[]; const itemSum=IT.reduce((t,[,q,pr])=>t+(pr||0)*q,0); const gap=o.prod-itemSum;
+    const wts=IT.map(([sku,q])=>{ const c=pfCost(sku); return (c!=null&&c>0?c:0)*q; }); let wsum=wts.reduce((t,w)=>t+w,0);
+    const wts2=wsum>0?wts:IT.map(([,q])=>q); if(!(wsum>0)) wsum=wts2.reduce((t,w)=>t+w,0);
+    IT.forEach(([sku,q,pr],i)=>{ const c=pfCost(sku); if(c==null){ known=false; missing.set(sku,(missing.get(sku)||0)+q); } else cost+=c*q;
+      const k=resolve(sku)||sku; const P=prods[k]||(prods[k]={sku:k, units:0, rev:0, cost:0, known:true}); P.units+=q; P.rev+=(pr||0)*q+(gap>0.01&&wsum>0?gap*wts2[i]/wsum:0); if(c==null) P.known=false; else P.cost+=c*q; });
     const post=o.intl?0:o.post;   // international shipping is invoiced separately: left out
     const rev=o.prod+(o.intl?0:o.ship); const fees=rev>0?rev*(fee.pct||0)/100+(fee.fixed||0):0;
     const profit=rev-cost-post-o.pkg-fees;

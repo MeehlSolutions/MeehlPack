@@ -142,12 +142,13 @@ await pg.screenshot({path:"/tmp/recv/t30-claim.png"});
 await pg.evaluate(()=>document.querySelectorAll(".mc-modal-open").forEach(n=>n.remove()));
 // E1 profit
 const today=new Date(); const ymd=today.toISOString().slice(0,10);
-kv.set("ana:m:"+ymd.slice(0,7), JSON.stringify({"se-a1":{d:ymd,c:9.62,ins:0,v:false,sid:"se-105",car:"ups",svc:"ups_ground"},"se-a2":{d:ymd,c:30,ins:0,v:false,sid:"se-106",car:"fedex",svc:"fedex_intl"}}));
-kv.set("ana:ship", JSON.stringify({"se-105":{n:"4207",p:12,s:60,cc:"US",nm:"Jane",it:[["MS-PLATEN-CLR",1,30],["BOT-BRK-MIDI-34-223-SS",1,30]]},"se-106":{n:"4208",p:0,s:600,cc:"CA",nm:"Mike",it:[["MS-TRK",1,550]]}}));
+kv.set("ana:m:"+ymd.slice(0,7), JSON.stringify({"se-a1":{d:ymd,c:9.62,ins:0,v:false,sid:"se-105",car:"ups",svc:"ups_ground"},"se-a2":{d:ymd,c:30,ins:0,v:false,sid:"se-106",car:"fedex",svc:"fedex_intl"},"se-b1":{d:ymd,c:20,ins:0,v:false,sid:"se-806",car:"ups",svc:"ups_ground"},"se-b2":{d:ymd,c:20,ins:0,v:false,sid:"se-826",car:"ups",svc:"ups_ground"},"se-b3":{d:ymd,c:40,ins:0,v:false,sid:"se-849",car:"fedex",svc:"fedex_home_delivery"}}));
+kv.set("ana:ship", JSON.stringify({"se-105":{n:"4207",p:12,s:60,cc:"US",nm:"Jane",it:[["MS-PLATEN-CLR",1,30],["BOT-BRK-MIDI-34-223-SS",1,30]]},"se-106":{n:"4208",p:0,s:600,cc:"CA",nm:"Mike",it:[["MS-TRK",1,550]]},"se-806":{n:"4073",p:0,s:0,a:0,tx:0,cc:"US",nm:"Yudiel",it:[["MS-TRK",1,0]]},"se-826":{n:"4073",p:0,s:0,a:0,tx:0,cc:"US",nm:"Yudiel",it:[["MS-TRK",1,0]]},"se-849":{n:"4073",p:70,s:0,a:2529.96,tx:0,cc:"US",nm:"Yudiel",it:[["SQ8490773",2,0]]}}));
 kv.set("ana:st", JSON.stringify({ldone:true,sdone:true,iv:1,lcur:new Date().toISOString()}));
 await pg.click("#tabAnalytics"); await pg.waitForTimeout(1500);
 const pft=await pg.evaluate(()=>{ const c=[...document.querySelectorAll("#batchView .card")].find(x=>/Profit per order/.test(x.innerText)); return c?c.innerText.replace(/\s+/g," ").slice(0,700):"none"; });
 console.log("profit:", pft); ok(/Profit per order/.test(pft),"profit card shows");
+{ const r=await pg.evaluate(()=>{ const R=pfCompute(AN.data); const o=R.orders.find(x=>x.n==="4073"); return o&&{rev:o.rev, post:o.postC, parts:o.parts, n:R.orders.filter(x=>x.n==="4073").length}; }); ok(r&&Math.abs(r.rev-2529.96)<.01&&r.post===80&&r.parts===3&&r.n===1,"bundle order 4073 = one row, revenue 2529.96: "+JSON.stringify(r)); }
 await pg.evaluate(()=>{ const c=[...document.querySelectorAll("#batchView .card")].find(x=>/Profit per order/.test(x.innerText)); c&&c.scrollIntoView(); });
 await pg.screenshot({path:"/tmp/recv/t30-profit.png"});
 // F2 quote + note
