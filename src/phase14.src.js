@@ -166,6 +166,12 @@ function poWait(c){
   c.append(el("p","hint","Everyone who was sent a last-call email and hasn't bought or released their spot. When someone buys or taps Release, they drop off this list on its own. Clicked and opened come first: they're the best ones to call."));
   const tiles=el("div","eod-tiles"); const tile=(k,v)=>{ const t=el("div","eod-tile"); t.append(el("div","k",k), el("div","v",String(v))); tiles.append(t); };
   tile("Waiting for reply",wait.length); tile("Opened",wait.filter(o=>o.e.o).length); tile("Clicked",wait.filter(o=>o.e.c).length); tile("Bought after last call",bought.length); tile("Released",rel.length); c.append(tiles);
+  // Released pre-orders are marked fulfilled in Squarespace automatically (no customer email); this retries any that didn't go through
+  if(rel.length){ const fb=el("button","btn ghost sm","Mark released pre-orders fulfilled in Squarespace"); fb.type="button"; fb.title="Released people are marked fulfilled automatically (no email to the customer). This catches up any that failed.";
+    fb.onclick=async()=>{ fb.disabled=true; fb.textContent="Working…"; try{ const r=await apiJ("/api/x/po/fulfill-released",{}); const ok=r.results.filter(x=>x.ok).length, bad=r.results.filter(x=>!x.ok);
+      MC.toast(r.results.length?ok+" marked fulfilled"+(bad.length?", "+bad.length+" failed: "+bad.slice(0,3).map(x=>"#"+x.n+" "+x.err).join("; "):""):"All released pre-orders are already fulfilled in Squarespace", bad.length?"bad":"ok"); fb.textContent=r.left?"Mark released pre-orders fulfilled ("+r.left+" left)":"All released pre-orders fulfilled"; }
+      catch(e){ MC.toast(errMsg(e),"bad"); fb.textContent="Mark released pre-orders fulfilled in Squarespace"; } fb.disabled=false; };
+    c.append(el("p","hint","Released pre-orders are marked fulfilled in Squarespace right away (no email to the customer), so they drop off your open orders."), fb); }
   if(!wait.length){ c.append(el("p","hint",all.length?"No one is waiting. Everyone who got a last call has bought or released.":"No last-call emails sent yet. Send them from Recover.")); return; }
   wait.sort((a,b)=>(!!b.e.c-!!a.e.c)||(!!b.e.o-!!a.e.o)||a.t-b.t);
   const csv=()=>{ const q=v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"';

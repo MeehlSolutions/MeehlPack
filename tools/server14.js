@@ -25,6 +25,16 @@ async function poCfg(env) { const c = Object.assign({}, PO_DEF, (await kvGet(env
 function poDateTxt(d) { const t = Date.parse(String(d || "").slice(0, 10) + "T20:00:00Z"); return isNaN(t) ? "" : new Date(t).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }); }
 
 // Build the pre-order line from the customer index (KV cust:idx: every ShipStation shipment + Squarespace order)
+// mark one $0 pre-order fulfilled in Squarespace by its order number (no customer email)
+async function poFulfillNum(env, n, why) {
+  if (!env.SQUARESPACE_API_KEY) return { ok: false, err: "no Squarespace key" };
+  const src = await kvGet(env, "po:src", {}); let sid = "";
+  for (const [k, x] of Object.entries(src)) if (k.startsWith("sq:") && x && String(x.n) === String(n)) { sid = k.slice(3); if (x.st === "fulfilled") return { ok: true, already: true }; break; }
+  if (!sid) return { ok: false, err: "order #" + n + " not found in the website orders" };
+  const r = await fetch("https://api.squarespace.com/1.0/commerce/orders/" + encodeURIComponent(sid) + "/fulfillments", { method: "POST", headers: { authorization: "Bearer " + env.SQUARESPACE_API_KEY, "content-type": "application/json", "user-agent": "MeehlPackStation/1.0" }, body: JSON.stringify({ shouldSendNotification: false, shipments: [{ shipDate: new Date().toISOString(), carrierName: "Not shipped: pre-order released", service: clip(why || "Cancelled at the customer's request (released their pre-order spot)", 100), trackingNumber: "RELEASED-" + n }] }) });
+  if (!(r.ok || r.status === 204)) { const t = await r.text().catch(() => ""); return { ok: false, err: "HTTP " + r.status + " " + clip(t, 140) }; }
+  src["sq:" + sid].st = "fulfilled"; await kvPut(env, "po:src", src); return { ok: true };
+}
 async function poBuild(env, force) {
   const meta = await custMeta(env);
   const prog = meta ? custProgress2(meta) : null;
@@ -197,6 +207,11 @@ async function po14(req, env, url, w, b) {
     await poSaveBatches(env, l); await kvPut(env, "po:inv", inv); await kvPut(env, "maillog", log.slice(0, 1000));
     return json({ ok: true, sent: todo.length, batch: bt });
   }
+  if (p === "/api/x/po/fulfill-released" && post) {
+    const rel = await kvGet(env, "po:rel", {}); const out = [];
+    for (const [n, r] of Object.entries(rel).slice(0, 400)) { if (r.ful) continue; if (out.length >= 20) break; const f = await poFulfillNum(env, n); r.ful = f.ok ? Date.now() : 0; r.ferr = f.ok ? "" : f.err; out.push({ n, ok: f.ok, err: f.err || "" }); }
+    await kvPut(env, "po:rel", rel); return json({ ok: true, results: out, left: Object.values(rel).filter(r => !r.ful).length });
+  }
   if (p === "/api/x/po/fulfill" && post) {
     // Mark $0 pre-orders fulfilled in Squarespace (no customer email). Only rows the line shows as bought.
     const L = await poBuild(env); const by = new Map((L.rows || []).map(x => [x.n, x]));
@@ -258,7 +273,10 @@ async function poPublic(req, env, url, ctx) {
     if (!pp) return H("<p>This link isn't valid anymore. Reply to our email and we'll sort it out.</p>", 404);
     const cfg = await poCfg(env);
     if (req.method === "POST") {
-      const rel = await kvGet(env, "po:rel", {}); if (!rel[pp.n]) { rel[pp.n] = { t: Date.now(), b: bt.id }; await kvPut(env, "po:rel", rel); }
+      const rel = await kvGet(env, "po:rel", {}); if (!rel[pp.n]) { rel[pp.n] = { t: Date.now(), b: bt.id }; }
+      // Patrick (Dec 18): a released pre-order is marked fulfilled in Squarespace (no customer email), so it leaves the open orders
+      if (!rel[pp.n].ful) { try { const f = await poFulfillNum(env, pp.n, "Cancelled at the customer's request on " + dayKey() + " (released their pre-order spot)"); rel[pp.n].ful = f.ok ? Date.now() : 0; rel[pp.n].ferr = f.ok ? "" : f.err; } catch (e) { rel[pp.n].ferr = String(e.message || e).slice(0, 160); } }
+      await kvPut(env, "po:rel", rel);
       const k = "po:ev:" + tok; const e = (await kvGet(env, k, null)) || {}; e.rel = e.rel || Date.now(); e.o = e.o || Date.now(); await kvPut(env, k, e, 200);
       return H("<h2 style=\"margin-top:0\">Thanks for letting us know</h2><p>We've released your spot for pre-order #" + poEsc(pp.n) + ". If you change your mind, just reply to our email.</p>");
     }

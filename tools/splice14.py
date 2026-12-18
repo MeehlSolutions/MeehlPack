@@ -30,7 +30,7 @@ rep('    if (p.startsWith("/api/x/po/")) return await po14(req, env, url, w, b);
 rep('"/api/x/po/fulfill": "Marked pre-orders fulfilled",', '"/api/x/po/fulfill": "Marked pre-orders fulfilled", "/api/x/team/off": "Time off", "/api/x/team/shift": "Schedule", "/api/x/team/swap": "Shift swap", "/api/x/team/closed": "Closed day", "/api/x/team/news": "Announcement", "/api/x/team/cfg": "Team settings", "/api/x/team/mypin": "Changed own PIN",')
 rep('  if (!url.pathname.startsWith("/api/") || req.method === "OPTIONS") return APP.route(req, env);', '  if (!url.pathname.startsWith("/api/") || req.method === "OPTIONS") { if (req.method !== "OPTIONS") { const g = await siteGate(req, env, url); if (g) return g; } return APP.route(req, env); }')
 # gates
-rep('"/api/ship/customcat"]);', '"/api/ship/customcat", "/api/x/po/cfg", "/api/x/po/fulfill"]);')
+rep('"/api/ship/customcat"]);', '"/api/ship/customcat", "/api/x/po/cfg", "/api/x/po/fulfill", "/api/x/po/fulfill-released"]);', must=False)
 rep('"/api/x/claim", "/api/x/audit"]);', '"/api/x/claim", "/api/x/audit", "/api/x/po/batch", "/api/x/po/send", "/api/x/po/delivery"]);')
 rep('"/api/bomark": "Backorder mark",', '"/api/bomark": "Backorder mark", "/api/x/po/send": "Pre-order emails", "/api/x/po/batch": "Pre-order batch", "/api/x/po/cfg": "Pre-order settings", "/api/x/po/fulfill": "Marked pre-orders fulfilled",')
 # cron: keep the customer index + pre-order line fresh

@@ -91,7 +91,10 @@ const RB=r.batch; const nRes=resend.length;
 const lc=resend[nRes].arr[0]; ok(/still interested/.test(lc.subject)&&/December 16, 2026/.test(lc.text)&&lc.html.includes("/t/r/"+RB.people[0].tok)&&lc.text.includes("/t/r/"),"last call body");
 ok(JSON.parse(kv.get("po:cfg")).through===2001||true,"through untouched by rec");
 let rr=await worker.fetch(new Request("http://t.local/t/r/"+RB.people[0].tok),env); let rt=await rr.text(); ok(/Yes, release my spot/.test(rt)&&!JSON.parse(kv.get("po:rel")||"{}")["1950"],"release confirm page, GET changes nothing");
+{ const relCalls=[]; const _f0=globalThis.fetch; globalThis.fetch=async(u,init={})=>{ if(String(u).includes("/fulfillments")){ relCalls.push([String(u),init.body]); return new Response(null,{status:204}); } return _f0(u,init); };
 rr=await worker.fetch(new Request("http://t.local/t/r/"+RB.people[0].tok,{method:"POST"}),env); rt=await rr.text(); ok(/released your spot/.test(rt)&&JSON.parse(kv.get("po:rel"))["1950"],"release POST");
+  const rel=JSON.parse(kv.get("po:rel"))["1950"]; ok(relCalls.length===1&&/customer's request/.test(relCalls[0][1])&&/"shouldSendNotification":false/.test(relCalls[0][1])&&rel.ful>0,"release marks it fulfilled in Squarespace with a note, no email: "+JSON.stringify(rel)+" "+(relCalls[0]||[])[1]);
+  globalThis.fetch=_f0; }
 rr=await worker.fetch(new Request("http://t.local/t/r/bogus12345"),env); ok(rr.status===404,"bad release token");
 [st,r]=await W("/api/x/po/line"); const by3=Object.fromEntries(r.rows.map(x=>[x.n,x])); ok(by3["1950"].st==="released"&&r.counts.released===1,"released in line");
 [st,r]=await W("/api/x/po/send",{id:RB.id,kind:"r",nums:["1950","3922"]}); ok(r.sent===1,"no reminder to released ("+r.sent+")");

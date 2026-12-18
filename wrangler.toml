@@ -12,3 +12,12 @@ id = "4e5f2ee158bf45f58e6a1a56e19d1430"
 
 [triggers]
 crons = ["*/2 * * * *"]
+
+# Shared print queue (phase 18): phones and other PCs send prints, the station PC prints them through QZ Tray
+[[durable_objects.bindings]]
+name = "PRINTQ"
+class_name = "PrintQueue"
+
+[[migrations]]
+tag = "v1-printq"
+new_sqlite_classes = ["PrintQueue"]
