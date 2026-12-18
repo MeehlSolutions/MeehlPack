@@ -35,8 +35,9 @@ rep('async scheduled(event, env, ctx) { ', 'async scheduled(event, env, ctx) { c
 old_sq = 'stt: clip(a.state, 20), cc: a.countryCode || "", st: String(o.fulfillmentStatus || "").toLowerCase(),'
 new_sq = 'stt: clip(a.region || a.state, 20), z: clip(a.postalCode, 10), cc: a.countryCode || "", st: String(o.fulfillmentStatus || "").toLowerCase(),'
 rep(old_sq, new_sq)
+rep('return { src: "web", n: String(o.orderNumber || ""), d: String(o.createdOn || "").slice(0, 10),', 'return { src: "web", n: String(o.orderNumber || ""), d: o.createdOn ? dayKey(new Date(o.createdOn)) : "",')
 rep('ph: clip(a.phone || b.phone, 25), ci: clip(a.city, 40),', 'ph: clip(a.phoneNumber || a.phone || b.phoneNumber || b.phone, 25), ci: clip(a.city, 40),')
 rep('  const now = Date.now(); let changed = false;\n  // ShipStation: page through everything once',
-    '  const now = Date.now(); let changed = false;\n  if (idx.sq && idx.sq.v !== 2 && !(idx.sq.err === "no_permission" && now - (idx.sq.at || 0) < 86400000)) { idx.sq = { cursor: null, done: false, count: 0, v: 2 }; changed = true; }\n  // ShipStation: page through everything once')
+    '  const now = Date.now(); let changed = false;\n  if (idx.sq && idx.sq.v !== 3 && !(idx.sq.err === "no_permission" && now - (idx.sq.at || 0) < 86400000)) { idx.sq = { cursor: null, done: false, count: 0, v: 3 }; changed = true; }\n  // ShipStation: page through everything once')
 open(W, 'w').write(s)
 print('spliced', W)

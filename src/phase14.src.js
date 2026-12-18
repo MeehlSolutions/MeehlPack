@@ -174,9 +174,9 @@ function poSettings(c){
   c.append(el("div","qhead","Website"));
   const lp=location.origin+"/line"; const a=el("a",null,lp); a.href=lp; a.target="_blank"; a.rel="noopener";
   const p1=el("p","hint","Place-in-line page for customers (order # + email): "); p1.append(a); c.append(p1);
-  const snip='<div id="ms-po-line">Pre-orders shipping now through #'+cfg.through+'</div>\n<script>fetch("'+location.origin+'/api/pub/po-status").then(r=>r.json()).then(s=>{const f=d=>new Date(d+"T20:00:00Z").toLocaleDateString("en-US",{month:"short",day:"numeric",timeZone:"UTC"});const e=document.getElementById("ms-po-line");if(e&&s.through)e.textContent="Pre-orders shipping now through #"+s.through+(s.placed?" (placed "+f(s.placed)+")":"")+(s.updated?" · Updated "+f(s.updated):"");}).catch(()=>{});<\/script>';
+  const snip="<script>\n(function(){var e=document.querySelector('.mh .status a span:not(.dot)');if(!e)return;fetch('"+location.origin+"/api/pub/po-status').then(function(r){return r.json()}).then(function(s){if(!s||!s.through)return;var f=function(d,o){return new Date(d+'T20:00:00Z').toLocaleDateString('en-US',Object.assign({timeZone:'UTC'},o))};var b=e.querySelector('b');e.textContent='';if(b)e.appendChild(b);e.appendChild(document.createTextNode(' through #'+s.through+(s.placed?' (placed '+f(s.placed,{month:'long',day:'numeric'})+')':'')+(s.updated?' \\u00b7 Updated '+f(s.updated,{month:'short',day:'numeric'}):'')+' \\u2192'));}).catch(function(){});})();\n<\/script>";
   const ta=el("textarea","bt-ta"); ta.value=snip; ta.readOnly=true; ta.style.minHeight="110px";
-  c.append(el("p","hint","Home-page banner that updates itself: this code goes in the banner's code block."), ta, rowOf(xBtn("Copy banner code",()=>{ navigator.clipboard&&navigator.clipboard.writeText(snip); MC.toast("Copied","ok"); })));
+  c.append(el("p","hint","The home-page banner (\"Pre-orders shipping now through #…\") reads the number from here, so it moves by itself when a batch is sent. This code sits in Squarespace: Website > Website Tools > Code Injection > Footer."), ta, rowOf(xBtn("Copy banner code",()=>{ navigator.clipboard&&navigator.clipboard.writeText(snip); MC.toast("Copied","ok"); })));
 }
 
 // ===== tab wiring: Pre-orders =====
