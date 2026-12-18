@@ -19,7 +19,9 @@ web("f",1965,"2026-07-18","Eve Early","eve@x.com","Miami","FL",PRE,0);
 web("g",1966,"2026-07-18","Fay Four","fay@x.com","Tampa","FL",[["MS-TRK-PRE",4,"Meehl Solutions Powder Trickler V1 (Pre Order)"]],0);
 web("h",2578,"2026-09-01","Walker","w@x.com","X","CA",PRE,0);
 web("i",3922,"2026-11-01","Velayo","v@x.com","Y","CA",PRE,0);
-kv.set("cust:idx",JSON.stringify({rows,ss:{done:true,page:1,at:Date.now()},sq:{done:true,count:9,v:2,at:Date.now()},at:Date.now()}));
+const seed=(R)=>{ const months={}; for(const [k,r] of Object.entries(R)){ const m=(r.d||"none").slice(0,7); (months[m]=months[m]||[]).push(k+"\t"+JSON.stringify(r)); } for(const [m,l] of Object.entries(months)) kv.set("cust:m:"+m,l.join("\n"));
+  kv.set("po:src",JSON.stringify(R)); kv.set("cust:meta",JSON.stringify({v:2,ss:{done:true,page:1,at:Date.now()},sq:{done:true,count:9,at:Date.now()},at:Date.now(),srcAt:Date.now()+Math.random(),n:Object.keys(R).length,months:Object.keys(months).sort()})); };
+seed(rows);
 let resend=[];
 globalThis.fetch=async(u,init={})=>{ u=String(u); const J=(o,st=200)=>new Response(JSON.stringify(o),{status:st});
   if(u.endsWith("api.resend.com/emails/batch")){ const arr=JSON.parse(init.body); resend.push({arr,idem:init.headers["idempotency-key"]}); return J({data:arr.map((x,i)=>({id:"em_"+resend.length+"_"+i}))}); }
@@ -59,7 +61,7 @@ res=await worker.fetch(new Request("http://t.local/t/c/"+B.people[1].tok+"?to=ht
 // line now shows invited
 [st,r]=await W("/api/x/po/line"); const by2=Object.fromEntries(r.rows.map(x=>[x.n,x])); ok(by2["1961"].st==="invited"&&by2["1961"].ib===B.id,"invited by batch");
 // reminder: Fay buys, Amy+Eve get reminder
-const idx=JSON.parse(kv.get("cust:idx")); idx.rows["sq:z"]={src:"web",n:"4300",d:"2026-12-19",nm:"Fay Four",em:"fay@x.com",ci:"Tampa",stt:"FL",cc:"US",st:"pending",tot:600,it:[["MS-TRK",1,"Meehl Solutions Trickler"]]}; idx.at=Date.now()+5; kv.set("cust:idx",JSON.stringify(idx));
+const idx={rows}; idx.rows["sq:z"]={src:"web",n:"4300",d:"2026-12-19",nm:"Fay Four",em:"fay@x.com",ci:"Tampa",stt:"FL",cc:"US",st:"pending",tot:600,it:[["MS-TRK",1,"Meehl Solutions Trickler"]]}; seed(idx.rows);
 [st,r]=await W("/api/x/po/send",{id:B.id,kind:"r",nums:["1961","1965","1966"]}); ok(r.sent===2&&/Reminder/.test(resend[1].arr[0].subject),"reminders only to non-buyers ("+r.sent+")");
 [st,r]=await W("/api/x/po/delivery",{id:B.id}); ok(st===200&&r.checked===3,"delivery check");
 // daily limit
@@ -77,7 +79,7 @@ await W("/api/x/staff",{action:"add",name:"Sam",role:"packer",pin:"5555"});
 // public
 [st,r]=await W("/api/pub/po-status",null,"nope"); ok(st===200&&r.through===1966&&r.placed==="2026-07-18","public status "+JSON.stringify(r));
 // add a later waiting order to check place
-idx.rows["sq:w"]={src:"web",n:"2000",d:"2026-07-30",nm:"Gus",em:"gus@x.com",ci:"A",stt:"B",cc:"US",st:"pending",tot:0,it:PRE}; idx.rows["sq:w2"]={src:"web",n:"2001",d:"2026-07-30",nm:"Hal",em:"hal@x.com",ci:"A",stt:"B",cc:"US",st:"pending",tot:0,it:PRE}; idx.at=Date.now()+9; kv.set("cust:idx",JSON.stringify(idx));
+idx.rows["sq:w"]={src:"web",n:"2000",d:"2026-07-30",nm:"Gus",em:"gus@x.com",ci:"A",stt:"B",cc:"US",st:"pending",tot:0,it:PRE}; idx.rows["sq:w2"]={src:"web",n:"2001",d:"2026-07-30",nm:"Hal",em:"hal@x.com",ci:"A",stt:"B",cc:"US",st:"pending",tot:0,it:PRE}; seed(idx.rows);
 await W("/api/x/po/line");
 let lr=await worker.fetch(new Request("http://t.local/line"),env); ok(!/place/i.test(await lr.text()),"line page removed "+lr.status);
 lr=await worker.fetch(new Request("http://t.local/api/pub/po-lookup",{method:"POST",body:"{}"}),env); ok(lr.status!==200,"lookup removed "+lr.status);
@@ -101,6 +103,9 @@ ok(sqCalls.length===2&&sqCalls[0][0].endsWith("/orders/c/fulfillments")&&JSON.pa
 [st,r]=await W("/api/x/po/fulfill",{nums:["1962"]}); ok(r.results[0].already&&sqCalls.length===2,"no double fulfill");
 [st,r]=await W("/api/x/po/fulfill",{nums:["1962"]},"5555"); ok(st===403,"packer can't fulfill");
 globalThis.fetch=_ff; }
+// sharded customer lookup
+[st,r]=await W("/api/ship/customer?q=fay four"); ok(st===200&&r.results.some(x=>x.number==="4300")&&r.results.every(x=>/fay/i.test(x.ship_to.name)),"lookup by name from shards "+(r.results||[]).length);
+[st,r]=await W("/api/ship/customer?q=4100"); ok(st===200&&r.results.some(x=>x.number==="4100"),"lookup by order #");
 // UI
 const b=await chromium.launch(); const pg=await b.newPage({viewport:{width:1600,height:1000}});
 pg.on("pageerror",e=>console.log("PAGEERR",e.message)); pg.on("console",m2=>{ if(m2.type()==="error"&&!/Failed to load resource/.test(m2.text())) console.log("CONSOLE",m2.text()); });

@@ -39,5 +39,9 @@ rep('return { src: "web", n: String(o.orderNumber || ""), d: String(o.createdOn 
 rep('ph: clip(a.phone || b.phone, 25), ci: clip(a.city, 40),', 'ph: clip(a.phoneNumber || a.phone || b.phoneNumber || b.phone, 25), ci: clip(a.city, 40),')
 rep('  const now = Date.now(); let changed = false;\n  // ShipStation: page through everything once',
     '  const now = Date.now(); let changed = false;\n  if (idx.sq && idx.sq.v !== 3 && !(idx.sq.err === "no_permission" && now - (idx.sq.at || 0) < 86400000)) { idx.sq = { cursor: null, done: false, count: 0, v: 3 }; changed = true; }\n  // ShipStation: page through everything once')
+# old single-blob customer index -> sharded (Phase 14b)
+rep('async function custStep(env) {\n  if (!env.PACK_KV) return { error: "kv_not_configured" };\n  const idx = await kvGet(env, "cust:idx", null)', 'async function custStepOld(env) {\n  if (!env.PACK_KV) return { error: "kv_not_configured" };\n  const idx = await kvGet(env, "cust:idx", null)')
+rep('      const idx = await kvGet(env, "cust:idx", null); const rows = idx ? Object.values(idx.rows || {}) : [];', '      const { rows, meta: idx } = await custSearch(env, q);')
+rep('return json({ q, results: out, more: rows.filter(hit).length > 60, index: idx ? custProgress(idx) : null });', 'return json({ q, results: out, more: rows.filter(hit).length > 60, index: idx ? custProgress2(idx) : null });')
 open(W, 'w').write(s)
 print('spliced', W)

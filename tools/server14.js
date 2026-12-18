@@ -26,10 +26,12 @@ function poDateTxt(d) { const t = Date.parse(String(d || "").slice(0, 10) + "T20
 
 // Build the pre-order line from the customer index (KV cust:idx: every ShipStation shipment + Squarespace order)
 async function poBuild(env, force) {
-  const idx = await kvGet(env, "cust:idx", null);
-  if (!idx) return { rows: [], err: "no_index", at: null };
-  const prog = custProgress(idx);
-  const cached = await kvGet(env, "po:line", null);
+  const meta = await custMeta(env);
+  const prog = meta ? custProgress2(meta) : null;
+  const cached0 = await kvGet(env, "po:line", null);
+  if (!meta || !prog.done) return cached0 ? Object.assign(cached0, { prog }) : { rows: [], err: "no_index", at: null, prog };
+  const idx = { at: meta.srcAt || meta.at, rows: await kvGet(env, "po:src", {}) };
+  const cached = cached0;
   const inv = await kvGet(env, "po:inv", {}); const cfg = await poCfg(env); const rel = await kvGet(env, "po:rel", {});
   const sig = (idx.at || 0) + ":" + (cfg.legacyThrough) + ":" + Object.keys(inv).length + ":" + (cfg.skip || []).join(",") + ":" + (cfg.legacy || []).join(",") + ":" + (inv._u || 0) + ":" + Object.keys(rel).length + ":" + JSON.stringify(cfg.waves || []);
   if (cached && !force && cached.sig === sig && cached.v === PO_V) return Object.assign(cached, { prog });
@@ -49,7 +51,7 @@ async function poBuild(env, force) {
   for (const { r, q, sid } of pre) {
     const n = String(r.n || ""); if (!n || seen.has(n)) continue; seen.add(n);
     const em = String(r.em || "").trim().toLowerCase();
-    const cands = [...(byEm[em] || []), ...(byNk[poNk(r)] || [])].filter(b => b.d >= r.d && b.n !== n).sort((a, b) => a.d < b.d ? -1 : 1);
+    const cands = [...new Map([...(byEm[em] || []), ...(byNk[poNk(r)] || [])].map(b => [b.src + b.n, b])).values()].filter(b => b.d >= r.d && b.n !== n).sort((a, b) => a.d < b.d ? -1 : 1);
     const buy = cands.find(b => b.src === "web") || cands[0];
     const x = { n, d: r.d, nm: r.nm || "", em, q, ci: r.ci || "", stt: r.stt || "", cc: r.cc || "", ph: r.ph || "", sid, ful: /fulfilled/.test(r.st) ? 1 : 0 };
     const iv = inv[n];
@@ -199,16 +201,16 @@ async function po14(req, env, url, w, b) {
     // Mark $0 pre-orders fulfilled in Squarespace (no customer email). Only rows the line shows as bought.
     const L = await poBuild(env); const by = new Map((L.rows || []).map(x => [x.n, x]));
     const nums = (Array.isArray(b.nums) ? b.nums : []).map(String).slice(0, 20);
-    const idx = await kvGet(env, "cust:idx", null); const out = [];
+    const src = await kvGet(env, "po:src", {}); const out = [];
     for (const n of nums) {
       const x = by.get(n);
       if (!x || x.st !== "bought" || !x.sid) { out.push({ n, ok: false, err: "not a bought pre-order" }); continue; }
       if (x.ful) { out.push({ n, ok: true, already: true }); continue; }
       const r = await fetch("https://api.squarespace.com/1.0/commerce/orders/" + encodeURIComponent(x.sid) + "/fulfillments", { method: "POST", headers: { authorization: "Bearer " + env.SQUARESPACE_API_KEY, "content-type": "application/json", "user-agent": "MeehlPackStation/1.0" }, body: JSON.stringify({ shouldSendNotification: false, shipments: [] }) });
-      if (r.ok || r.status === 204) { out.push({ n, ok: true }); if (idx && idx.rows["sq:" + x.sid]) idx.rows["sq:" + x.sid].st = "fulfilled"; }
+      if (r.ok || r.status === 204) { out.push({ n, ok: true }); if (src["sq:" + x.sid]) src["sq:" + x.sid].st = "fulfilled"; }
       else { const t = await r.text().catch(() => ""); out.push({ n, ok: false, err: "HTTP " + r.status + " " + clip(t, 160) }); if (r.status === 401 || r.status === 403) break; }
     }
-    if (idx && out.some(o => o.ok && !o.already)) { idx.at = Date.now(); await kvPut(env, "cust:idx", idx); }
+    if (out.some(o => o.ok && !o.already)) { await kvPut(env, "po:src", src); const meta = await custMeta(env); if (meta) { meta.srcAt = Date.now(); await kvPut(env, "cust:meta", meta); } }
     return json({ ok: true, results: out });
   }
   if (p === "/api/x/po/delivery" && post) {
@@ -261,5 +263,101 @@ async function poPublic(req, env, url, ctx) {
     return withCors(new Response(JSON.stringify({ through: cfg.through, placed: row ? row.d : null, updated: cfg.updated || null }), { headers: { "content-type": "application/json", "cache-control": "public, max-age=120" } }), pubCors);
   }
   return null;
+}
+// ===== Phase 14b start: customer index split into month shards (NDJSON text) so no request parses the whole history =====
+// KV cust:meta {ss, sq, at, n}, cust:m:<YYYY-MM> = lines "key\t{row}", po:src = {key: row} for rows with Trickler pre-order/purchase items.
+const CUST_V = 2;
+function custMonth(r) { return /^\d{4}-\d{2}/.test(r.d || "") ? String(r.d).slice(0, 7) : "none"; }
+function poRelevant(r) { return (r.it || []).some(([sku, q, nm]) => poIsPre(sku, nm) || poIsTrk(sku, nm)); }
+async function custMeta(env) { const m = await kvGet(env, "cust:meta", null); return m && m.v === CUST_V ? m : null; }
+async function custWrite(env, meta, rows) {
+  // rows: Map key -> row. Group by month, rewrite only touched shards; keep po:src in step.
+  const byM = new Map(); for (const [k, r] of rows) { const m = custMonth(r); (byM.get(m) || byM.set(m, new Map()).get(m)).set(k, r); }
+  const months = new Set(meta.months || []);
+  for (const [m, add] of byM) {
+    const key = "cust:m:" + m; const txt = env.PACK_KV ? await env.PACK_KV.get(key) : null;
+    const lines = txt ? txt.split("\n") : []; const out = [];
+    for (const ln of lines) { if (!ln) continue; const k = ln.slice(0, ln.indexOf("\t")); if (add.has(k)) continue; out.push(ln); }
+    const before = out.length;
+    for (const [k, r] of add) out.push(k + "\t" + JSON.stringify(r));
+    meta.n = (meta.n || 0) + (out.length - lines.filter(Boolean).length);
+    await env.PACK_KV.put(key, out.join("\n")); months.add(m);
+  }
+  // a row can move months (date edits are rare); stale copies are harmless for lookup (deduped by key there)
+  meta.months = [...months].sort();
+  const src = await kvGet(env, "po:src", {}); let ch = false;
+  for (const [k, r] of rows) { if (poRelevant(r)) { src[k] = { src: r.src, n: r.n, d: r.d, nm: r.nm, em: r.em, ci: r.ci, stt: r.stt, cc: r.cc, st: r.st, tot: r.tot, ph: r.ph, it: (r.it || []).filter(([s, q, nm]) => poIsPre(s, nm) || poIsTrk(s, nm)) }; ch = true; } else if (src[k]) { delete src[k]; ch = true; } }
+  if (ch) { await kvPut(env, "po:src", src); meta.srcAt = Date.now(); }
+}
+function custProgress2(meta) { return { rows: meta.n || 0, ss: { done: !!meta.ss.done, page: meta.ss.page, pages: meta.ss.pages || null }, sq: { done: !!meta.sq.done, err: meta.sq.err || null, count: meta.sq.count || 0 }, done: !!(meta.ss.done && meta.sq.done), updated: meta.at || null }; }
+async function custStep(env) {
+  if (!env.PACK_KV) return { error: "kv_not_configured" };
+  let meta = await custMeta(env); const now = Date.now();
+  if (!meta) { meta = { v: CUST_V, ss: { page: 1, done: false }, sq: { cursor: null, done: false, count: 0 }, n: 0, months: [] }; try { await env.PACK_KV.delete("cust:idx"); } catch (e) {} await kvPut(env, "po:src", {}); }
+  const rows = new Map(); let dirty = !meta.at;
+  try {
+    if (!meta.ss.done) { dirty = true;
+      if (!meta.ss.started) meta.ss.started = new Date(now - 600000).toISOString();
+      for (let i = 0; i < 8; i++) {
+        const r = await ssSend(env, "GET", "/shipments?page_size=100&sort_by=created_at&sort_dir=asc&page=" + meta.ss.page);
+        for (const s of r.shipments || []) rows.set("ss:" + s.shipment_id, custRowSS(s));
+        meta.ss.pages = r.pages || meta.ss.page;
+        if (!r.pages || meta.ss.page >= r.pages) { meta.ss.done = true; meta.ss.since = meta.ss.started; break; }
+        meta.ss.page++;
+      }
+    } else if (now - (meta.ss.at || 0) > 600000) { dirty = true;
+      const start = new Date(now - 60000).toISOString();
+      for (let page = 1; page <= 5; page++) {
+        const r = await ssSend(env, "GET", "/shipments?page_size=100&sort_by=modified_at&sort_dir=asc&modified_at_start=" + encodeURIComponent(meta.ss.since) + "&page=" + page);
+        for (const s of r.shipments || []) rows.set("ss:" + s.shipment_id, custRowSS(s));
+        if (!r.pages || page >= r.pages) break;
+      }
+      meta.ss.since = start; meta.ss.at = now;
+    }
+  } catch (e) { meta.ss.err = String(e.message || e).slice(0, 200); }
+  if (env.SQUARESPACE_API_KEY && !(meta.sq.err === "no_permission" && now - (meta.sq.at || 0) < 86400000)) {
+    const get = async u => { const r = await fetch(u, { headers: { authorization: "Bearer " + env.SQUARESPACE_API_KEY, "user-agent": "MeehlPackStation/1.0" } }); const t = await r.text(); let b = null; try { b = JSON.parse(t); } catch (e) {} return { status: r.status, ok: r.ok, b }; };
+    try {
+      if (!meta.sq.done) { dirty = true;
+        if (!meta.sq.started) meta.sq.started = new Date(now - 600000).toISOString();
+        for (let i = 0; i < 6; i++) {
+          const r = await get(SQ_ORD + (meta.sq.cursor ? "?cursor=" + encodeURIComponent(meta.sq.cursor) : ""));
+          if (r.status === 401 || r.status === 403) { meta.sq.err = "no_permission"; meta.sq.done = true; meta.sq.at = now; break; }
+          if (!r.ok) { meta.sq.err = "HTTP " + r.status; break; }
+          meta.sq.err = null;
+          for (const o of (r.b && r.b.result) || []) { rows.set("sq:" + o.id, custRowSQ(o)); meta.sq.count = (meta.sq.count || 0) + 1; }
+          const pg = r.b && r.b.pagination;
+          if (!pg || !pg.hasNextPage || !pg.nextPageCursor) { meta.sq.done = true; meta.sq.since = meta.sq.started; meta.sq.cursor = null; break; }
+          meta.sq.cursor = pg.nextPageCursor;
+        }
+      } else if (!meta.sq.err && now - (meta.sq.at || 0) > 600000) { dirty = true;
+        const end = new Date(now).toISOString(); let cur = null;
+        for (let i = 0; i < 5; i++) {
+          const r = await get(SQ_ORD + (cur ? "?cursor=" + encodeURIComponent(cur) : "?modifiedAfter=" + encodeURIComponent(meta.sq.since) + "&modifiedBefore=" + encodeURIComponent(end)));
+          if (!r.ok) break;
+          for (const o of (r.b && r.b.result) || []) rows.set("sq:" + o.id, custRowSQ(o));
+          const pg = r.b && r.b.pagination; if (!pg || !pg.hasNextPage || !pg.nextPageCursor) break; cur = pg.nextPageCursor;
+        }
+        meta.sq.since = new Date(now - 60000).toISOString(); meta.sq.at = now;
+      }
+    } catch (e) { meta.sq.err = String(e.message || e).slice(0, 200); }
+  } else if (!env.SQUARESPACE_API_KEY) { meta.sq.done = true; meta.sq.err = "no_key"; }
+  if (rows.size) await custWrite(env, meta, rows);
+  if (dirty || rows.size) { meta.at = now; await kvPut(env, "cust:meta", meta); }
+  return custProgress2(meta);
+}
+// lookup: scan shard text, parse only lines that can match
+async function custSearch(env, q) {
+  const meta = await custMeta(env); if (!meta) return { rows: [], meta: null };
+  const words = q.split(/\s+/).filter(Boolean); const qd = q.replace(/\D/g, ""); const seen = new Map();
+  for (const m of meta.months || []) {
+    const txt = await env.PACK_KV.get("cust:m:" + m); if (!txt) continue;
+    for (const ln of txt.split("\n")) {
+      if (!ln) continue; const low = ln.toLowerCase();
+      if (!(words.every(w => low.includes(w)) || (qd.length >= 7 && ln.replace(/\D/g, "").includes(qd)))) continue;
+      const t = ln.indexOf("\t"); try { seen.set(ln.slice(0, t), JSON.parse(ln.slice(t + 1))); } catch (e) {}
+    }
+  }
+  return { rows: [...seen.values()], meta };
 }
 // ===== Phase 14 end =====
