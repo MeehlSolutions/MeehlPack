@@ -99,7 +99,7 @@ async function shipStock23(env, s, opts = {}) {
     }
     if (opts.apply && by.size) {
       const ops = [...by.entries()].map(([variantId, quantity]) => ({ variantId, quantity }));
-      const r = await sq(env, "/adjustments", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": ("ship-" + sid).slice(0, 64) }, body: JSON.stringify({ decrementOperations: ops }) });
+      const r = await sq(env, "/adjustments", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": ("ship-" + sid).slice(0, 64), "x-order": res.number }, body: JSON.stringify({ decrementOperations: ops }) });
       if (!(r.status === 204 || r.ok)) { res.error = "Squarespace said " + r.status + ": " + r.text.slice(0, 160); return res; }
       const t = Date.now(), who = clip(opts.who || "", 40);
       await invLogAdd(env, res.lines.filter(l => l.take).map(l => ({ t, key: "ship-" + sid, who, kind: "store", vid: l.vid, sku: l.sku, name: clip(l.name, 80), op: "dec", qty: l.take, before: l.before, after: l.before - l.take, reason: "shipped", src: "ship", note: "Order " + res.number })));

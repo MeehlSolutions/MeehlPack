@@ -80,13 +80,17 @@ export class StockLib {
       for (const o of b.dec || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); for (const [v, n] of parts(o.variantId, o.quantity)) if (next[v] && next[v].t) next[v].q -= n; }
       for (const o of b.set || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); if (comboOf(o.variantId)) return bad("STOCK_IS_COMBO", o.variantId); next[o.variantId].t = true; next[o.variantId].q = o.quantity; }
       for (const v of b.unl || []) { if (!m.items[v]) return bad("NOT_FOUND", v); if (comboOf(v)) return bad("STOCK_IS_COMBO", v); next[v].t = false; next[v].q = 0; }
+      // pre-packed kits the combos use (kits are kept by the station in KV "prepack"; the Worker applies them)
+      const kits = {}; const kitOf = v => { const u = String((m.items[v] || {}).s || "").toUpperCase(); return comboOf(v) && /^MS-TRK-STD/.test(u) ? "MS-PK-STD" : comboOf(v) && /^MS-TRK-ULT/.test(u) ? "MS-PK-ULT" : ""; };
+      for (const o of b.dec || []) { const k = kitOf(o.variantId); if (k) kits[k] = (kits[k] || 0) + o.quantity; }
+      for (const o of b.inc || []) { const k = kitOf(o.variantId); if (k) kits[k] = (kits[k] || 0) - o.quantity; }
       m.items = next; await this.st.put("m", m);
       if (key) {
         this.keys[key] = Date.now(); const ks = Object.entries(this.keys);
         if (ks.length > 1500) this.keys = Object.fromEntries(ks.sort((a, c) => c[1] - a[1]).slice(0, 1000));
         await this.st.put("keys", this.keys);
       }
-      return J({ ok: true });
+      return J({ ok: true, kits });
     }
     return J({ error: "not_found" }, 404);
   }
@@ -105,6 +109,20 @@ async function libOn(env) {
   try { if (!(await kvGet(env, "lib:off", null))) { const st = await kvGet(env, "lib:state", null); on = !!(st && st.importAt); } } catch (e) { on = false; }
   libCache = { at: Date.now(), on }; return on;
 }
+// a sale of a Trickler kit combo also takes one pre-packed kit (counts may go negative = owed); a put-back returns it
+async function libKitApply(env, kits, key, order, who) {
+  if (!kits || !env.PACK_KV) return;
+  const ks = Object.entries(kits).filter(([, n]) => n); if (!ks.length) return;
+  const st = await kvGet(env, "prepack", { defs: null, counts: {}, log: [], used: {} }); st.counts = st.counts || {}; st.log = st.log || []; st.used = st.used || {};
+  const t = Date.now(), entries = [];
+  for (const [k, n] of ks) {
+    const before = st.counts[k] || 0; st.counts[k] = before - n;
+    st.log.push({ t, sku: k, d: -n, what: (n > 0 ? "sold" : "put back") + (order ? " #" + order : ""), who: who || "Station" });
+    entries.push({ t, key: "pk-" + key, who: who || "Station", kind: "pp", id: k, op: n > 0 ? "dec" : "inc", qty: Math.abs(n), before, after: before - n, reason: n > 0 ? "web" : "webback", note: order ? "#" + order : "", src: "lib" });
+  }
+  if (order) { st.used[String(order)] = t; await kvPut(env, "pkord:" + order, { t, kits }, 120); }
+  st.log = st.log.slice(-600); await kvPut(env, "prepack", st); await invLogAdd(env, entries);
+}
 // Squarespace-shaped answers for the inventory calls (the rest of the station can't tell the difference)
 async function libSq(env, path, init) {
   const R = (status, body) => ({ status, ok: status >= 200 && status < 300, body, text: body == null ? "" : JSON.stringify(body) });
@@ -113,7 +131,7 @@ async function libSq(env, path, init) {
     let b = {}; try { b = JSON.parse(init.body || "{}"); } catch (e) { return R(400, { message: "bad body" }); }
     const hdr = (init.headers || {}); const key = hdr["idempotency-key"] || hdr["Idempotency-Key"] || "";
     const r = await libCall(env, "adjust", { key, inc: b.incrementOperations || [], dec: b.decrementOperations || [], set: b.setFiniteOperations || [], unl: b.setUnlimitedOperations || [] });
-    if (r.status === 200) return R(204, null);
+    if (r.status === 200) { if (!r.body.already) await libKitApply(env, r.body.kits, key || crypto.randomUUID(), String(hdr["x-order"] || ""), ""); return R(204, null); }
     return R(r.status, { subtype: r.body.subtype || null, message: r.body.subtype === "STOCK_IS_COMBO" ? (r.body.sku || "This item") + " is a Trickler combo: its stock comes from its parts (Trickler, FX-123, cover). Change the parts instead." : (r.body.error || "library error") });
   }
   if (method === "GET") {
@@ -166,7 +184,7 @@ async function libIntake(env, importAt) {
     if (o.fulfillmentStatus === "CANCELED") {
       if (led && led.took && !led.back) {
         const r = await libCall(env, "adjust", { key: "webback-" + o.id, inc: ops.slice(0, 50) });
-        if (r.status === 200) { led.back = now; await kvPut(env, "libord:" + o.id, led, 120); log("inc", "webback-" + o.id, "webback"); back++; }
+        if (r.status === 200) { if (!r.body.already) await libKitApply(env, r.body.kits, "webback-" + o.id, o.orderNumber, "Website"); led.back = now; await kvPut(env, "libord:" + o.id, led, 120); log("inc", "webback-" + o.id, "webback"); back++; }
       } else if (!led) await kvPut(env, "libord:" + o.id, { t: now, n: o.orderNumber, took: false, cancel: true }, 120);
       continue;
     }
@@ -175,6 +193,7 @@ async function libIntake(env, importAt) {
     if (ops.length) {
       const r = await libCall(env, "adjust", { key: "web-" + o.id, dec: ops.slice(0, 50) });
       if (r.status !== 200) { console.log("lib intake refused", o.orderNumber, JSON.stringify(r.body)); continue; }
+      if (!r.body.already) await libKitApply(env, r.body.kits, "web-" + o.id, o.orderNumber, "Website");
       log("dec", "web-" + o.id, "web");
     }
     await kvPut(env, "libord:" + o.id, { t: now, n: o.orderNumber, took: true }, 120);
@@ -247,6 +266,16 @@ async function libWebOwed(env, s) {
   const st = await kvGet(env, "lib:state", null); const created = Date.parse(s.created_at || s.order_date || "") || 0;
   if (!st || !st.importAt || created < st.importAt) return false;
   return !(await kvGet(env, "libordn:" + String(s.shipment_number || ""), null));
+}
+// the batch's "pre-packed kit used" call at the label: skip it when the order already took its kit
+async function libKitTaken(env, order) {
+  if (!(await libOn(env))) return false;
+  if (await kvGet(env, "pkord:" + order, null)) return true;
+  const st = await kvGet(env, "lib:state", null); const m = /^M(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(String(order));
+  if (!st || !m) return false;
+  const y = new Date().getUTCFullYear(); let t = Date.parse(y + "-" + m[1] + "-" + m[2] + "T" + m[3] + ":" + m[4] + ":" + m[5] + "-08:00");
+  if (t > Date.now() + 864e5) t = Date.parse((y - 1) + "-" + m[1] + "-" + m[2] + "T" + m[3] + ":" + m[4] + ":" + m[5] + "-08:00");
+  return t >= st.importAt;
 }
 async function libApi(req, env, w, b) {
   if (req.method === "GET") return json({ on: await libOn(env), bound: !!env.STOCKLIB, off: !!(await kvGet(env, "lib:off", null)), state: await kvGet(env, "lib:state", null), cron: await kvGet(env, "lib:cron", null) });

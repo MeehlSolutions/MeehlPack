@@ -81,8 +81,23 @@ g=await get([TRK]); ok(g[TRK].qty===12 && kv.has("libordn:4260"), "shipping took
 orders=[{id:"o7",orderNumber:"4260",createdOn:new Date(now-60e3).toISOString(),fulfillmentStatus:"PENDING",lineItems:[{variantId:TRK,sku:"MS-TRK",quantity:1}]}];
 now+=3*60e3; await cron(); g=await get([TRK]); ok(g[TRK].qty===12, "intake skips the order shipping already took out");
 globalThis.fetch=of;
-const pp=JSON.parse(kv.get("prepack")||"{}"); ok(pp.counts && pp.counts["MS-PK-STD"]===22 && pp.counts["MS-PK-ULT"]===8 && kv.has("lib:kitfix1"), "kit boxes put back as pre-packed kits once (22 / 8)");
+const pp=JSON.parse(kv.get("prepack")||"{}"); ok(pp.counts && pp.counts["MS-PK-STD"]===22 && pp.counts["MS-PK-ULT"]===1 && kv.has("lib:kitfix1"), "kit boxes put back as pre-packed kits once (22 / 8, then 7 Ultimate+FX-123 sold = 1)");
 await cron(); ok(JSON.parse(kv.get("prepack")).counts["MS-PK-STD"]===22, "kit boxes not added twice");
+// 7b. kits are pre-made: a kit combo sold takes one pre-packed kit (with the Trickler and FX-123); the batch's label-time "use" doesn't take it again
+orders=[{id:"o8",orderNumber:"4270",createdOn:new Date(now).toISOString(),fulfillmentStatus:"PENDING",lineItems:[{variantId:STD,sku:"MS-TRK-STD",quantity:2}]}];
+now+=3*60e3; await cron();
+let ppc=JSON.parse(kv.get("prepack")).counts; g=await get([TRK]);
+ok(ppc["MS-PK-STD"]===20 && g[TRK].qty===10, "web order for 2 Standard Kits: 2 pre-packed kits and 2 Tricklers out (kits "+ppc["MS-PK-STD"]+", TRK "+g[TRK].qty+")");
+[st,r]=await W("/api/prepack",{action:"use",order:"4270",uses:{"MS-PK-STD":2}});
+ok(r.already && JSON.parse(kv.get("prepack")).counts["MS-PK-STD"]===20, "label-time kit use for that order changes nothing");
+[st,r]=await W("/api/stock/adjust",{key:"sale-kit-0001",dec:[{variantId:STD,quantity:1}]});
+ok(JSON.parse(kv.get("prepack")).counts["MS-PK-STD"]===19, "a Sell of a Standard Kit combo takes a pre-packed kit too");
+[st,r]=await W("/api/stock/adjust",{key:"sale-kit-0001",dec:[{variantId:STD,quantity:1}]});
+ok(JSON.parse(kv.get("prepack")).counts["MS-PK-STD"]===19, "same Sell sent twice: kit not taken twice");
+orders[0].fulfillmentStatus="CANCELED"; now+=3*60e3; await cron();
+ok(JSON.parse(kv.get("prepack")).counts["MS-PK-STD"]===21, "canceled kit order puts its 2 kits back");
+[st,r]=await W("/api/prepack",{action:"use",order:"4100",uses:{"MS-PK-STD":1}});
+ok(!r.already && JSON.parse(kv.get("prepack")).counts["MS-PK-STD"]===20, "an order from before the library still uses its kit at the label");
 // 8. kill switch: Admin only; off puts reads back on Squarespace
 [st,r]=await W("/api/x/lib"); ok(st===200 && r.on===true, "status shows the library on");
 kv.set("lib:off", JSON.stringify({t:1})); await new Promise(r=>setTimeout(r,10)); now+=60e3;
