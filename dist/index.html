@@ -1588,7 +1588,7 @@ function renderPick(v){
     if(r.np) mid.append(el("div","op","Built to order: ships from the vendor"));
     if(r.unknown) mid.append(el("div","op","Not in the catalog: check by eye"));
     if(r.pack) mid.append(el("div","op","Pre-packed kit"+(r.contains?": "+r.contains:"")));
-    const sb2=stockBadge(r.any); if(sb2) mid.append(sb2);
+    const sb2=stockBadge(r.any, r); if(sb2) mid.append(sb2);
     const right=el("div","bt-pk");
     if(!r.np){ right.append(el("div","prog",Math.min(r.got,r.need)+" / "+r.need));
       const plus=el("button","btn ghost sm","+1"); plus.type="button"; plus.onclick=()=>{ if(r.got<r.need){ r.got++; renderBoard(); } };
@@ -5325,7 +5325,7 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabPreorders"); if(e) e.setAttr
 /* ---------- Phase 17 (Dec 18): Team: schedule, availability, time off, swaps, closed days, announcements ----------
    Server: /api/x/team (GET all) and /api/x/team/{avail,shift,off,swap,closed,news,cfg}. Anyone can see it; Leads
    build the schedule and approve time off and swaps; Admin sets team settings. Clock in/out stays in QuickBooks. */
-const TM={data:null, busy:false, err:"", sub:store.get("tmSub")||"me", week:null, offF:"pending"};
+const TM={data:null, busy:false, err:"", sub:store.get("tmSub")||"me", week:null, offF:"pending", cv:store.get("tmCv")||"m30", start:null, who:"all"};
 const TM_KIND={vacation:["Vacation","ok"], sick:["Sick","bad"], personal:["Personal","warn"], unpaid:["Unpaid","warn"]};
 const TM_ST={pending:["Waiting for OK","warn"], approved:["Approved","ok"], denied:["Denied","bad"], cancelled:["Cancelled",""], open:["Up for grabs","warn"], taken:["Taken, needs OK","warn"]};
 const TM_DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
@@ -5339,13 +5339,13 @@ const tmMe=()=>TM.data&&TM.data.me||{};
 const tmLead=()=>isAtLeast("lead");
 const tmName=id=>((TM.data&&TM.data.people||[]).find(p=>p.id===id)||{}).name||"Someone";
 const tmToday=()=>TM.data&&TM.data.today||new Date().toISOString().slice(0,10);
-function tmOffOn(uid,d,st){ return (TM.data.team.off||[]).find(o=>o.uid===uid && o.from<=d && o.to>=d && (st?o.st===st:/pending|approved/.test(o.st))); }
+function tmOffOn(uid,d,st){ const L=(TM.data.team.off||[]).filter(o=>o.uid===uid && o.from<=d && o.to>=d); if(st) return L.find(o=>o.st===st); return L.find(o=>o.st==="approved")||L.find(o=>o.st==="pending"); }
 const tmClosed=d=>(TM.data.team.closed||[]).find(c=>c.date===d);
 const tmShifts=d=>(TM.data.team.shifts[d]||[]).slice().sort((a,b)=>a.from<b.from?-1:a.from>b.from?1:tmName(a.uid).localeCompare(tmName(b.uid)));
 async function tmLoad(){ if(TM.busy) return; TM.busy=true; try{ TM.data=await apiJ("/api/x/team"); TM.err=""; }catch(e){ TM.err=errMsg(e); } TM.busy=false; if(BT.view==="team") renderBoard(); tmBadge(); }
 async function tmPost(path, body, okMsg){ try{ TM.data=await apiJ("/api/x/team"+path, body); if(okMsg) MC.toast(okMsg,"ok"); renderBoard(); tmBadge(); return TM.data; }catch(e){ MC.toast(errMsg(e),"bad"); return null; } }
 // people who are only the main PIN aren't scheduled unless they have shifts
-const tmPeople=()=>(TM.data.people||[]).filter(p=>!p.owner || Object.values(TM.data.team.shifts).some(L=>L.some(s=>s.uid===p.id)) || TM.data.team.avail[p.id]);
+const tmPeople=()=>(TM.data.people||[]).filter(p=>!p.owner || p.id===tmMe().id || Object.values(TM.data.team.shifts).some(L=>L.some(s=>s.uid===p.id)) || TM.data.team.avail[p.id] || (TM.data.team.reqs||[]).some(r=>r.uid===p.id));
 function tmTodo(){ if(!TM.data) return 0; const t=TM.data.team; return (t.off||[]).filter(o=>o.st==="pending").length; }
 function tmBadge(){ const b=$("tabTeam"); if(!b) return; const n=tmLead()?tmTodo():0; b.textContent="Team"+(n?" ("+n+")":""); }
 
@@ -5396,6 +5396,8 @@ function tmMine(c){
     if(x.dnote) r.append(el("span","bt-sub",x.dnote)); if(x.st!=="denied" && x.from>=today) r.append(xBtn("Cancel",()=>tmPost("/off",{action:"cancel",id:x.id},"Cancelled")));
     o.append(r); });
   grid.append(o);
+  // dates I can work (date range + hours)
+  const cw=el("div","card tm-in"); cw.style.gridColumn="1/-1"; c.append(cw); tmReqList(cw, me.id);
   // availability
   const av=el("div","card tm-in"); av.style.gridColumn="1/-1"; c.append(av); tmAvail(av, me.id);
 }
@@ -5433,6 +5435,9 @@ function tmOffDlg(uid){
 
 // ----- calendar -----
 function tmCal(c){
+  const vs=el("div","qchips"); [["m30","30 days"],["wk","Week"]].forEach(([k,t])=>{ const b=el("button","qchip"+(TM.cv===k?" on":""),t); b.type="button"; b.onclick=()=>{ TM.cv=k; store.set("tmCv",k); renderBoard(); }; vs.append(b); });
+  c.append(rowOf(vs, xBtn("I can work these dates",()=>tmReqDlg(),"sm")));
+  if(TM.cv!=="wk") return tmMonth(c);
   const T=TM.data.team; const lead=tmLead(); const today=tmToday();
   if(!TM.week) TM.week=tmMon(today);
   const wk=TM.week; const days=[0,1,2,3,4,5,6].map(i=>tmDay(wk,i));
@@ -5448,11 +5453,12 @@ function tmCal(c){
       b.onclick=()=> (lead || (p.id===tmMe().id && d>=today)) ? tmShiftDlg(d,sh) : null; cell.append(b); }
     else if((lead || (p.id===tmMe().id && d>=today)) && !(off&&off.st==="approved")){ const b=el("button","tm-add","+"); b.type="button"; b.title="Add a shift"; b.onclick=()=>tmShiftDlg(d,null,p.id); cell.append(b); }
     if(off) cell.append(el("span","tag "+(off.st==="approved"?(TM_KIND[off.kind]||["",""])[1]:"warn"),(TM_KIND[off.kind]||[off.kind])[0]+(off.st==="pending"?"?":"")));
+    else if(!sh){ const rq=tmReqOn(p.id,d); if(rq) cell.prepend(el("span","tm-chip k-av","Can "+tmT(rq.start)+"–"+tmT(rq.end))); }
     return cell; };
   if(innerWidth<760){ // phone: one card per day
     days.forEach(d=>{ const x=info(d); const card=el("div","tm-day"+(d===today?" today":"")+(x.short?" short":""));
       const h=el("div","tm-dh"); h.append(el("b",null,tmFd(d,{weekday:"long",month:"numeric",day:"numeric"})), el("span","bt-sub",x.cl?x.cl.name:x.open?x.n+" working":"Closed")); card.append(h);
-      ppl.forEach(p=>{ const sh=(T.shifts[d]||[]).find(s=>s.uid===p.id); const off=tmOffOn(p.id,d); if(!sh && !off) return; const r=el("div","tm-row"); r.append(el("span",null,p.name), cellFor(p,d)); card.append(r); });
+      ppl.forEach(p=>{ const sh=(T.shifts[d]||[]).find(s=>s.uid===p.id); const off=tmOffOn(p.id,d); if(!sh && !off && !tmReqOn(p.id,d)) return; const r=el("div","tm-row"); r.append(el("span",null,p.name), cellFor(p,d)); card.append(r); });
       if(lead || d>=today) card.append(xBtn(lead?"Add a shift":"Add my shift",()=>tmShiftDlg(d,null,lead?null:tmMe().id)));
       c.append(card); });
     return;
@@ -5479,6 +5485,98 @@ function tmShiftDlg(d, sh, uid){
   fill(); if(sh){ f.value=sh.from; to.value=sh.to; }
   const acts=[xBtn("Save",async()=>{ if(await tmPost("/shift",{action:"set",id:sh&&sh.id,date:day.value,uid:who.value,from:f.value,to:to.value,note:note.value},"Saved")) m.close(); },"sm")];
   if(sh){ let ask=false; const rm=xBtn("Remove shift",async()=>{ if(!ask){ ask=true; rm.textContent="Tap again to remove"; rm.className="btn sm buy"; return; } if(await tmPost("/shift",{action:"del",date:d,id:sh.id},"Removed")) m.close(); }); acts.push(rm); }
+  acts.push(cancelBtn(m.close)); m.box.append(rowOf(...acts));
+}
+
+
+// ----- dates I can work: a date range + hours each day -----
+// newest request covering the day wins
+function tmReqOn(uid,d){ let best=null; (TM.data.team.reqs||[]).forEach(r=>{ if(r.uid===uid && r.from<=d && r.to>=d && (r.days||[]).includes(tmDow(d)) && (!best||r.t>best.t)) best=r; }); return best; }
+const tmDaysTxt=r=>{ const D=r.days||[]; if(D.length===7) return "every day"; if(D.length===5&&[1,2,3,4,5].every(i=>D.includes(i))) return "weekdays"; if(D.length===2&&D.includes(0)&&D.includes(6)) return "weekends"; return [1,2,3,4,5,6,0].filter(i=>D.includes(i)).map(i=>TM_DOW[i]).join(", "); };
+function tmReqList(box, uid){
+  const T=TM.data.team; const today=tmToday(); const mine=uid===tmMe().id;
+  box.append(rowOf(el("div","qhead",mine?"Dates I can work":tmName(uid)+" can work"), xBtn("Add dates I can work",()=>tmReqDlg(uid),"sm")),
+    el("p","hint","Pick a date range and the hours you can work each day. It shows on the Team calendar in green so a Lead can schedule you."));
+  const L=(T.reqs||[]).filter(r=>r.uid===uid && r.to>=today).sort((a,b)=>a.from<b.from?-1:1);
+  if(!L.length) box.append(el("p","hint","None yet."));
+  L.forEach(r=>{ const row=el("div","tm-row"); row.append(el("b",null,tmRange(r)), el("span","tm-chip k-av",tmT(r.start)+" – "+tmT(r.end)), el("span","bt-sub",tmDaysTxt(r)+(r.note?" · "+r.note:"")));
+    row.append(xBtn("Put on schedule",async()=>{ const x=await tmPost("/req",{action:"shifts",id:r.id}); if(x) MC.toast((x.changed||0)+" shift"+(x.changed===1?"":"s")+" added","ok"); }));
+    let ask=false; const del=xBtn("Delete",()=>{ if(!ask){ ask=true; del.textContent="Tap again to delete"; del.className="btn sm buy"; return; } tmPost("/req",{action:"del",id:r.id},"Deleted"); }); row.append(del);
+    box.append(row); });
+}
+function tmReqDlg(uid, day){
+  const T=TM.data.team; const me=tmMe(); const lead=tmLead(); uid=uid||me.id;
+  const m=modal("Dates I can work",560); const err=xErr(m.box);
+  const ppl=lead?xSel(tmPeople().map(p=>[p.id,p.name]),uid):null;
+  const f=el("input","bt-sel"); f.type="date"; f.value=day||tmToday(); if(!lead) f.min=tmToday();
+  const to=el("input","bt-sel"); to.type="date"; to.value=day||tmDay(f.value,13); if(!lead) to.min=tmToday();
+  f.onchange=()=>{ if(to.value<f.value) to.value=f.value; };
+  const a=(T.avail[uid]||{}).week||{}; const any=Object.values(a).find(x=>x&&x.on);
+  const st=el("input","bt-sel"); st.type="time"; st.value=any?any.from:T.cfg.from; const en=el("input","bt-sel"); en.type="time"; en.value=any?any.to:T.cfg.to;
+  const days=el("div","tm-days"); const cbs=[1,2,3,4,5,6,0].map(i=>{ const l=el("label","bt-chk"); const cb=el("input"); cb.type="checkbox"; cb.checked=T.cfg.open.includes(i); l.append(cb, document.createTextNode(TM_DOW[i])); days.append(l); return [i,cb]; });
+  const quick=rowOf(...[["Every day",[0,1,2,3,4,5,6]],["Weekdays",[1,2,3,4,5]],["Weekends",[0,6]]].map(([t,D])=>{ const b=el("button","qchip",t); b.type="button"; b.onclick=()=>cbs.forEach(([i,cb])=>cb.checked=D.includes(i)); return b; }));
+  const note=xIn("","Note (optional), e.g. can stay late if needed");
+  const sh=el("input"); sh.type="checkbox"; const shl=el("label","bt-chk"); shl.append(sh, document.createTextNode("Also put these days on the schedule as shifts"));
+  if(ppl){ m.box.append(lblEl("Who"), ppl); }
+  m.box.append(lblEl("Dates"), rowOf(el("span",null,"From"), f, el("span",null,"to"), to), lblEl("Hours each day"), rowOf(st, el("span",null,"to"), en), lblEl("Which days"), days, quick, note, shl,
+    el("p","hint","Skipped automatically when putting it on the schedule: closed days, approved time off and days you're already on."));
+  m.box.append(rowOf(xBtn("Submit",async()=>{
+    if(!f.value||!to.value) return err("Pick the first and last day."); if(to.value<f.value) return err("The last day is before the first day.");
+    if(!st.value||!en.value||st.value>=en.value) return err("Pick a start time before the end time.");
+    const D=cbs.filter(x=>x[1].checked).map(x=>x[0]); if(!D.length) return err("Tick at least one day.");
+    const x=await tmPost("/req",{action:"add",uid:ppl?ppl.value:uid,from:f.value,to:to.value,start:st.value,end:en.value,days:D,note:note.value,shifts:sh.checked});
+    if(x){ MC.toast(sh.checked?"Saved, "+(x.changed||0)+" shift"+(x.changed===1?"":"s")+" added":"Saved. It's on the calendar.","ok"); m.close(); } },"sm"), cancelBtn(m.close)));
+}
+
+// ----- 30-day color-coded calendar -----
+const TM_LEG=[["k-sh","Scheduled"],["k-av","Can work"],["k-off","Time off"],["k-offp","Time off, waiting for OK"],["k-cl","Shop closed"]];
+function tmItems(d){ // everything on a day, per person
+  const T=TM.data.team; const out=[]; const ppl=tmPeople().filter(p=>TM.who==="all"||p.id===TM.who);
+  ppl.forEach(p=>{ const sh=(T.shifts[d]||[]).find(s=>s.uid===p.id); const off=tmOffOn(p.id,d);
+    if(sh) out.push({p, k:"k-sh", t:tmT(sh.from)+"–"+tmT(sh.to), s:sh});
+    if(off&&off.st==="approved") out.push({p, k:"k-off", t:(TM_KIND[off.kind]||[off.kind])[0]+(off.part?" ("+off.part+")":""), o:off});
+    else if(!sh){ const rq=tmReqOn(p.id,d); if(rq) out.push({p, k:"k-av", t:tmT(rq.start)+"–"+tmT(rq.end), r:rq}); }
+    if(off&&off.st==="pending") out.push({p, k:"k-offp", t:(TM_KIND[off.kind]||[off.kind])[0]+"?", o:off}); });
+  const ord={"k-sh":0,"k-av":1,"k-offp":2,"k-off":3}; return out.sort((a,b)=>ord[a.k]-ord[b.k]||a.p.name.localeCompare(b.p.name));
+}
+function tmMonth(c){
+  const T=TM.data.team; const today=tmToday(); if(!TM.start) TM.start=today;
+  const s0=TM.start, s1=tmDay(s0,29);
+  const who=xSel([["all","Everyone"]].concat(tmPeople().map(p=>[p.id,p.name])),TM.who); who.onchange=()=>{ TM.who=who.value; renderBoard(); };
+  c.append(rowOf(xBtn("←",()=>{ TM.start=tmDay(s0,-30); renderBoard(); }), el("b",null,tmFd(s0,{month:"short",day:"numeric"})+" – "+tmFd(s1,{month:"short",day:"numeric",year:"numeric"})), xBtn("→",()=>{ TM.start=tmDay(s0,30); renderBoard(); }), xBtn("Today",()=>{ TM.start=today; renderBoard(); }), who));
+  const leg=el("div","tm-leg"); TM_LEG.forEach(([k,t])=>{ const x=el("span","tm-lg"); x.append(el("i","tm-sw "+k), document.createTextNode(t)); leg.append(x); }); c.append(leg);
+  const phone=innerWidth<760;
+  const g=el("div","tm-mo"+(phone?" ph":""));
+  if(!phone){ [1,2,3,4,5,6,0].forEach(i=>g.append(el("div","tm-mh",TM_DOW[i]))); }
+  const first=phone?s0:tmMon(s0); const last=phone?s1:tmDay(tmMon(s1),6);
+  for(let d=first; d<=last; d=tmDay(d,1)){
+    const inR=d>=s0&&d<=s1; const cl=tmClosed(d); const shut=(cl&&cl.kind!=="carrier")||!T.cfg.open.includes(tmDow(d));
+    const cell=el("button","tm-md"+(inR?"":" out")+(d===today?" today":"")+(shut?" k-cl":"")+(d<today?" past":"")); cell.type="button";
+    const top=el("div","tm-mt"); top.append(el("b",null,phone?tmFd(d,{weekday:"short",month:"short",day:"numeric"}):(tmFd(d,{day:"numeric"})+(d.slice(8)==="01"||d===first?" "+tmFd(d,{month:"short"}):""))));
+    const items=inR?tmItems(d):[]; const n=items.filter(x=>x.k==="k-sh").length;
+    if(inR&&!shut) top.append(el("span","tm-n"+(n?"":" zero"),n+" on"));
+    cell.append(top);
+    if(cl) cell.append(el("div","tm-cln"+(cl.kind==="carrier"?" car":""),(cl.kind==="carrier"?"Carriers: ":"")+cl.name));
+    const max=phone?20:4; items.slice(0,max).forEach(x=>{ const ch=el("div","tm-chip "+x.k); ch.append(el("b",null,TM.who==="all"?x.p.name.split(" ")[0]:""), document.createTextNode((TM.who==="all"?" ":"")+x.t)); ch.title=x.p.name+": "+x.t; cell.append(ch); });
+    if(items.length>max) cell.append(el("div","bt-sub","+"+(items.length-max)+" more"));
+    if(phone && inR && !items.length && !cl) cell.append(el("div","bt-sub",shut?"Closed":"No one yet"));
+    if(inR) cell.onclick=()=>tmDayDlg(d); else cell.disabled=true;
+    g.append(cell);
+  }
+  c.append(g, el("p","hint","Tap a day to see who's on and to add a shift or dates you can work. Green is when people said they can work; blue is the schedule."));
+}
+function tmDayDlg(d){
+  const T=TM.data.team; const lead=tmLead(); const me=tmMe(); const today=tmToday();
+  const m=modal(tmFd(d,{weekday:"long",month:"long",day:"numeric"}),560); const cl=tmClosed(d);
+  if(cl) m.box.append(el("div","fb "+(cl.kind==="carrier"?"warn":"bad"),(cl.kind==="carrier"?"Carriers closed: ":"Shop closed: ")+cl.name));
+  const was=TM.who; TM.who="all"; const items=tmItems(d); TM.who=was;
+  if(!items.length) m.box.append(el("p","hint","No one is scheduled or has said they can work."));
+  items.forEach(x=>{ const r=el("div","tm-row"); r.append(el("b",null,x.p.name), el("span","tm-chip "+x.k,TM_LEG.find(l=>l[0]===x.k)[1]+" · "+x.t));
+    const mine=x.p.id===me.id; const can=lead||(mine&&d>=today);
+    if(x.k==="k-sh" && can) r.append(xBtn("Change",()=>{ m.close(); tmShiftDlg(d,x.s); }));
+    if(x.k==="k-av" && can && !(T.shifts[d]||[]).some(s=>s.uid===x.p.id)) r.append(xBtn("Schedule this day",async()=>{ if(await tmPost("/shift",{action:"set",date:d,uid:x.p.id,from:x.r.start,to:x.r.end,note:""},"Scheduled")) m.close(); },"sm"));
+    m.box.append(r); });
+  const acts=[]; if(lead||d>=today){ acts.push(xBtn(lead?"Add a shift":"Add my shift",()=>{ m.close(); tmShiftDlg(d,null,lead?null:me.id); }), xBtn("I can work…",()=>{ m.close(); tmReqDlg(me.id,d); })); }
   acts.push(cancelBtn(m.close)); m.box.append(rowOf(...acts));
 }
 
@@ -5567,7 +5665,347 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabTeam"); if(e) e.setAttribute
   ".tm-day{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:10px}.tm-day.today{border-color:var(--brand)}.tm-day.short .tm-dh .bt-sub{color:var(--bad);font-weight:700}.tm-day .tm-dh{padding:0 0 4px}.tm-day .tm-cell{border:0;min-height:0;padding:0;margin-left:auto}"+
   "body.tm-on .dock{display:none}body.tm-on main{padding-bottom:90px!important}"+
   "@media (max-width:700px){.tm-av{display:grid;grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr);gap:6px}.tm-av>.tm-avh{grid-column:1/-1}.tm-av .bt-sel{width:100%;min-width:0;padding:8px 4px;font-size:14px}.tm-av>:nth-child(n+5){grid-column:1/-1}.tm-row b{min-width:0}.tm-two{grid-template-columns:1fr}}"+
+".tm-chip{display:block;padding:2px 6px;border-radius:6px;font:600 12px/1.35 var(--f-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}span.tm-chip{display:inline-block}.tm-chip b{font-weight:800}"+
+  ".k-sh.tm-chip,.tm-sw.k-sh{background:var(--brand);color:var(--brand-ink)}.k-av.tm-chip,.tm-sw.k-av{background:var(--ok-bg);color:var(--ok);box-shadow:inset 0 0 0 1px var(--ok)}.k-off.tm-chip,.tm-sw.k-off{background:var(--bad-bg);color:var(--bad)}.k-offp.tm-chip,.tm-sw.k-offp{background:var(--warn-bg);color:var(--warn);outline:1px dashed var(--warn);outline-offset:-1px}.tm-sw.k-cl{background:repeating-linear-gradient(45deg,var(--surface-2) 0 4px,var(--line) 4px 6px)}"+
+  ".tm-leg{display:flex;flex-wrap:wrap;gap:12px;margin:10px 0 4px;font-size:13px}.tm-lg{display:inline-flex;gap:6px;align-items:center}.tm-sw{display:inline-block;width:14px;height:14px;border-radius:4px}"+
+  ".tm-mo{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:8px}.tm-mh{font:700 12px var(--f-body);color:var(--muted);text-transform:uppercase;padding:2px 6px}"+
+  ".tm-md{all:unset;box-sizing:border-box;cursor:pointer;display:grid;align-content:start;gap:3px;min-height:112px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);min-width:0}.tm-md:hover{border-color:var(--brand)}.tm-md:focus-visible{outline:3px solid var(--brand)}"+
+  ".tm-md.out{opacity:.35;cursor:default;background:transparent}.tm-md.past{opacity:.6}.tm-md.today{border:2px solid var(--brand)}.tm-md.k-cl{background:repeating-linear-gradient(45deg,var(--surface-2) 0 6px,transparent 6px 12px)}"+
+  ".tm-mt{display:flex;justify-content:space-between;gap:4px;font-size:13px}.tm-n{font:700 11px var(--f-body);color:var(--muted)}.tm-n.zero{color:var(--bad)}.tm-cln{font:700 11.5px var(--f-body);color:var(--bad)}.tm-cln.car{color:var(--warn)}"+
+  ".tm-mo.ph{grid-template-columns:1fr}.tm-mo.ph .tm-md{min-height:0}.tm-mo.ph .tm-chip{white-space:normal}"+
   ".tm-off{display:grid;gap:6px;margin-top:10px;background:var(--surface)}.tm-off .tm-row{border-top:0;padding:0}.tm-days{display:flex;flex-wrap:wrap;gap:12px}";
+  document.head.append(s); })();
+
+/* ---------- Phase 20 (Dec 19): Inventory > All items ----------
+   Every item the shop holds in one list: every Squarespace variant (tracked counts and Unlimited), the station's
+   pre-packed kits and packing supplies. Shows store stock, units sold but still on the shelf (waiting to ship),
+   on-shelf count, value at cost and the last change. Adjust one item (add / remove / set shelf count / start
+   tracking / make Unlimited) with a reason, or switch to Count mode and type (or scan) shelf counts for many.
+   Every change goes to one history (server KV "invlog", /api/x/inv/*). ---------- */
+const IV={data:null, err:"", busy:false, q:store.get("ivQ")||"", f:store.get("ivF")||"all", sort:store.get("ivSort")||"tracked", count:false, counted:{}, flash:"", lim:250, at:0};
+const IV_ADD=["received","found","returned","other"], IV_REM=["damaged","kit","sample","lost","personal","other"];
+const ivReasonTxt=k=>((IV.data&&IV.data.reasons)||{})[k]||({sale:"Sold",station:"Station"})[k]||k||"";
+const ivKey=()=>(window.crypto&&crypto.randomUUID)?crypto.randomUUID():"iv"+Date.now().toString(36)+Math.random().toString(36).slice(2,12);
+const ivNum=v=>(Math.round((+v||0)*100)/100).toLocaleString();
+async function ivLoad(force){
+  if(IV.busy) return; if(!force && IV.data && Date.now()-IV.at<60000) return;
+  IV.busy=true; if(BT.view==="inv") renderBoard();
+  try{ IV.data=await apiJ("/api/x/inv/all"); IV.err=""; IV.at=Date.now(); }catch(e){ IV.err=errMsg(e); }
+  IV.busy=false; if(BT.view==="inv") renderBoard();
+}
+// units sold and not shipped yet, by station SKU (ShipStation SKUs can be old SQ codes)
+function ivPendBy(){ const m=new Map(); for(const [raw,q] of Object.entries((IV.data&&IV.data.pending)||{})){ const k=resolve(raw)||norm(raw); m.set(k,(m.get(k)||0)+q); } return m; }
+function ivRows(){
+  const d=IV.data; if(!d) return [];
+  if(typeof catAddAll==="function") catAddAll(d.inventory);
+  const pend=ivPendBy(), last=d.last||{}, costs=d.costs||{}, rows=[];
+  const cost=(...k)=>{ for(const x of k){ if(x && costs[norm(x)]!=null) return +costs[norm(x)]; } return null; };
+  for(const x of d.inventory||[]){
+    const a=CAT.v[x.variantId]; const sku=a?a[0]:(x.sku||"");
+    const nm=a&&CAT.i[sku]?itemName(sku):(x.descriptor||x.sku||"(no name)");
+    const p=(pend.get(sku)||0)+(x.sku && norm(x.sku)!==norm(sku)?(pend.get(norm(x.sku))||0):0);
+    const tracked=!x.unlimited;
+    rows.push({key:"s:"+x.variantId, kind:"store", vid:x.variantId, sku, sqSku:x.sku||"", name:nm, opt:a?itemOpt(sku):"", inCat:!!a, tracked, qty:tracked?(x.qty||0):null,
+      pend:p, shelf:tracked?(x.qty||0)+p:null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b))});
+  }
+  const defs=(d.prepack&&Array.isArray(d.prepack.defs))?d.prepack.defs:(typeof DEF_PACKS!=="undefined"?DEF_PACKS:[]);
+  for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:0, shelf:q, cost:null, last:last[k.sku]||null, inCat:true}); }
+  for(const s of d.supplies||[]){ rows.push({key:"u:"+s.id, kind:"sup", id:s.id, sku:"", name:s.name, opt:"Packing supply"+(s.low?" · low at "+s.low:""), tracked:true, qty:+s.count||0, pend:0, shelf:+s.count||0, low:+s.low||0, cost:null, last:last[s.id]||null, inCat:true}); }
+  return rows;
+}
+const ivLowAt=()=>typeof LOWSTOCK!=="undefined"?LOWSTOCK:2;
+const ivIsLow=r=>r.tracked && r.kind!=="pp" && (r.kind==="sup"?(r.low>0 && r.qty<=r.low):r.qty<=ivLowAt());
+const ivToday=t=>t && new Date(t).toDateString()===new Date().toDateString();
+const IV_FILTERS=[["all","All"],["tracked","Tracked"],["low","Low"],["out","Out"],["unlimited","Unlimited"],["waiting","Waiting to ship"],["station","Kits & supplies"],["changed","Changed today"],["nocat","Not in catalog"]];
+function ivFilterOk(r,f){
+  if(f==="tracked") return r.kind==="store" && r.tracked;
+  if(f==="low") return ivIsLow(r);
+  if(f==="out") return r.tracked && r.kind!=="pp" && r.qty<=0;
+  if(f==="unlimited") return !r.tracked;
+  if(f==="waiting") return r.pend>0;
+  if(f==="station") return r.kind!=="store";
+  if(f==="changed") return !!(r.last && ivToday(r.last.t));
+  if(f==="nocat") return r.kind==="store" && !r.inCat;
+  return true;
+}
+function ivMatch(r,q){ if(!q) return true; const hay=norm(r.name+" "+r.opt+" "+r.sku+" "+(r.sqSku||"")); const rs=resolve(q); if(rs && (norm(r.sku)===norm(rs))) return true; return norm(q).split(/\s+/).every(w=>hay.includes(w)); }
+function ivSorted(rows){
+  const by={
+    tracked:(a,b)=>(b.tracked-a.tracked)||(a.kind==="store"?0:1)-(b.kind==="store"?0:1)||a.name.localeCompare(b.name)||a.opt.localeCompare(b.opt),
+    name:(a,b)=>a.name.localeCompare(b.name)||a.opt.localeCompare(b.opt),
+    sku:(a,b)=>(a.sku||"~").localeCompare(b.sku||"~"),
+    low:(a,b)=>(a.tracked?a.qty:1e9)-(b.tracked?b.qty:1e9)||a.name.localeCompare(b.name),
+    high:(a,b)=>(b.tracked?b.qty:-1)-(a.tracked?a.qty:-1)||a.name.localeCompare(b.name),
+    value:(a,b)=>((b.shelf||0)*(b.cost||0))-((a.shelf||0)*(a.cost||0)),
+    changed:(a,b)=>((b.last&&b.last.t)||0)-((a.last&&a.last.t)||0)
+  }[IV.sort]||((a,b)=>0);
+  return rows.slice().sort(by);
+}
+function ivLastTxt(l){
+  if(!l) return "";
+  const ch=l.op==="inc"?"+"+ivNum(l.qty):l.op==="dec"?"−"+ivNum(l.qty):l.op==="set"?"set "+ivNum(l.qty):l.op==="unlimited"?"Unlimited":"";
+  return new Date(l.t).toLocaleDateString(undefined,{month:"numeric",day:"numeric"})+" · "+ch+(l.reason?" · "+ivReasonTxt(l.reason):"")+(l.who?" · "+l.who:"");
+}
+
+function renderInv(v){
+  const c=el("div","card iv-card");
+  const head=el("div","order-head"); const hl=el("div");
+  hl.append(el("div","order-no sm","Inventory · all items"), el("div","who","Everything in the store and on the station: store stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Unlimited items aren't counted by Squarespace."));
+  const acts=el("div","row"); acts.style.cssText="flex-wrap:wrap;gap:8px;align-items:center";
+  acts.append(xBtn(IV.busy?"Loading…":"Refresh",()=>ivLoad(true)), xBtn(IV.count?"Done counting":"Count mode",()=>{ IV.count=!IV.count; if(!IV.count && Object.keys(IV.counted).length && !confirm("Leave Count mode without saving "+Object.keys(IV.counted).length+" count(s)?")){ IV.count=true; return; } if(!IV.count) IV.counted={}; renderBoard(); }, IV.count?"":"ghost"),
+    xBtn("History",()=>ivHistory()), xBtn("Download CSV",()=>ivCsv()));
+  head.append(hl, acts); c.append(head);
+  if(IV.err) c.append(el("div","err",IV.err));
+  const d=IV.data;
+  if(!d){ c.append(el("p","hint",IV.busy?"Loading every item from Squarespace… (a few seconds)":"Not loaded yet.")); v.append(c); if(!IV.busy && !IV.err) ivLoad(); return; }
+  if(d.invErr) c.append(el("div","err","Store stock: "+d.invErr));
+  if(d.pendErr) c.append(el("p","hint","Couldn't read orders waiting to ship from ShipStation, so “waiting” shows 0. "+d.pendErr));
+  const all=ivRows();
+  // summary tiles
+  const tr=all.filter(r=>r.tracked), shelfUnits=tr.filter(r=>r.kind==="store").reduce((a,r)=>a+Math.max(0,r.shelf),0);
+  const val=tr.reduce((a,r)=>a+(r.cost&&r.shelf>0?r.cost*r.shelf:0),0), noCost=tr.filter(r=>r.kind==="store" && r.shelf>0 && r.cost==null).length;
+  const tiles=el("div","iv-tiles");
+  const tile=(n,t,f,cls)=>{ const b=el("button","iv-tile"+(cls?" "+cls:"")+(IV.f===f?" on":"")); b.type="button"; b.append(el("b",null,String(n)), el("span",null,t)); b.onclick=()=>{ IV.f=IV.f===f?"all":f; store.set("ivF",IV.f); IV.lim=250; renderBoard(); }; tiles.append(b); };
+  tile(all.filter(r=>r.kind==="store").length,"store items","all");
+  tile(tr.filter(r=>r.kind==="store").length,"tracked","tracked");
+  tile(ivNum(shelfUnits),"units on shelf","tracked");
+  tile(all.filter(ivIsLow).length,"low (≤"+ivLowAt()+")","low",all.some(ivIsLow)?"warn":"");
+  { const out=all.filter(r=>ivFilterOk(r,"out")).length; tile(out,"out","out",out?"bad":""); }
+  tile(all.filter(r=>r.pend>0).reduce((a,r)=>a+r.pend,0),"units waiting to ship","waiting");
+  if(val>0){ const t=el("div","iv-tile static"); t.append(el("b",null,money2(val)), el("span",null,"on shelf at cost"+(noCost?" ("+noCost+" without a cost)":""))); t.title="Shelf units × product cost from Reports > Profit (Admin sets costs)"; tiles.append(t); }
+  c.append(tiles);
+  // search, filters, sort
+  const bar=el("div","iv-bar");
+  const q=el("input","txt iv-q"); q.id="ivQ"; q.placeholder="Search or scan: name, SKU, option"; q.value=IV.q; q.autocomplete="off"; q.spellcheck=false;
+  let tq; q.oninput=()=>{ clearTimeout(tq); tq=setTimeout(()=>{ IV.q=q.value; store.set("ivQ",IV.q); IV.lim=250; const p=q.selectionStart; renderBoard(); const n=$("ivQ"); if(n){ n.focus(); try{ n.setSelectionRange(p,p); }catch(e){} } },180); };
+  const so=el("select","bt-sel"); so.setAttribute("aria-label","Sort");
+  [["tracked","Tracked first"],["name","Name"],["sku","SKU"],["low","Fewest first"],["high","Most first"],["value","Value"],["changed","Recently changed"]].forEach(([k,t])=>{ const o=el("option",null,"Sort: "+t); o.value=k; o.selected=IV.sort===k; so.append(o); });
+  so.onchange=()=>{ IV.sort=so.value; store.set("ivSort",IV.sort); renderBoard(); };
+  bar.append(q, so); c.append(bar);
+  const chips=el("div","qchips iv-chips");
+  IV_FILTERS.forEach(([k,t])=>{ const n=all.filter(r=>ivFilterOk(r,k)).length; if(k!=="all" && !n && IV.f!==k) return; const b=el("button","qchip"+(IV.f===k?" on":""),t); b.type="button"; b.append(el("i",null,String(n))); b.onclick=()=>{ IV.f=k; store.set("ivF",k); IV.lim=250; renderBoard(); }; chips.append(b); });
+  c.append(chips);
+  if(IV.count) c.append(el("div","note-box","Count mode: type what's physically on the shelf (or scan items: each scan adds 1). Store stock becomes the count minus units waiting to ship, because those are sold but still on the shelf. Nothing changes until you press Save."));
+  const rows=ivSorted(all.filter(r=>ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
+  const t=el("div","iv-t"); const h=el("div","iv-r iv-h");
+  ["Item","SKU","Store","Waiting","On shelf","Value","Last change",IV.count?"Counted":""].forEach(x=>h.append(el("div",null,x))); t.append(h);
+  rows.slice(0,IV.lim).forEach(r=>t.append(ivRow(r)));
+  if(!rows.length) t.append(el("p","hint",IV.q?"Nothing matches “"+IV.q+"”.":"Nothing here."));
+  c.append(t);
+  if(rows.length>IV.lim){ const m=xBtn("Show all "+rows.length+" ("+(rows.length-IV.lim)+" more)",()=>{ IV.lim=1e9; renderBoard(); }); m.style.marginTop="10px"; c.append(m); }
+  c.append(el("p","hint","Showing "+Math.min(rows.length,IV.lim)+" of "+rows.length+(IV.at?" · loaded "+new Date(IV.at).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}):"")));
+  if(IV.count){ const n=Object.keys(IV.counted).length; const sb=el("div","iv-save");
+    sb.append(el("b",null,n?n+" count"+(n===1?"":"s")+" typed":"Type counts to save"), xBtn("Save counts",()=>ivSaveCounts(),""), xBtn("Clear",()=>{ IV.counted={}; renderBoard(); }));
+    sb.querySelectorAll("button")[0].disabled=!n; c.append(sb); }
+  v.append(c);
+}
+function ivRow(r){
+  const row=el("div","iv-r"+(IV.flash===r.key?" flashrow":"")+(ivFilterOk(r,"out")?" out":ivIsLow(r)?" low":"")); row.dataset.k=r.key;
+  const it=el("div","iv-it"); it.append(el("b",null,r.name)); if(r.opt) it.append(el("span","bt-sub",r.opt));
+  const tags=el("span","qtags");
+  if(r.kind==="pp") tags.append(el("span","tag","Kit")); if(r.kind==="sup") tags.append(el("span","tag","Supply"));
+  if(r.kind==="store" && !r.inCat) tags.append(el("span","tag warn","Not in station catalog"));
+  if(tags.childNodes.length) it.append(tags);
+  row.append(it, el("div","iv-sku mono",r.sku||(r.kind==="sup"?"—":"")));
+  const stCell=el("div","iv-n");
+  if(!r.tracked) stCell.append(el("span","tag"+(r.back?" warn":""),r.back?"Unlimited · backorder":"Unlimited")); else stCell.append(el("b",null,ivNum(r.qty)));
+  const nc=(t,l)=>{ const x=el("div","iv-n",t); x.dataset.l=l; return x; }; stCell.dataset.l="Store";
+  row.append(stCell, nc(r.pend?String(r.pend):"","Waiting"), nc(r.tracked?ivNum(r.shelf):"","On shelf"),
+    nc(r.cost!=null&&r.tracked&&r.shelf>0?money2(r.cost*r.shelf):"","Value"), el("div","iv-last bt-sub",ivLastTxt(r.last)));
+  const a=el("div","iv-act");
+  if(IV.count){
+    if(r.tracked){ const i=el("input","qin iv-cnt"); i.type="number"; i.min="0"; i.step=r.kind==="sup"?"any":"1"; i.inputMode="decimal"; i.placeholder=ivNum(r.shelf); i.value=IV.counted[r.key]!=null?IV.counted[r.key]:""; i.dataset.k=r.key; i.setAttribute("aria-label","Counted on shelf: "+r.name);
+      i.oninput=()=>{ if(i.value==="") delete IV.counted[r.key]; else IV.counted[r.key]=i.value; const sb=document.querySelector(".iv-save b"); const n=Object.keys(IV.counted).length; if(sb){ sb.textContent=n?n+" count"+(n===1?"":"s")+" typed":"Type counts to save"; sb.nextSibling.disabled=!n; } diff(); };
+      i.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); const all=[...document.querySelectorAll(".iv-cnt")]; const n=all[all.indexOf(i)+1]; if(n) n.focus(); } };
+      const df=el("span","bt-sub iv-diff"); const diff=()=>{ const v=IV.counted[r.key]; if(v==null||v===""){ df.textContent=""; return; } const d=+v-r.shelf; df.textContent=d===0?"no change":(d>0?"+":"")+ivNum(d); df.className="bt-sub iv-diff "+(d===0?"":d>0?"up":"down"); }; diff();
+      a.append(i, df);
+    } else a.append(xBtn("Start tracking",()=>ivAdjust(r,"track")));
+  } else {
+    if(r.tracked){ a.append(xBtn("−",()=>ivAdjust(r,"rem")), xBtn("+",()=>ivAdjust(r,"add"))); a.querySelectorAll("button").forEach((b,i)=>{ b.title=i?"Add stock":"Remove stock"; b.classList.add("iv-pm"); }); }
+    a.append(xBtn(r.tracked?"Adjust…":"Start tracking…",()=>ivAdjust(r,r.tracked?"set":"track")));
+  }
+  row.append(a);
+  return row;
+}
+
+// ----- one item: add / remove / set count / start tracking / make Unlimited -----
+function ivAdjust(r, start){
+  const {box,close}=modal("Adjust: "+r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), 560);
+  const info=el("div","iv-info");
+  const stat=(t,v)=>{ const s=el("div"); s.append(el("span","bt-sub",t), el("b",null,v)); info.append(s); };
+  if(r.kind==="store"){ stat("Store stock", r.tracked?ivNum(r.qty):"Unlimited"); stat("Waiting to ship", String(r.pend||0)); if(r.tracked) stat("On shelf", ivNum(r.shelf)); }
+  else stat(r.kind==="pp"?"Kits on shelf":"On hand", ivNum(r.qty));
+  if(r.sku) stat("SKU", r.sku);
+  box.append(info);
+  const modes=r.tracked?[["add","Add"],["rem","Remove"],["set","Set shelf count"]].concat(r.kind==="store"?[["unl","Make Unlimited"]]:[]):[["track","Start tracking"]];
+  let m=modes.some(x=>x[0]===start)?start:modes[0][0];
+  const seg=el("div","qchips"); box.append(seg);
+  const body=el("div","iv-form"); box.append(body);
+  const msg=el("div","iv-prev"); const go=el("button","btn","Save"); go.type="button"; let keySig="", saveKey="";
+  function draw(){
+    seg.textContent=""; modes.forEach(([k,t])=>{ const b=el("button","qchip"+(m===k?" on":""),t); b.type="button"; b.onclick=()=>{ m=k; draw(); }; seg.append(b); });
+    body.textContent="";
+    if(m==="unl"){ body.append(el("p","hint","Squarespace stops counting this item and customers can order any amount (backorder). Use this for items you order in when they sell; the "+r.qty+" in stock now won't be counted any more.")); msg.textContent="Store stock: "+ivNum(r.qty)+" → Unlimited"; go.textContent="Make Unlimited"; go.disabled=false; return; }
+    const qlab=m==="add"?"How many to add":m==="rem"?"How many to remove":m==="set"||m==="track"?"Counted on the shelf now":"";
+    const qi=el("input","txt"); qi.type="number"; qi.min="0"; qi.step=r.kind==="sup"?"any":"1"; qi.inputMode="decimal"; qi.id="ivQty"; qi.value=m==="add"||m==="rem"?"1":"";
+    const rs=el("select","bt-sel"); rs.id="ivWhy";
+    const list=m==="add"?IV_ADD:m==="rem"?IV_REM:m==="track"?["track"]:["count","found","lost","damaged","other"];
+    list.forEach(k=>{ const o=el("option",null,ivReasonTxt(k)); o.value=k; rs.append(o); });
+    const nt=el("input","txt"); nt.id="ivNote"; nt.placeholder="Note (optional; PO #, who, why)"; nt.maxLength=200;
+    body.append(lblEl(qlab), qi, lblEl("Reason"), rs, lblEl("Note"), nt);
+    if(m==="track" && !r.back) body.append(el("p","hint","Squarespace will count this item from now on and it sells out at 0. Leave it Unlimited if you order it in after each sale."));
+    const prev=()=>{
+      const n=+qi.value; const ok=qi.value!=="" && n>=0 && (r.kind==="sup"||Number.isInteger(n)) && (m==="set"||m==="track"||n>0);
+      go.disabled=!ok; go.textContent="Save";
+      if(!ok){ msg.textContent=qi.value===""?"":"Type a whole number."; return; }
+      if(r.kind!=="store"){ const nv=m==="add"?r.qty+n:m==="rem"?Math.max(0,r.qty-n):n; msg.textContent=(r.kind==="pp"?"Kits":"On hand")+": "+ivNum(r.qty)+" → "+ivNum(nv); return; }
+      if(m==="add"||m==="rem"){ const nv=r.qty+(m==="add"?n:-n); msg.textContent="Store stock: "+ivNum(r.qty)+" → "+ivNum(Math.max(0,nv))+(nv<0?" (can't go below 0)":""); go.disabled=nv<0; return; }
+      const st=Math.max(0,n-(r.pend||0));
+      msg.textContent="Store stock: "+(r.tracked?ivNum(r.qty):"Unlimited")+" → "+st+(r.pend?" ("+n+" on the shelf minus "+r.pend+" waiting to ship)":"");
+    };
+    qi.oninput=prev; qi.onkeydown=e=>{ if(e.key==="Enter" && !go.disabled){ e.preventDefault(); go.click(); } }; prev();
+    setTimeout(()=>{ qi.focus(); qi.select(); },30);
+  }
+  go.onclick=async()=>{
+    let line, reason;
+    if(m==="unl"){ line={op:"unlimited"}; reason="unlimited"; }
+    else { const n=+$("ivQty").value; reason=$("ivWhy").value;
+      if(m==="add") line={op:"inc",qty:n}; else if(m==="rem") line={op:"dec",qty:n};
+      else line={op:"set",qty:r.kind==="store"?Math.max(0,n-(r.pend||0)):n}; }
+    const note=m==="unl"?"":$("ivNote").value.trim();
+    if(reason==="other" && !note){ MC.toast("Add a short note when the reason is Other","bad"); $("ivNote").focus(); return; }
+    Object.assign(line,{kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), before:r.tracked?r.qty:null});
+    const sig=JSON.stringify([reason,note,line]); if(sig!==keySig){ keySig=sig; saveKey=ivKey(); }
+    go.disabled=true; go.textContent="Saving…";
+    try{ const res=await apiJ("/api/x/inv/adjust",{key:saveKey, reason, note, lines:[line]}); ivApplied(res.entries||[]); close(); MC.toast("Saved: "+r.name+" "+ivLastTxt(res.entries&&res.entries[0]).split(" · ")[1],"ok"); }
+    catch(e){ MC.toast(errMsg(e),"bad"); go.disabled=false; go.textContent="Save"; }
+  };
+  draw();
+  const hist=el("div","iv-hist"); hist.append(el("p","hint","Loading history…"));
+  box.append(msg, rowOf(go, cancelBtn(close), xBtn("Full history",()=>{ close(); ivHistory(r); })), hist);
+  apiJ("/api/x/inv/log?n=8&k="+encodeURIComponent(r.vid||r.id||r.sku)).then(x=>{ hist.textContent=""; if(!(x.log||[]).length){ hist.append(el("p","hint","No changes recorded yet.")); return; } hist.append(el("div","bt-sub","Recent changes")); x.log.forEach(e=>hist.append(el("div","bt-sub",ivLastTxt(e)+(e.before!=null&&e.after!=null?" ("+ivNum(e.before)+" → "+ivNum(e.after)+")":"")+(e.note?" · “"+e.note+"”":"")))); }).catch(()=>{ hist.textContent=""; });
+}
+// patch the loaded list (and the station's stock map) without waiting for a reload
+function ivApplied(entries){
+  const d=IV.data; if(!d) return;
+  for(const e of entries){
+    d.last=d.last||{}; d.last[e.vid||e.id]={t:e.t, who:e.who, op:e.op, qty:e.qty, reason:e.reason};
+    if(e.kind==="store"){ const x=(d.inventory||[]).find(i=>i.variantId===e.vid); if(!x) continue;
+      if(e.op==="unlimited"){ x.unlimited=true; x.qty=null; } else { const cur=x.unlimited?0:(x.qty||0); x.unlimited=false; x.qty=e.op==="set"?e.qty:Math.max(0,cur+(e.op==="inc"?e.qty:-e.qty)); }
+      const s=CAT.v[e.vid]; const st=(s&&STK.get(s[0]))||[...STK.values()].find(v=>v.vid===e.vid); if(st){ st.unlimited=x.unlimited; st.qty=x.qty; }
+    } else if(e.kind==="pp"){ d.prepack.counts[e.id]=e.after; if(typeof PP!=="undefined") PP.counts[e.id]=e.after; }
+    else { const s=(d.supplies||[]).find(i=>i.id===e.id); if(s) s.count=e.after; if(typeof SUP!=="undefined" && SUP.items){ const t=SUP.items.find(i=>i.id===e.id); if(t) t.count=e.after; } }
+  }
+  if(BT.view==="inv") renderBoard(); if(typeof renderQueue==="function") renderQueue();
+}
+// ----- Count mode save -----
+async function ivSaveCounts(){
+  const rows=new Map(ivRows().map(r=>[r.key,r]));
+  const lines=[];
+  for(const [k,v] of Object.entries(IV.counted)){ const r=rows.get(k); if(!r||!r.tracked||v==="") continue; const n=+v;
+    if(!(n>=0) || (r.kind!=="sup" && !Number.isInteger(n))){ MC.toast("“"+r.name+"”: type a whole number","bad"); return; }
+    const want=r.kind==="store"?Math.max(0,n-(r.pend||0)):n; if(want===r.qty) continue;
+    lines.push({kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), op:"set", qty:want, before:r.qty, _r:r, _n:n}); }
+  if(!lines.length){ IV.counted={}; MC.toast("All counts match, nothing to change","ok"); renderBoard(); return; }
+  const {box,close}=modal("Save "+lines.length+" count"+(lines.length===1?"":"s"), 640);
+  const l=el("div","iv-hist"); lines.forEach(x=>l.append(el("div",null,x.name+": "+ivNum(x.before)+" → "+ivNum(x.qty)+(x._r.pend?" (counted "+x._n+", "+x._r.pend+" waiting to ship)":""))));
+  const rs=el("select","bt-sel"); ["count","found","lost","damaged","other"].forEach(k=>{ const o=el("option",null,ivReasonTxt(k)); o.value=k; rs.append(o); });
+  const nt=el("input","txt"); nt.placeholder="Note (optional, e.g. year-end count)"; nt.maxLength=200;
+  const go=el("button","btn buy","Save "+lines.length); go.type="button";
+  box.append(l, lblEl("Reason"), rs, lblEl("Note"), nt, rowOf(go, cancelBtn(close)));
+  let done=0, keys=[], fixed=null;
+  go.onclick=async()=>{
+    if(rs.value==="other" && !nt.value.trim()){ MC.toast("Add a short note when the reason is Other","bad"); return; }
+    if(!fixed){ fixed={reason:rs.value, note:nt.value.trim()}; rs.disabled=true; nt.disabled=true; }
+    go.disabled=true; go.textContent="Saving…";
+    try{ for(let i=done;i<lines.length;i+=50){ const part=lines.slice(i,i+50).map(({_r,_n,...x})=>x); const b=i/50; keys[b]=keys[b]||ivKey();
+        const res=await apiJ("/api/x/inv/adjust",{key:keys[b], reason:fixed.reason, note:fixed.note, lines:part}); ivApplied(res.entries||[]); done+=part.length;
+        lines.slice(i,i+50).forEach(x=>delete IV.counted[x._r.key]); }
+      close(); IV.count=false; IV.counted={}; MC.toast("Saved "+done+" count"+(done===1?"":"s"),"ok"); renderBoard();
+    }catch(e){ MC.toast((done?"Saved "+done+", then: ":"")+errMsg(e),"bad"); go.disabled=false; go.textContent="Try again"; renderBoard(); }
+  };
+}
+// ----- history -----
+async function ivHistory(r){
+  const {box,close}=modal(r?"History: "+r.name:"Inventory history", 900);
+  const q=el("input","txt"); q.placeholder="Filter: item, SKU, person, reason"; const list=el("div","iv-hlist"); const dl=xBtn("Download CSV",()=>{});
+  box.append(rowOf(q, dl, cancelBtn(close)), list); list.append(el("p","hint","Loading…"));
+  let log=[];
+  try{ log=(await apiJ("/api/x/inv/log?n=1000"+(r?"&k="+encodeURIComponent(r.vid||r.id||r.sku):""))).log||[]; }catch(e){ list.textContent=""; list.append(el("div","err",errMsg(e))); return; }
+  const nm=e=>e.name||(e.vid&&CAT.v[e.vid]?itemName(CAT.v[e.vid][0])+(itemOpt(CAT.v[e.vid][0])?" · "+itemOpt(CAT.v[e.vid][0]):""):"")||e.sku||e.id||e.vid;
+  const chg=e=>e.op==="inc"?"+"+ivNum(e.qty):e.op==="dec"?"−"+ivNum(e.qty):e.op==="set"?"set to "+ivNum(e.qty):"Unlimited";
+  const shown=()=>{ const f=norm(q.value); return log.filter(e=>!f || norm([nm(e),e.sku,e.who,ivReasonTxt(e.reason),e.note].join(" ")).includes(f)); };
+  const draw=()=>{ list.textContent=""; const L=shown();
+    if(!L.length){ list.append(el("p","hint",log.length?"Nothing matches.":"No changes recorded yet. Changes from this page, Receive, Count, Sell and returns show here from now on.")); return; }
+    const h=el("div","iv-hr iv-h"); ["When","Who","Item","Change","Before → after","Reason","Note"].forEach(x=>h.append(el("div",null,x))); list.append(h);
+    L.slice(0,400).forEach(e=>{ const r2=el("div","iv-hr"); r2.append(el("div",null,new Date(e.t).toLocaleString([], {month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"})), el("div",null,e.who||""), el("div",null,nm(e)), el("b",null,chg(e)),
+      el("div",null,e.before!=null||e.after!=null?(e.before!=null?ivNum(e.before):"?")+" → "+(e.after!=null?ivNum(e.after):e.op==="unlimited"?"Unlimited":"?"):""), el("div",null,ivReasonTxt(e.reason)+(e.src&&e.src!=="inventory"?" ("+e.src+")":"")), el("div","bt-sub",e.note||"")); list.append(r2); });
+  };
+  q.oninput=draw; draw();
+  dl.onclick=()=>ivDownload("inventory-history-"+new Date().toISOString().slice(0,10)+".csv", [["When","Who","Item","SKU","Change","Qty","Before","After","Reason","Source","Note"]].concat(shown().map(e=>[new Date(e.t).toLocaleString(),e.who,nm(e),e.sku||"",e.op,e.qty==null?"":e.qty,e.before==null?"":e.before,e.after==null?"":e.after,ivReasonTxt(e.reason),e.src||"",e.note||""])));
+}
+function ivDownload(name, rows){
+  const csv=rows.map(r=>r.map(x=>{ const s=String(x==null?"":x); return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s; }).join(",")).join("\n");
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"})); a.download=name; document.body.append(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000);
+}
+function ivCsv(){
+  const rows=ivSorted(ivRows().filter(r=>ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
+  ivDownload("inventory-"+new Date().toISOString().slice(0,10)+".csv", [["Item","Option","SKU","Squarespace SKU","Type","Store stock","Waiting to ship","On shelf","Unit cost","Value","Last change"]].concat(rows.map(r=>[r.name,r.opt,r.sku,r.sqSku||"",r.kind==="store"?"Store":r.kind==="pp"?"Kit":"Supply",r.tracked?r.qty:"Unlimited",r.pend||0,r.tracked?r.shelf:"",r.cost==null?"":r.cost,r.cost!=null&&r.tracked?Math.round(r.cost*r.shelf*100)/100:"",ivLastTxt(r.last)])));
+}
+
+// ===== tab wiring: Inventory > All items =====
+const IV_TABS=["tabBatch","tabPickup","tabSell","tabShipped","tabBarcodes","tabBackorders","tabAnalytics","tabExport","tabService","tabPreorders","tabTeam"];
+const _renderBoard20=renderBoard;
+renderBoard=function(){
+  const v=$("batchView"); if(!v) return;
+  const tb=$("tabInv"); if(tb) tb.setAttribute("aria-pressed", String(mode==="batch" && BT.view==="inv"));
+  if(BT.view==="inv"){ IV_TABS.forEach(id=>{ const e=$(id); if(e) e.setAttribute("aria-pressed","false"); }); document.body.classList.remove("tm-on");
+    const ae=document.activeElement, keep=ae&&ae.classList&&ae.classList.contains("iv-cnt")?ae.dataset.k:null, sy=scrollY;
+    v.textContent=""; renderInv(v);
+    if(keep){ const n=v.querySelector('.iv-cnt[data-k="'+keep+'"]'); if(n){ n.focus(); scrollTo(0,sy); } }
+    return; }
+  _renderBoard20();
+};
+const _boardScan20=boardScan;
+boardScan=function(code){
+  if(BT.view!=="inv") return _boardScan20(code);
+  const sku=resolve(code); const rows=ivRows();
+  const r=rows.find(x=>(sku && norm(x.sku)===norm(sku)) || norm(x.sku)===norm(code) || norm(x.sqSku||"")===norm(code));
+  if(!r){ IV.q=String(code).trim(); renderBoard(); beep(false); feedback("bad","No item with that code", code); return; }
+  if(IV.count && r.tracked){ const cur=IV.counted[r.key]; IV.counted[r.key]=String((cur==null||cur===""?0:+cur)+1); IV.q=""; IV.f="all"; IV.flash=r.key; renderBoard();
+    const n=document.querySelector('.iv-cnt[data-k="'+r.key+'"]'); if(n) n.scrollIntoView({block:"center"}); beep(true); feedback("ok",r.name+(r.opt?" · "+r.opt:"")+": counted "+IV.counted[r.key], code); return; }
+  IV.q=r.sku||r.name; IV.flash=r.key; store.set("ivQ",IV.q); renderBoard(); beep(true);
+  feedback("ok",r.name+(r.opt?" · "+r.opt:"")+": "+(r.tracked?"store "+ivNum(r.qty)+(r.pend?", "+r.pend+" waiting":"")+", on shelf "+ivNum(r.shelf):"Unlimited"), code);
+};
+(function(){
+  const before=$("tabStock"); if(!before || $("tabInv")) return;
+  const b=el("button",null,"All items"); b.id="tabInv"; b.type="button"; b.setAttribute("aria-pressed","false"); b.title="Every item in inventory: stock, on shelf, adjust, count, history";
+  b.onclick=()=>{ BT.view="inv"; setMode("batch"); renderBoard(); ivLoad(); feedback("idle", IV.count?"Count mode: scan an item to add 1 to its count.":"Scan an item to find it."); setTimeout(()=>{ const q=$("ivQ"); if(q && !IV.count && innerWidth>700) q.focus(); },60); };
+  before.before(b);
+  IV_TABS.forEach(id=>{ const e=$(id); if(!e) return; const o2=e.onclick; e.onclick=(ev)=>{ if(BT.view==="inv") BT.view="list"; o2&&o2(ev); }; });
+})();
+const _setMode20=setMode;
+setMode=function(m){ if(m!=="batch"){ const e=$("tabInv"); if(e) e.setAttribute("aria-pressed","false"); } return _setMode20(m); };
+// the Stock tab links here too
+if(typeof renderStock==="function"){ const _rs20=renderStock; renderStock=function(){ _rs20.apply(this,arguments); const v=$("stockView"); if(!v || v.querySelector(".iv-link")) return;
+  const c=el("div","card iv-link"); const h=el("div","order-head"); const l=el("div"); l.append(el("div","order-no sm","All items"), el("div","who","Every item with store stock, on-shelf counts and history. Adjust or count from there."));
+  h.append(l, xBtn("Open All items",()=>$("tabInv").click(),"")); c.append(h); v.prepend(c); }; }
+window.addEventListener("beforeunload", e=>{ if(IV.count && Object.keys(IV.counted).length){ e.preventDefault(); e.returnValue=""; } });
+(function(){ const s=document.createElement("style"); s.textContent=
+  ".iv-tiles{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.iv-tile{display:grid;gap:2px;text-align:left;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);min-width:110px;cursor:pointer;font:inherit;color:inherit}"+
+  ".iv-tile b{font-size:20px}.iv-tile span{font-size:12px;color:var(--muted)}.iv-tile.on{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand)}.iv-tile.warn b{color:var(--warn,#b26b00)}.iv-tile.bad b{color:var(--bad)}.iv-tile.static{cursor:default}"+
+  ".iv-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.iv-q{flex:1 1 280px;min-width:0}.iv-chips{margin:8px 0}"+
+  ".iv-t{display:grid;margin-top:6px}.iv-r{display:grid;grid-template-columns:minmax(200px,2.2fr) minmax(110px,1.1fr) 92px 70px 74px 84px minmax(130px,1.2fr) minmax(170px,auto);gap:10px;align-items:center;padding:8px 4px;border-top:1px solid var(--line);font-size:14px}"+
+  ".iv-r.iv-h{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;border-top:0;position:sticky;top:0;background:var(--surface);z-index:1}"+
+  ".iv-it{display:grid;gap:2px;min-width:0}.iv-it b{font-weight:600}.iv-sku{font-size:12px;overflow-wrap:anywhere}.iv-n{text-align:right;font-variant-numeric:tabular-nums}.iv-r.iv-h>div:nth-child(n+3):nth-child(-n+6){text-align:right}"+
+  ".iv-r.out .iv-n b{color:var(--bad)}.iv-r.low .iv-n b{color:var(--warn,#b26b00)}.iv-last{font-size:12px}"+
+  ".iv-act{display:flex;gap:6px;justify-content:flex-end;align-items:center;flex-wrap:wrap}.iv-pm{min-width:38px;font-weight:700}.iv-cnt{width:86px}.iv-diff.up{color:var(--ok)}.iv-diff.down{color:var(--bad)}"+
+  ".iv-save{position:sticky;bottom:calc(var(--dock-h,96px) + 8px);display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:12px;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.12);z-index:3}"+
+  ".iv-info{display:flex;flex-wrap:wrap;gap:16px}.iv-info>div{display:grid}.iv-info b{font-size:18px}.iv-form{display:grid;gap:4px}.iv-prev{font-weight:600;min-height:1.3em}.iv-hist{display:grid;gap:4px;max-height:260px;overflow:auto}"+
+  ".iv-hlist{display:grid;max-height:65vh;overflow:auto}.iv-hr{display:grid;grid-template-columns:110px 90px minmax(160px,1.6fr) 90px 110px 140px minmax(120px,1fr);gap:8px;padding:6px 2px;border-top:1px solid var(--line);font-size:13px}.iv-hr.iv-h{font-size:12px;color:var(--muted);border-top:0}"+
+  "@media (max-width:900px){.iv-r{grid-template-columns:1fr auto auto;gap:4px 10px}.iv-r.iv-h{display:none}.iv-r>.iv-it{grid-column:1/-1}.iv-r>.iv-sku{grid-column:1/-1}"+
+  ".iv-r>.iv-n:empty,.iv-r>.iv-last:empty{display:none}.iv-r>.iv-n::before{content:attr(data-l);display:block;font-size:11px;color:var(--muted);text-align:left}.iv-r>.iv-n{text-align:left}.iv-r>.iv-last,.iv-r>.iv-act{grid-column:1/-1}.iv-act{justify-content:flex-start}"+
+  ".iv-hr{grid-template-columns:1fr 1fr}.iv-hr.iv-h{display:none}.iv-bar>*{flex:1 1 100%}.iv-save .btn{flex:0 0 auto}}";
   document.head.append(s); })();
 
 /* ---------- Phase 15 (proposal): grouped header nav. Sections on row 1, the section's tabs on row 2.
@@ -5579,7 +6017,7 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabTeam"); if(e) e.setAttribute
   const old=document.querySelector("nav.tabs"); if(!old || store.get("nav15")==="0" || $("nav15")) return;
   const SECTIONS=[
     {k:"ship", t:"Ship",      items:[["tabPick"],["tabBatch","F2"],["tabShipped"],["tabBackorders"],["tabPickup"],["tabExport"]]},
-    {k:"inv",  t:"Inventory", items:[["tabStock"],["tabRecv","F4"],["tabBarcodes"],["tabId","F3"]]},
+    {k:"inv",  t:"Inventory", items:[["tabInv"],["tabStock"],["tabRecv","F4"],["tabBarcodes"],["tabId","F3"]]},
     {k:"cust", t:"Customers", items:[["tabService"],["tabPreorders"],["tabSell"]]},
     {k:"rep",  t:"Reports",   items:[["tabAnalytics"]]},
     {k:"team", t:"Team",      items:[["tabTeam"]]},
@@ -5819,6 +6257,535 @@ setMode=function(m){ if(m!=="batch"){ const e=$("tabTeam"); if(e) e.setAttribute
   };
 })();
 
+/* ---------- Phase 21 (Dec 19) ----------
+   1. Kit stock: a kit box (MS-KIT-ULT / MS-KIT-STD, split off a Trickler bundle) is in stock only when a pre-packed
+      kit is on the shelf, or every part is a tracked item with enough on the shelf. Before, the bundle's own
+      Squarespace count (Tricklers) or an empty pre-packed kit made it read "In stock" (order 4240).
+   2. Every Squarespace item is in the station catalog: store variants missing from CAT are added when stock loads,
+      named from Squarespace, so they scan, show and count like the rest.
+   3. Order panel (Pack tab and the Orders side panel): items, then the box and shipping, then order info at the bottom.
+   4. Rates: 3 picks (Cheapest, Best value, Fastest); "Show all N rates" opens the rest. ---------- */
+
+// ----- 2. every store item in the catalog -----
+function catAddAll(list){
+  let n=0;
+  for(const x of list||[]){
+    const vid=x.variantId; if(!vid || CAT.v[vid]) continue;
+    let sku=String(x.sku||"").trim(); if(!sku) sku="SQV-"+vid.slice(0,8).toUpperCase();
+    CAT.v[vid]=[sku,null];
+    if(!CAT.i[sku]){ const d=String(x.descriptor||x.name||sku).trim(); const m=d.match(/^(.*?)\s*[\[(]([^\])]*)[\])]\s*$/);
+      CAT.i[sku]={n:m?m[1]:d, o:m?m[2]:"", old:null, gtin:null, mpn:null, sq:true}; }
+    codeIndex.set(norm(sku), sku); n++;
+  }
+  return n;
+}
+window.catAddAll=catAddAll;
+loadStock=async function(){
+  if(!PIN) return;
+  try{ const r=await apiJ("/api/stock/all"); if(catAddAll(r.inventory||[]) && typeof loadTaught==="function") loadTaught(); STK.clear();
+    for(const x of r.inventory||[]){ const v={qty:x.qty, unlimited:!!x.unlimited, vid:x.variantId, name:x.descriptor||"", sku:x.sku||""}; const a=CAT.v[x.variantId]; if(a){ STK.set(a[0],v); if(a[1]) STK.set(norm(a[1]),v); } if(x.sku) STK.set(norm(x.sku),v); }
+    stkAt=Date.now(); renderQueue(); if(order) renderOrder(); if(typeof BT!=="undefined" && mode==="batch") renderBoard();
+  }catch(e){}
+};
+
+// ----- 1. kit stock -----
+function kitOfRow(r){ const K=window.KIT16||{}; const s=r && r.any && r.any[0]; return s && K[s] ? Object.assign({sku:s}, K[s]) : null; }
+function kitStatus(d, need){
+  need=Math.max(1, need||1);
+  const pp=(d.also||[]).find(s=>typeof ppDef==="function" && ppDef(s)); const have=pp?(PP.counts[pp]||0):0;
+  if(have>=need) return {k:"ready", txt:"Pre-packed kit on the shelf ("+have+")"};
+  const parts=(CAT.k[d.from]||[]).filter(p=>p.sku!=="MS-TRK");
+  const build=need-have, short=[]; // only the kits not already pre-packed have to be built from parts
+  for(const p of parts){ const skus=p.any||[p.sku]; let tot=0, tracked=false, seen=new Set();
+    for(const s of skus){ const st=STK.get(s)||STK.get(norm(s)); if(!st || st.unlimited || seen.has(st)) continue; seen.add(st); tracked=true; tot+=Math.max(0, st.qty||0); }
+    if(!tracked || tot<build*(p.q||1)) short.push(p.label||itemName(skus[0])); }
+  if(parts.length && !short.length) return {k:"ready", txt:(have?have+" pre-packed, build "+build+" more: every part is on the shelf":"No pre-packed kit, but every part is on the shelf: build one")};
+  return {k:"back", txt:"Out of stock: "+(have?"only "+have+" pre-packed kit"+(have===1?"":"s"):"no pre-packed kit on the shelf"), why:short.length?"Parts not counted in stock: "+short.join(", "):""};
+}
+window.kitStatus=kitStatus;
+const _stockKind21=stockKind;
+stockKind=function(sku){ const s=stockOf(sku); if(s && s.pack) return s.qty>0?"ready":"back"; return _stockKind21(sku); };
+function orderStock21(x){
+  if(!STK.size) return null; let any=false, all=true, back=false;
+  let rows; try{ rows=applyPrepacks(buildRows((x.items||[]).map(i=>({sku:i.sku, qty:i.qty, name:i.name})))); }catch(e){ rows=[]; }
+  for(const r of rows){ if(r.np) continue; any=true;
+    if(r.pack) continue;
+    let k; const kd=kitOfRow(r);
+    if(kd) k=kitStatus(kd, r.need).k;
+    else { const ks=(r.any||[]).map(stockKind); k=ks.includes("ready")?"ready":ks.includes("back")?"back":"untracked"; }
+    if(k==="back") back=true; if(k!=="ready") all=false; }
+  if(back) return "back"; if(any&&all) return "ready"; return "untracked";
+}
+orderStock=function(x){ return (typeof boMarked==="function" && boMarked(x)) ? "back" : orderStock21(x); };
+function rowBack21(r){ const kd=kitOfRow(r); return kd ? kitStatus(kd, r.need).k==="back" : (r.any||[]).some(k=>stockKind(k)==="back"); }
+if(typeof boItems==="function") boItems=function(x){
+  let rows=[]; try{ rows=applyPrepacks(buildRows((x.items||[]).map(i=>({sku:i.sku, qty:i.qty, name:i.name})))); }catch(e){}
+  const bk=rows.filter(r=>!r.np && !r.pack && rowBack21(r)); return (bk.length||!boMarked(x)?bk:rows.filter(r=>!r.np)).map(r=>({key:r.any[0]||r.key, name:rowName(r)+(r.need>1?" (× "+r.need+")":"")}));
+};
+if(typeof openBackorder==="function"){ const _ob21=openBackorder; openBackorder=function(){
+  // the dialog ticks rows with any "back" label: answer for kit rows by the kit as a whole
+  const prev=stockKind, m=new Map();
+  (order&&order.rows||[]).forEach(r=>{ const kd=kitOfRow(r); if(kd){ const k=kitStatus(kd, r.need).k; (r.any||[]).forEach(s=>m.set(s,k)); } });
+  stockKind=s=>m.has(s)?m.get(s):prev(s);
+  try{ return _ob21.apply(this,arguments); } finally{ stockKind=prev; }
+}; }
+const _stockBadge21=stockBadge;
+stockBadge=function(skus, row){
+  const kd=kitOfRow({any:skus});
+  if(kd && STK.size){ const need=(row&&row.need) || (order&&order.rows||[]).filter(r=>r.any&&r.any[0]===kd.sku).reduce((a,r)=>a+(r.need||0),0)||1; const s=kitStatus(kd, need); const t=el("span","tag stk "+(s.k==="ready"?"ok":"warn"), s.txt); if(s.why) t.title=s.why; return t; }
+  const s=skus && skus.length && stockOf(skus.find(k=>stockOf(k))); if(s && s.pack && !(s.qty>0)) return el("span","tag warn stk","No pre-packed kit on the shelf");
+  return _stockBadge21(skus);
+};
+
+// ----- 3. order panel: items, box + shipping, order info at the bottom -----
+function oiWrap(){
+  const sv=$("shipView"); if(!sv) return null;
+  let w=$("orderInfo"); if(!w){ w=el("section","oi-wrap"); w.id="orderInfo"; }
+  if(sv.nextElementSibling!==w) sv.after(w);
+  w.hidden=sv.hidden || !order || !!order.example;
+  return w;
+}
+const OI_KEEP=/Customer note|Gift order|International|hold/i; // packing instructions stay with the items
+function oiCard(w){ let c=w.querySelector(".oi-card"); if(!c){ c=el("div","card oi-card"); c.append(el("div","order-no sm","Order info")); w.append(c); } return c; }
+function oiFromOrder(){
+  const ov=$("orderView"), w=oiWrap(); if(!ov || !w) return;
+  w.textContent="";
+  const card=ov.querySelector(".card"); if(!card || !order || order.example){ w.hidden=true; return; }
+  const c=oiCard(w);
+  [...card.children].forEach(x=>{
+    if(x.matches(".order-head,.picks,.boxcall,.bar,.err,.fb,.done-banner")) return;
+    if(x.matches(".note-box") && OI_KEEP.test(x.textContent||"")) return;
+    if(x.matches(".bo-btn,.note-box,.py-box,.row,.hist,.photos,.cn-box,.kv") || x.querySelector("button")) c.append(x);
+  });
+  const pk=card.querySelector(":scope > .picks"); if(pk){ let at=pk; card.querySelectorAll(":scope > .boxcall").forEach(bc=>{ if(at.nextElementSibling!==bc) at.after(bc); at=bc; }); }
+  oiFromShip();
+}
+function oiFromShip(){
+  const w=oiWrap(); if(!w || w.hidden) return;
+  const card=document.querySelector("#shipView .card.ship"); const c=oiCard(w);
+  c.querySelectorAll(".cn-box").forEach(n=>n.remove());
+  let cn=card && card.querySelector(".cn-box");
+  if(!cn && typeof cnBox==="function" && SH && SH.info && SH.info.ship_to && order && !order.example) cn=cnBox(SH.info.ship_to);
+  if(cn) c.insertBefore(cn, c.children[1]||null);
+  w.hidden=c.children.length<2;
+}
+const _renderOrder21=renderOrder;
+renderOrder=function(){ const r=_renderOrder21.apply(this,arguments); try{ oiFromOrder(); }catch(e){ console.error("oi",e); } return r; };
+// ----- 4. rates: three picks -----
+function ratePicks(rates, auto){
+  if(!rates || rates.length<=3) return null;
+  const cheap=rates.slice().sort((a,b)=>a.amount-b.amount)[0];
+  const withDays=rates.filter(r=>r.days>0);
+  const fast=withDays.length?withDays.slice().sort((a,b)=>a.days-b.days||a.amount-b.amount)[0]:null;
+  const out=new Map(), add=(r,t)=>{ if(r) out.set(r, out.has(r)?out.get(r)+" · "+t:t); };
+  add(cheap,"Cheapest"); if(auto) add(auto,"Best value"); add(fast,"Fastest");
+  // fill to 3 different rates: cheapest ones that beat the cheapest rate's days first, then the next cheapest
+  const rest=rates.filter(r=>!out.has(r)).sort((a,b)=>{ const fa=a.days>0&&cheap.days>0&&a.days<cheap.days?0:1, fb=b.days>0&&cheap.days>0&&b.days<cheap.days?0:1; return fa-fb||a.amount-b.amount; });
+  for(const r of rest){ if(out.size>=3) break; out.set(r, r.days>0&&cheap.days>0&&r.days<cheap.days?"Faster":"Also good"); }
+  return out;
+}
+const _renderShip21=renderShip;
+renderShip=function(){
+  _renderShip21.apply(this,arguments);
+  try{
+    oiFromShip();
+    if(!SH || !SH.rates || !SH.rates.length) return;
+    if(SH._rr!==SH.rates){ SH._rr=SH.rates; SH.autoSel=SH.sel; SH.allRates=false; }
+    const ul=document.querySelector("#shipView .rates"); if(!ul) return;
+    const btns=[...ul.querySelectorAll(":scope > .rate")]; if(btns.length!==SH.rates.length) return;
+    const picks=ratePicks(SH.rates, SH.rates.find(r=>r.rate_id===SH.autoSel)); if(!picks) return;
+    btns.forEach((b,i)=>{ const r=SH.rates[i]; const lab=picks.get(r); const on=r.rate_id===SH.sel;
+      if(lab){ const t=el("span","rp-tag",lab); b.firstChild && b.firstChild.prepend(t); b.classList.add("rp-pick"); }
+      if(!lab && !on && !SH.allRates) b.hidden=true; });
+    const more=SH.rates.length-[...picks.keys()].length;
+    const tg=el("button","btn ghost sm rp-more", SH.allRates?"Show 3 picks":"Show all "+SH.rates.length+" rates ▾ ("+more+" more)"); tg.type="button";
+    tg.onclick=()=>{ SH.allRates=!SH.allRates; renderShip(); }; ul.after(tg);
+  }catch(e){ console.error("rates21",e); }
+};
+// keep the info section next to the ship section when the panel opens or closes, and hidden outside Pack
+if(typeof openDrawer==="function"){ const _od21=openDrawer; openDrawer=function(){ const r=_od21.apply(this,arguments); oiWrap(); return r; }; }
+if(typeof closeDrawer==="function"){ const _cd21=closeDrawer; closeDrawer=function(){ const r=_cd21.apply(this,arguments); oiWrap(); return r; }; }
+{ const _sm21=setMode; setMode=function(){ const r=_sm21.apply(this,arguments); oiWrap(); return r; }; }
+(function(){ const s=document.createElement("style"); s.textContent=
+  ".oi-wrap[hidden]{display:none!important}.oi-wrap{display:block;margin-top:14px}.oi-card{display:grid;gap:8px}.oi-card>.order-no{margin-bottom:2px}.oi-card .py-box{margin-top:0}"+
+  ".rp-tag{display:inline-block;font:700 11px/1 var(--f-ui,inherit);text-transform:uppercase;letter-spacing:.04em;color:var(--brand);background:color-mix(in srgb,var(--brand) 12%,transparent);border-radius:6px;padding:3px 6px;margin-right:8px;vertical-align:2px}"+
+  ".rp-more{margin-top:8px;width:100%}.rate[hidden]{display:none!important}";
+  document.head.append(s); })();
+
+/* ---------- Phase 22 (Dec 19): Profit & loss ----------
+   Analytics gets three views: Profit & loss (new, Admins), Shipping (the old view) and Calculator.
+   P&L is built from Squarespace orders (the station keeps its own copy, KV sal:m:*), on an ORDER basis:
+   everything that belongs to the orders placed in the range counts in that range, even when it happens later:
+     - product sales, discounts, shipping charged, refunds (sales tax shown apart, not income)
+     - international shipping invoices ("International Shipping - Order #NNNN") are matched to their order
+     - card fees are the real Squarespace Payments fees (Transactions API), estimated only when missing
+     - product cost from Product costs (KV costs); canceled / fully refunded orders count no product cost
+     - postage + packaging of every label bought for the order; return labels charged to their order
+   Labels for no website order (Venmo/manual orders, warranty and reships, other) are added on their label date.
+   Overhead (monthly / yearly / one-off costs) comes off last, spread by days over the range. */
+const PL={cogs:store.get("plCogs")||"sold", btab:"list", bq:"", range:store.get("plRange")||"month", cf:store.get("plFrom")||"", ct:store.get("plTo")||"", data:null, key:"", loading:false, err:"", stepping:false, tab:"stmt", sort:"profit"};
+AN.view=store.get("anView")||"pl";
+const plOK=()=>!!(ME.owner || ME.role==="admin");
+function plRange(){ const t=new Date(), y=t.getFullYear();
+  if(PL.range==="custom" && PL.cf && PL.ct) return PL.cf<=PL.ct?[PL.cf,PL.ct]:[PL.ct,PL.cf];
+  if(PL.range==="lastyear") return [(y-1)+"-01-01",(y-1)+"-12-31"];
+  if(PL.range==="lastq"){ const q=Math.floor(t.getMonth()/3); const a=new Date(y,(q-1)*3,1), b=new Date(y,q*3,0); return [anYmd(a),anYmd(b)]; }
+  return anRange(PL.range==="custom"?"month":PL.range); }
+const plR2=x=>Math.round((+x||0)*100)/100;
+const sgn=v=>(v<-0.004?"−":"")+money2(Math.abs(v));
+async function plLoad(force){
+  const [f,t]=plRange(); const key=f+"|"+t; if(!force && PL.key===key && PL.data) return;
+  PL.loading=true; PL.err=""; if(BT.view==="analytics") renderBoard();
+  try{ PL.data=await apiJ("/api/x/pl?from="+f+"&to="+t); PL.key=key; }catch(e){ PL.err=errMsg(e); }
+  PL.loading=false; if(BT.view==="analytics") renderBoard();
+  const s=PL.data&&PL.data.state; if((!s || !s.orders.done || !s.tx.done) && !PL.stepping && !PL.err) plCatchUp();
+}
+async function plCatchUp(){
+  PL.stepping=true;
+  for(let i=0;i<120 && BT.view==="analytics" && AN.view!=="ship";i++){
+    try{ const r=await apiJ("/api/x/pl/step"); if(r.error){ PL.err=r.error; break; }
+      const done=r.orders.done && (r.tx.done || r.tx.err);
+      if(i%4===3 || done){ PL.key=""; await plLoad(true); }
+      if(done) break; }catch(e){ PL.err=errMsg(e); break; }
+  }
+  PL.stepping=false; if(BT.view==="analytics") renderBoard();
+}
+// overhead spread over the range by days. it.by = real monthly amounts (from QuickBooks): used for those months,
+// it.amt for months after the last one (before the first one the cost didn't exist yet). The current month's real
+// amount is "so far", so it's spread over the days gone by, not the whole month.
+function plOpex(items, f, t){
+  const out={total:0, below:0, rows:[], byM:{}}; const F=new Date(f+"T12:00:00"), T=new Date(t+"T12:00:00");
+  const now=new Date(); const curM=anYmd(now).slice(0,7);
+  for(const it of items||[]){ let sum=0; const bk=it.by?Object.keys(it.by).sort():[];
+    if(it.per==="once"){ if(it.date && it.date>=f && it.date<=t){ sum=it.amt; const mk=it.date.slice(0,7); if(!it.below) out.byM[mk]=(out.byM[mk]||0)+it.amt; } }
+    else { for(let d=new Date(F.getFullYear(),F.getMonth(),1,12); d<=T; d=new Date(d.getFullYear(),d.getMonth()+1,1,12)){
+        const mk=anYmd(d).slice(0,7); if((it.from && mk<it.from) || (it.to && mk>it.to)) continue;
+        const dim=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();
+        const a=Math.max(F, new Date(d.getFullYear(),d.getMonth(),1,12)), b=Math.min(T, new Date(d.getFullYear(),d.getMonth(),dim,12));
+        const days=Math.round((b-a)/86400000)+1; if(days<=0) continue;
+        let mon, base=dim;
+        if(bk.length && it.by[mk]!=null){ mon=it.by[mk]; if(mk===curM) base=Math.max(1, now.getDate()); }
+        else if(bk.length && mk<bk[0]) mon=0;
+        else mon=it.per==="year"?it.amt/12:it.amt;
+        const v=mon*Math.min(1, days/base); if(!v) continue; sum+=v; if(!it.below) out.byM[mk]=(out.byM[mk]||0)+v; } }
+    if(sum){ out.rows.push({name:it.name, cat:it.cat||"", per:it.per, amt:it.amt, v:sum, below:!!it.below, src:it.src||""}); if(it.below) out.below+=sum; else out.total+=sum; } }
+  return out;
+}
+function plCompute(D){
+  const fee=(PF.costs&&PF.costs.fee)||{pct:2.9, fixed:.3}; const ven=(D.opex&&D.opex.venmo)||{pct:0,fixed:0};
+  const est=(tot,F)=>tot>0?tot*(F.pct||0)/100+(F.fixed||0):0;
+  const byN={}; const rows=[]; const prods={}; const missing=new Map();
+  const S={resv:0, feeActAmt:0, feeActPaid:0, feeActN:0, feeEstN:0, retPost:0, otherPost:0, otherN:0, orphInv:0};
+  const addProd=(sku,nm,q,rev,c,off)=>{ const k=(sku&&resolve(sku))||sku||nm||"?"; const P=prods[k]||(prods[k]={sku:k, nm:sku?skuName(sku,nm):nm, units:0, rev:0, cost:0, known:true}); P.units+=q; P.rev+=rev; if(off) return; if(c==null) P.known=false; else P.cost+=c*q; };
+  const blank=(o)=>Object.assign({prod:0, disc:0, ship:0, svc:0, feeLine:0, ref:0, invShip:0, tax:0, cogs:0, known:true, fee:0, feeAct:false, post:0, pkg:0, labs:0, ret:0, invs:[], kind:"web"}, o);
+  for(const r of D.orders||[]){
+    const fullRef=r.ref>0 && r.ref>=r.tot-0.01; const off=r.st==="canceled"||fullRef;
+    const o=blank({n:r.n, d:r.d, nm:r.nm, em:r.em, cc:r.cc, intl:!!(r.cc && r.cc!=="US"), st:r.st, disc:r.disc, ship:r.ship, codes:r.codes||[], resv:r.tot<=0 && r.sub<=0, off});
+    if(o.resv) S.resv++;
+    for(const [sku,q,pr,t,nm] of r.L||[]){
+      if(t==="SERV"){ if(/fee|surcharge|processing/i.test(nm||"")) o.feeLine+=pr*q; else { o.svc+=pr*q; addProd("",nm||"Invoice item",q,pr*q,null,true); } continue; }
+      o.prod+=pr*q; if(pr<=0 && o.resv) continue;
+      const c=sku?pfCost(sku):null; const noCost=t==="GIFT"||t==="DIGI";
+      addProd(sku,nm,q,pr*q,noCost?0:c,off);
+      if(off || noCost) continue;
+      if(c==null){ o.known=false; const k=sku||nm; missing.set(k,(missing.get(k)||0)+q); } else o.cogs+=c*q;
+    }
+    o.ref=fullRef?Math.max(0,r.ref-r.tax):r.ref; o.tax=fullRef?0:r.tax;
+    const t=D.tx&&D.tx[r.id]; if(t){ o.fee=t[1]; o.feeAct=true; S.feeActAmt+=t[1]; S.feeActPaid+=t[0]; S.feeActN++; } else if(r.tot>0){ o.fee=est(r.tot,fee); S.feeEstN++; }
+    byN[r.n]=o; rows.push(o);
+  }
+  for(const r of D.inv||[]){ const o=byN[r.intl]; const t=D.tx&&D.tx[r.id]; const f=t?t[1]:est(r.tot,fee); if(t){ S.feeActAmt+=t[1]; S.feeActPaid+=t[0]; S.feeActN++; } else if(r.tot>0) S.feeEstN++;
+    const amt=r.sub-r.ref;
+    if(o){ o.invShip+=amt; o.fee+=f; o.invs.push(r.n); }
+    else { S.orphInv++; rows.push(blank({n:r.n, d:r.d, nm:r.nm, cc:r.cc, intl:true, kind:"inv", invShip:amt, fee:f, note:"Shipping invoice for #"+r.intl+" (order not found)"})); } }
+  // labels
+  const ships=D.ships||{}; const side={};
+  for(const x of D.labels||[]){ if(x.v) continue; const cost=(x.c||0)+(x.ins||0); const sh=ships[x.sid]; const n=sh?String(sh.n||""):""; const o=n?byN[n]:null;
+    if(o){ if(x.ret){ o.ret+=cost; } else { o.post+=cost; o.pkg+=x.pk||0; o.labs++; } continue; }
+    if(x.ret){ S.retPost+=cost; continue; }
+    if(!sh || !n){ S.otherPost+=cost+(x.pk||0); S.otherN++; continue; }
+    const kind=/^[RW]/i.test(n)?"wty":(sh.a||0)>0?"off":"free";
+    let g=side[n]; if(!g){ g=side[n]=blank({n, d:x.d, nm:sh.nm, cc:sh.cc, intl:!!(sh.cc&&sh.cc!=="US"), kind, sids:new Set()}); rows.push(g); }
+    if(x.d<g.d) g.d=x.d; g.post+=cost; g.pkg+=x.pk||0; g.labs++;
+    if(!g.sids.has(x.sid)){ g.sids.add(x.sid);
+      for(const [sku,q,pr] of sh.it||[]){ const c=pfCost(sku); if(c==null){ g.known=false; if(kind==="off"){ missing.set(sku,(missing.get(sku)||0)+q); } } else g.cogs+=c*q; if(kind==="off") addProd(sku,"",q,(pr||0)*q,c,false); }
+      if(kind==="off"){ g.prod+=Math.max(0,(sh.a||0)-(sh.p||0)-(sh.tx||0)); g.ship+=sh.p||0; g.tax+=sh.tx||0; } } }
+  for(const g of Object.values(side)) if(g.kind==="off") g.fee=est(g.prod+g.ship+g.tax, ven);
+  // totals
+  const T={prod:0, disc:0, ship:0, invShip:0, svc:0, feeLine:0, ref:0, tax:0, cogs:0, fee:0, post:0, pkg:0, ret:0, offProd:0, offShip:0, wtyCost:0, wtyPost:0, freePost:0, n:0, offN:0, wtyN:0,
+    domShip:0, domPost:0, domN:0, intlCharged:0, intlPost:0, intlN:0, intlUninv:0};
+  const months={};
+  for(const o of rows){
+    o.rev=o.prod-o.disc+o.ship+o.invShip+o.svc+o.feeLine-o.ref;
+    o.profit=o.rev-o.cogs-o.fee-o.post-o.pkg-o.ret;
+    if(o.kind==="web"||o.kind==="inv"){ T.prod+=o.prod; T.disc+=o.disc; T.ship+=o.ship; T.invShip+=o.invShip; T.svc+=o.svc; T.feeLine+=o.feeLine; T.ref+=o.ref; if(!o.resv) T.n++; }
+    else if(o.kind==="off"){ T.offProd+=o.prod; T.offShip+=o.ship; T.offN++; }
+    else if(o.kind==="wty"){ T.wtyCost+=o.cogs; T.wtyPost+=o.post+o.pkg; T.wtyN++; }
+    else T.freePost+=o.post+o.pkg;
+    T.tax+=o.tax; T.fee+=o.fee; T.ret+=o.ret;
+    if(o.kind!=="wty"){ T.cogs+=o.cogs; }
+    if(o.kind==="web"||o.kind==="off"){ T.post+=o.post; T.pkg+=o.pkg; }
+    if(o.kind==="inv"){ T.post+=o.post; T.pkg+=o.pkg; }
+    if(o.kind==="web"||o.kind==="off"||o.kind==="inv"){ if(o.intl){ T.intlCharged+=o.invShip+o.ship; T.intlPost+=o.post; T.intlN++; if(!o.invShip && o.labs && o.kind==="web") T.intlUninv++; } else if(o.labs||o.ship){ T.domShip+=o.ship; T.domPost+=o.post; T.domN++; } }
+    const mk=String(o.d).slice(0,7); const M=months[mk]||(months[mk]={m:mk, n:0, rev:0, cogs:0, fee:0, post:0, other:0, profit:0}); if(o.kind!=="wty"&&o.kind!=="free"&&!o.resv) M.n++;
+    M.rev+=o.rev; M.cogs+=o.cogs; M.fee+=o.fee; M.post+=o.post+o.pkg+o.ret; M.profit+=o.profit;
+  }
+  // labels with no order at all
+  T.other=S.otherPost+S.retPost;
+  const om=String(D.to||"").slice(0,7); if(T.other && months[om]){ months[om].post+=T.other; months[om].profit-=T.other; }
+  T.netSales=T.prod-T.disc-T.ref+T.ship+T.invShip+T.svc+T.feeLine+T.offProd+T.offShip;
+  // dealer invoices dated in the range
+  const B={stock:0, parts:0, packaging:0, other:0, open:0, n:0, noUsd:0, rows:[], byV:{}};
+  for(const x of ((D.buys||{}).items||[])){ if(!x.d || x.d<D.from || x.d>D.to) continue; B.rows.push(x); if(x.s==="refunded"||x.s==="proforma") continue;
+    const u=x.u!=null?x.u:(x.c==="USD"?x.a:null); if(u==null){ B.noUsd++; continue; } B.n++; B[x.k]=(B[x.k]||0)+u; if(x.s==="open") B.open+=u;
+    const V=B.byV[x.v]||(B.byV[x.v]={v:x.v, n:0, u:0, open:0}); V.n++; V.u+=u; if(x.s==="open") V.open+=u; }
+  T.buys=B;
+  if(PL.cogs==="inv"){ T.cogsSold=T.cogs; T.pkgSold=T.pkg; T.cogs=B.stock+B.parts; T.pkg=B.packaging; }
+  const OX=plOpex((D.opex||{}).items, D.from, D.to); if(B.other){ OX.rows.push({name:"Equipment & other (dealer invoices)", per:"once", amt:B.other, v:B.other, below:false, src:"invoices"}); OX.total+=B.other; } T.opex=OX.total;
+  T.gross=T.netSales-T.cogs;
+  T.selling=T.fee+T.post+T.pkg+T.ret+T.wtyCost+T.wtyPost+T.freePost+T.other;
+  T.contrib=T.gross-T.selling; T.below=OX.below; T.net=T.contrib-T.opex;
+  for(const [mk,v] of Object.entries(OX.byM)){ const M=months[mk]||(months[mk]={m:mk, n:0, rev:0, cogs:0, fee:0, post:0, other:0, profit:0}); M.other+=v; M.profit-=v; }
+  S.effPct=S.feeActPaid>0?S.feeActAmt/S.feeActPaid*100:null;
+  return {rows, T, S, OX, prods:Object.values(prods), months:Object.values(months).sort((a,b)=>a.m<b.m?-1:1), missing:[...missing.entries()].sort((a,b)=>b[1]-a[1])};
+}
+const pcOf=(p,r)=>r?(Math.round(p/r*1000)/10)+"%":"–";
+function plViewBar(){
+  const w=el("div","g-subs pl-views");
+  const vs=[["pl","Profit & loss"],["ship","Shipping"],["calc","Profit calculator"]].filter(([k])=>k!=="pl"||plOK());
+  if(!plOK() && AN.view==="pl") AN.view="ship";
+  vs.forEach(([k,t])=>{ const b=el("button","btn sm "+(AN.view===k?"":"ghost"),t); b.type="button"; b.onclick=()=>{ AN.view=k; store.set("anView",k); renderBoard(); }; w.append(b); });
+  return w;
+}
+function plStmt(R, D){
+  const T=R.T; const t=el("div","pl-st");
+  const line=(k,v,o)=>{ o=o||{}; const r=el("div","pl-ln"+(o.tot?" tot":"")+(o.sub?" sub":"")+(o.head?" head":"")); r.append(el("span",null,k), el("span",o.neg&&v>0?"neg":(o.tot&&v<0?"neg":null), o.head?"":(o.minus&&v?"−"+money2(v):sgn(v)))); if(o.hint) r.title=o.hint; if(o.pct!=null) r.append(el("span","bt-sub",o.pct)); else r.append(el("span")); t.append(r); };
+  const pc=v=>T.netSales?pcOf(v,T.netSales):"";
+  line("Income",0,{head:true});
+  line("Product sales",T.prod,{sub:true, hint:"Website order lines at the price paid, before discounts"});
+  if(T.disc) line("Discounts",T.disc,{sub:true, minus:true});
+  if(T.ref) line("Refunds",T.ref,{sub:true, minus:true, hint:"Refunded amounts (without tax on full refunds)"});
+  line("Shipping charged at checkout",T.ship,{sub:true});
+  line("International shipping invoices",T.invShip,{sub:true, hint:"Shipping-only invoices matched to their order"});
+  if(T.svc) line("Other invoice sales",T.svc,{sub:true, hint:"Invoice lines with no SKU, e.g. dealer brass"});
+  if(T.feeLine) line("Card fees charged on invoices",T.feeLine,{sub:true});
+  if(T.offProd||T.offShip) line("Off-site sales (manual ShipStation orders)",T.offProd+T.offShip,{sub:true, hint:"Venmo / phone sales entered as manual orders, counted when the label is bought"});
+  line("Net sales",T.netSales,{tot:true, pct:"100%"});
+  line("Cost of goods",0,{head:true});
+  if(PL.cogs==="inv"){ line("Stock bought (dealer invoices)",T.buys.stock,{sub:true, minus:true, pct:pc(T.buys.stock)}); line("Parts for your products (invoices)",T.buys.parts,{sub:true, minus:true, pct:pc(T.buys.parts)}); }
+  else line("Product cost (what sold, at landed cost)",T.cogs,{sub:true, minus:true, pct:pc(T.cogs)});
+  line("Gross profit",T.gross,{tot:true, pct:pc(T.gross)});
+  line("Selling costs",0,{head:true});
+  line("Card processing fees",T.fee,{sub:true, minus:true, pct:pc(T.fee), hint:R.S.feeActN+" orders with real fees, "+R.S.feeEstN+" estimated"});
+  line("Postage (domestic + international)",T.post,{sub:true, minus:true, pct:pc(T.post)});
+  if(T.pkg) line(PL.cogs==="inv"?"Packaging (invoices)":"Packaging",T.pkg,{sub:true, minus:true});
+  if(T.ret) line("Return labels",T.ret,{sub:true, minus:true});
+  if(T.wtyN) line("Warranty & reships ("+T.wtyN+"): parts + labels",T.wtyCost+T.wtyPost,{sub:true, minus:true});
+  if(T.freePost) line("$0 orders shipped (labels)",T.freePost,{sub:true, minus:true});
+  if(T.other) line("Other labels (no order found)",T.other,{sub:true, minus:true});
+  line("Profit before overhead",T.contrib,{tot:true, pct:pc(T.contrib)});
+  line("Overhead",0,{head:true});
+  if(!R.OX.rows.filter(x=>!x.below).length) line("Nothing entered yet (Overhead tab)",0,{sub:true});
+  const oxName=x=>x.name+(x.src?" ("+x.src+")":x.per==="once"?"":" ("+money2(x.amt)+"/"+(x.per==="year"?"yr":"mo")+")");
+  R.OX.rows.filter(x=>!x.below).forEach(x=>line(oxName(x),x.v,{sub:true, minus:true, pct:pc(x.v)}));
+  line("Net profit",T.net,{tot:true, pct:pc(T.net)});
+  if(R.OX.below){ line("Kept apart",0,{head:true}); R.OX.rows.filter(x=>x.below).forEach(x=>line(oxName(x),x.v,{sub:true, minus:true, pct:pc(x.v)})); line("Net profit after these",T.net-R.OX.below,{tot:true, pct:pc(T.net-R.OX.below)}); }
+  const B=T.buys; const bm=el("p","hint"); bm.textContent=PL.cogs==="inv"
+    ? "Product cost here = dealer invoices dated in this range (what you bought, sold or not). Product cost of what actually sold, at landed cost: "+money2(T.cogsSold)+"."+(B.noUsd?" "+B.noUsd+" invoice(s) in euros/złoty have no USD amount yet (Purchases tab).":"")
+    : "Dealer invoices in this range: "+money2(B.stock)+" stock, "+money2(B.parts)+" parts, "+money2(B.packaging)+" packaging"+(B.open?" ("+money2(B.open)+" not marked paid)":"")+". That's what you bought; product cost above is what sold.";
+  const memo=el("p","hint"); memo.textContent="Sales tax collected "+money2(T.tax)+" is not income (you owe it to the state). Product purchases from suppliers aren't an expense here: the cost of what sold is (Product cost).";
+  return [t, bm, memo];
+}
+function plTable(cols, cls){ const t=el("div","bt-table pl-t "+(cls||"")); const h=el("div","bt-row bt-h"); cols.forEach(s=>h.append(el("span",null,s))); t.append(h); return t; }
+function plRowEl(t, cells){ const r=el("div","bt-row"); r.style.cursor="default"; cells.forEach(c=>r.append(typeof c==="string"?el("span",null,c):c)); t.append(r); return r; }
+const KIND={web:"", inv:"invoice", off:"off-site", wty:"warranty/reship", free:"$0 order"};
+function plCsv(R){ const q=v=>{ const s=String(v==null?"":v); return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s; };
+  const rows=[["order","type","date","customer","country","products","discounts","shipping_charged","intl_shipping_invoice","other_invoice","refunds","net_sales","product_cost","costs_complete","card_fees","fees_actual","postage","packaging","return_labels","profit","sales_tax"]]
+    .concat(R.rows.map(o=>[o.n,KIND[o.kind]||"web",o.d,o.nm,o.cc,plR2(o.prod),plR2(o.disc),plR2(o.ship),plR2(o.invShip),plR2(o.svc+o.feeLine),plR2(o.ref),plR2(o.rev),plR2(o.cogs),o.known?"yes":"no",plR2(o.fee),o.feeAct?"yes":"estimated",plR2(o.post),plR2(o.pkg),plR2(o.ret),plR2(o.profit),plR2(o.tax)]));
+  const a=el("a"); a.href=URL.createObjectURL(new Blob([rows.map(r=>r.map(q).join(",")).join("\n")],{type:"text/csv"})); a.download="profit-loss-"+PL.key.replace("|","-to-")+".csv"; document.body.append(a); a.click(); a.remove(); }
+function renderPL(v){
+  const c=el("div","card");
+  const head=el("div","order-head"); const hl=el("div");
+  hl.append(el("div","order-no","Profit & loss"), el("div","who","From Squarespace orders placed in this range: sales, international shipping invoices, real card fees, product cost, postage and packaging, then overhead."));
+  head.append(hl, rowOf(xBtn("Product costs…",openCosts), xBtn("Export CSV",()=>PL.data&&plCsv(plCompute(PL.data))), xBtn("Refresh",()=>{ PL.key=""; plLoad(true); }))); c.append(head);
+  const chips=el("div","qchips"); [["month","This month"],["last","Last month"],["30","30 days"],["90","90 days"],["lastq","Last quarter"],["ytd","This year"],["lastyear","Last year"],["custom","Custom"]].forEach(([k,t])=>{ const b=el("button","qchip"+(PL.range===k?" on":""),t); b.type="button"; b.onclick=()=>{ PL.range=k; store.set("plRange",k); PL.data=null; plLoad(); renderBoard(); }; chips.append(b); });
+  c.append(chips);
+  if(PL.range==="custom"){ const [f0,t0]=plRange(); const fi=xIn(PL.cf||f0,"","150px"), ti=xIn(PL.ct||t0,"","150px"); fi.type=ti.type="date";
+    c.append(rowOf(el("span",null,"From"), fi, el("span",null,"to"), ti, xBtn("Show",()=>{ PL.cf=fi.value; PL.ct=ti.value; store.set("plFrom",PL.cf); store.set("plTo",PL.ct); PL.data=null; plLoad(); renderBoard(); }))); }
+  if(PL.err) c.append(el("div","err",PL.err));
+  const D=PL.data; const st=D&&D.state;
+  if(!D){ c.append(el("p","hint",PL.loading?"Loading…":"No data yet.")); v.append(c); if(!PL.loading && !PL.err) plLoad(); return; }
+  if(!PF.costs){ pfLoad(); }
+  if(!st || !st.orders.done) c.append(el("div","note-box","Copying your Squarespace order history ("+((st&&st.orders.n)||0)+" orders so far). Numbers fill in as it goes; this happens once."));
+  else if(!st.tx.done && !st.tx.err) c.append(el("div","note-box","Reading card fees from Squarespace Payments ("+(st.tx.n||0)+" payments so far). Until then fees are estimated."));
+  if(st && st.tx.err==="no_permission") c.append(el("div","note-box","The Squarespace API key can't read Transactions, so card fees are estimated at "+(((PF.costs||{}).fee||{}).pct||2.9)+"% + "+money2(((PF.costs||{}).fee||{}).fixed||.3)+". To use real fees, give the key Transactions (read) permission in Squarespace > Settings > Developer API keys."));
+  if(D.ana && (!D.ana.ldone || !D.ana.sdone)) c.append(el("div","note-box","Label history is still being collected (Shipping view), so postage may be low."));
+  const R=plCompute(D); const T=R.T; const [f,t]=plRange();
+  if(R.missing.length) c.append(el("div","note-box",R.missing.length+" product"+(R.missing.length===1?" has":"s have")+" no cost set, so profit is overstated: "+R.missing.slice(0,6).map(([s])=>skuName(s)).join(", ")+(R.missing.length>6?"…":"")+". Set them in Product costs."));
+  if(T.intlUninv) c.append(el("div","note-box",T.intlUninv+" international order"+(T.intlUninv===1?" has":"s have")+" a label but no paid shipping invoice yet."));
+  const tiles=el("div","eod-tiles");
+  tiles.append(anTile("Net sales", money2(T.netSales), T.n+" orders"+(T.offN?" + "+T.offN+" off-site":"")),
+    anTile("Gross profit", sgn(T.gross), pcOf(T.gross,T.netSales)+" after product cost", T.gross<0?"bad":""),
+    anTile("Selling costs", money2(T.selling), "fees, postage, packaging, warranty"),
+    anTile("Before overhead", sgn(T.contrib), pcOf(T.contrib,T.netSales)+" margin", T.contrib<0?"bad":""),
+    anTile("Overhead", money2(T.opex), R.OX.rows.length?R.OX.rows.length+" costs":"none entered"),
+    anTile("Net profit", sgn(T.net), pcOf(T.net,T.netSales)+" margin · "+f.slice(5).replace("-","/")+"–"+t.slice(5).replace("-","/"), T.net<0?"bad":""));
+  c.append(tiles);
+  const subs=el("div","g-subs"); [["stmt","Statement"],["orders","Orders"],["products","Products"],["months","Months"],["ship","Shipping result"],["buys","Dealer invoices"],["opex","Overhead"]].forEach(([k,t2])=>{ const b=el("button","btn sm "+(PL.tab===k?"":"ghost"),t2); b.type="button"; b.onclick=()=>{ PL.tab=k; renderBoard(); }; subs.append(b); }); c.append(subs);
+  if(PL.tab==="stmt"){ const sel=el("select","bt-sel sm"); [["sold","Product cost: what sold, at landed cost"],["inv","Product cost: dealer invoices in this range"]].forEach(([k,t2])=>{ const o=el("option",null,t2); o.value=k; if(PL.cogs===k) o.selected=true; sel.append(o); }); sel.onchange=()=>{ PL.cogs=sel.value; store.set("plCogs",PL.cogs); renderBoard(); }; c.append(rowOf(sel)); c.append(...plStmt(R, D)); if(R.S.effPct!=null) c.append(el("p","hint","Real card fees averaged "+(Math.round(R.S.effPct*100)/100)+"% of what was paid ("+R.S.feeActN+" payments).")); }
+  else if(PL.tab==="orders"){
+    const srt={profit:(a,b)=>a.profit-b.profit, rev:(a,b)=>b.rev-a.rev, date:(a,b)=>a.d<b.d?1:-1};
+    const sel=el("select","bt-sel sm"); [["profit","Lowest profit first"],["rev","Biggest sale first"],["date","Newest first"]].forEach(([k,t2])=>{ const op=el("option",null,t2); op.value=k; if(PL.sort===k) op.selected=true; sel.append(op); }); sel.onchange=()=>{ PL.sort=sel.value; renderBoard(); };
+    const showResv=false; const list=R.rows.filter(o=>!(o.resv && !o.labs)).sort(srt[PL.sort]||srt.profit);
+    c.append(rowOf(sel, el("span","bt-sub",list.length+" orders · "+R.S.resv+" $0 reservations left out")));
+    const tb=plTable(["Order","Customer","Net sales","Product cost","Card fee","Postage + pkg","Profit","Margin"],"pl-o");
+    list.slice(0,400).forEach(o=>{ const sub=[KIND[o.kind], o.intl?"intl "+(o.cc||""):"", o.invShip?"ship inv "+money2(o.invShip):"", o.off?"refunded":"", o.ref&&!o.off?"refund "+money2(o.ref):"", o.note||""].filter(Boolean).join(" · ");
+      const nm=el("span"); nm.append(el("span",null,o.nm||""), sub?el("div","bt-sub",sub):"");
+      plRowEl(tb,[el("b",null,(/^\d/.test(o.n)?"#":"")+o.n), nm, money2(o.rev), money2(o.cogs)+(o.known?"":" ?"), money2(o.fee)+(o.feeAct||!o.fee?"":" est"), money2(o.post+o.pkg+o.ret), el("b",o.profit<0?"neg":"pos",sgn(o.profit)), el("span","bt-sub",pcOf(o.profit,o.rev))]); });
+    c.append(tb, el("p","hint","\"?\" = an item has no cost set. \"est\" = card fee estimated. Showing up to 400; Export CSV has all."));
+  }
+  else if(PL.tab==="products"){
+    const tb=plTable(["Product","Units","Sales","Product cost","Gross profit","Margin"],"pl-p");
+    R.prods.sort((a,b)=>b.rev-a.rev).forEach(p=>{ const g=p.rev-p.cost; const nm=el("span"); nm.append(el("span",null,p.nm||p.sku), el("div","mono bt-sub",p.sku)); plRowEl(tb,[nm, String(p.units), money2(p.rev), p.known?money2(p.cost):"not set", el("b",g<0?"neg":"pos",p.known?sgn(g):"–"), el("span","bt-sub",p.known?pcOf(g,p.rev):"–")]); });
+    c.append(el("p","hint","Line sales before order discounts, shipping and fees. Refunded orders count their sales but no cost."), tb);
+  }
+  else if(PL.tab==="months"){
+    const tb=plTable(["Month","Orders","Net sales","Product cost","Card fees","Postage etc.","Overhead","Net profit"],"pl-m");
+    R.months.forEach(M=>plRowEl(tb,[el("b",null,M.m), String(M.n), money2(M.rev), money2(M.cogs), money2(M.fee), money2(M.post), money2(M.other), el("b",M.profit<0?"neg":"pos",sgn(M.profit))]));
+    c.append(tb);
+  }
+  else if(PL.tab==="ship"){
+    const tiles2=el("div","eod-tiles"); const dl=T.domShip-T.domPost, il=T.intlCharged-T.intlPost;
+    tiles2.append(anTile("Domestic: charged", money2(T.domShip), T.domN+" orders"), anTile("Domestic: postage", money2(T.domPost), ""), anTile("Domestic result", sgn(dl), dl<0?"shipping costs more than customers pay":"", dl<0?"bad":""),
+      anTile("Intl: charged", money2(T.intlCharged), T.intlN+" orders (invoices + checkout)"), anTile("Intl: postage", money2(T.intlPost), ""), anTile("Intl result", sgn(il), T.intlUninv?T.intlUninv+" not invoiced yet":"", il<0?"bad":""));
+    c.append(tiles2);
+    const intl=R.rows.filter(o=>o.intl && (o.kind==="web"||o.kind==="inv"));
+    const tb=plTable(["Order","Customer","Country","Invoice","Postage","Shipping result","Order profit",""],"pl-i");
+    intl.sort((a,b)=>(a.invShip+a.ship-a.post)-(b.invShip+b.ship-b.post)).forEach(o=>{ const res=o.invShip+o.ship-o.post; plRowEl(tb,[el("b",null,"#"+o.n), o.nm||"", o.cc||"", o.invShip?money2(o.invShip)+(o.invs.length?" (#"+o.invs.join(", #")+")":""):(o.labs?"not paid yet":"–"), money2(o.post), el("b",res<0?"neg":"pos",sgn(res)), el("span",o.profit<0?"neg":null,sgn(o.profit)), el("span")]); });
+    c.append(el("div","qhead","International orders ("+intl.length+")"), intl.length?tb:el("p","hint","None in this range."));
+  }
+  else if(PL.tab==="buys") c.append(plBuys(D, R));
+  else c.append(plOpexEd(D));
+  v.append(c);
+}
+function plOpexEd(D){
+  const w=el("div"); const items=((D.opex||{}).items||[]).map(x=>Object.assign({},x)); const ven=Object.assign({pct:0,fixed:0},(D.opex||{}).venmo||{});
+  w.append(el("p","hint","Costs of running the business that aren't tied to one order: payroll, rent, Squarespace, ShipStation, ads, insurance, software, loan payments. Monthly and yearly costs are spread over the days of the range; one-off costs count on their date. Leave \"From\" / \"To\" empty if it always applies."));
+  const tb=plTable(["Name","Amount","Every","Date (one-off)","From month","To month","",""],"pl-x");
+  const draw=()=>{ while(tb.children.length>1) tb.lastChild.remove();
+    items.forEach((it,i)=>{ const nm=xIn(it.name,"e.g. Payroll"), am=xIn(it.amt,"$","90px"); am.type="number"; am.step="0.01";
+      const per=el("select","bt-sel sm"); [["month","Month"],["year","Year"],["once","One-off"]].forEach(([k,t])=>{ const o=el("option",null,t); o.value=k; if(it.per===k) o.selected=true; per.append(o); });
+      const dt=xIn(it.date,"","140px"); dt.type="date"; const fm=xIn(it.from,"YYYY-MM","100px"), tm=xIn(it.to,"YYYY-MM","100px");
+      nm.oninput=()=>it.name=nm.value; am.oninput=()=>it.amt=+am.value||0; per.onchange=()=>{ it.per=per.value; }; dt.onchange=()=>it.date=dt.value; fm.oninput=()=>it.from=fm.value.trim(); tm.oninput=()=>it.to=tm.value.trim();
+      const bl=el("label","bt-chk"); const bc=el("input"); bc.type="checkbox"; bc.checked=!!it.below; bc.onchange=()=>it.below=bc.checked?1:0; bl.append(bc, el("span",null,"Keep apart")); bl.title="Show it under net profit instead of in it (e.g. R&D)";
+      const r=plRowEl(tb,[nm, am, per, dt, fm, tm, el("span"), xBtn("Remove",()=>{ items.splice(i,1); draw(); })]); r.children[6].replaceWith(bl);
+      if(it.by && Object.keys(it.by).length){ const ks=Object.keys(it.by).sort(); const tot=ks.reduce((a,k)=>a+it.by[k],0);
+        const info=el("div","bt-sub pl-by"); info.textContent="Real amounts"+(it.src?" from "+it.src:"")+" for "+ks[0]+" to "+ks[ks.length-1]+" ("+money2(tot)+"): "+ks.map(k=>k.slice(5)+"/"+k.slice(2,4)+" "+money2(it.by[k])).join(" · ")+". The amount is used for later months."; tb.append(info); } }); };
+  draw(); w.append(tb);
+  const add=xBtn("+ Add a cost",()=>{ items.push({name:"", amt:0, per:"month", date:"", from:"", to:""}); draw(); });
+  const quick=el("div","qchips"); ["Payroll","Rent","Squarespace plan","ShipStation","Google Workspace","Advertising","Insurance","Software"].forEach(n=>{ const b=el("button","qchip","+ "+n); b.type="button"; b.onclick=()=>{ items.push({name:n, amt:0, per:"month", date:"", from:"", to:""}); draw(); }; quick.append(b); });
+  const vp=xIn(ven.pct,"","70px"), vf=xIn(ven.fixed,"","70px"); [vp,vf].forEach(i=>{ i.type="number"; i.step="0.01"; i.min="0"; });
+  const err=xErr(w);
+  const save=xBtn("Save overhead",async()=>{ try{ const r=await apiJ("/api/x/pl/opex",{items:items.filter(x=>x.name&&(x.amt||(x.by&&Object.keys(x.by).length))), venmo:{pct:+vp.value||0, fixed:+vf.value||0}}); PL.data.opex=r.opex; MC.toast("Overhead saved","ok"); renderBoard(); }catch(e){ err(errMsg(e)); } },"");
+  w.append(rowOf(add), quick, el("div","qhead","Fees on off-site (Venmo / manual) sales"), rowOf(vp, el("span",null,"% +"), vf, el("span",null,"$ per order (0 if personal Venmo)")), rowOf(save));
+  return w;
+}
+
+function plBuys(D, R){
+  const w=el("div"); const all=((D.buys||{}).items||[]).map(x=>Object.assign({},x)); const B=R.T.buys; let dirty=false;
+  const tiles=el("div","eod-tiles");
+  tiles.append(anTile("Stock to resell", money2(B.stock), ""), anTile("Parts for your products", money2(B.parts), ""), anTile("Packaging", money2(B.packaging), ""), anTile("Equipment & other", money2(B.other), ""),
+    anTile("Not marked paid", money2(B.open), B.open?"check these against the bank":"", B.open?"bad":""));
+  w.append(tiles, el("p","hint","Supplier invoices found in your email ("+((D.buys||{}).src||"")+"), dated in this range. Fix anything wrong here: mark paid, add the USD amount for euro or złoty invoices, change the type, or add one by hand. CE Products never emails payment receipts, so its invoices show as not paid until you mark them."));
+  const q=xIn(PL.bq,"Filter: vendor, invoice, item"); q.oninput=()=>{ PL.bq=q.value; draw(); };
+  const tb=plTable(["Date","Vendor","Invoice","What","Type","Status","Amount","USD"],"pl-b");
+  const inRange=x=>x.d>=D.from && x.d<=D.to;
+  const draw=()=>{ while(tb.children.length>1) tb.lastChild.remove(); const wd=PL.bq.toLowerCase().split(/\s+/).filter(Boolean);
+    all.filter(x=>inRange(x) && wd.every(t=>(x.v+" "+x.n+" "+x.it+" "+x.no).toLowerCase().includes(t))).sort((a,b)=>a.d<b.d?1:-1).forEach(x=>{
+      const sel=(opts,val,on)=>{ const s2=el("select","bt-sel sm"); opts.forEach(o=>{ const op=el("option",null,o); op.value=o; if(o===val) op.selected=true; s2.append(op); }); s2.onchange=()=>{ on(s2.value); dirty=true; sv.disabled=false; }; return s2; };
+      const u=xIn(x.u==null?"":x.u,x.c==="USD"?"":"USD?","90px"); u.type="number"; u.step="0.01"; u.oninput=()=>{ x.u=u.value===""?null:+u.value; dirty=true; sv.disabled=false; };
+      const what=el("span"); what.append(el("span",null,x.it||""), x.no?el("div","bt-sub",x.no):""); if(x.g){ const a=el("a","bt-sub","open email"); a.href="https://mail.google.com/mail/u/0/#all/"+x.g; a.target="_blank"; a.rel="noopener"; what.append(" ",a); }
+      plRowEl(tb,[x.d.slice(5).replace("-","/"), el("b",null,x.v), el("span","mono bt-sub",x.n||""), what, sel(["stock","parts","packaging","other"],x.k,v=>x.k=v), sel(["paid","open","proforma","refunded"],x.s,v=>x.s=v), (x.a!=null?x.a.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):"–")+" "+x.c, u]); }); };
+  const err=xErr(w);
+  const sv=xBtn("Save changes",async()=>{ try{ const r=await apiJ("/api/x/pl/buys",{items:all, src:(D.buys||{}).src}); PL.data.buys=r.buys; MC.toast("Dealer invoices saved","ok"); renderBoard(); }catch(e){ err(errMsg(e)); } },""); sv.disabled=true;
+  const add=xBtn("+ Add an invoice",()=>{ const m=modal("Add a dealer invoice",520); const f={}; const row=(k,lab,ph,type)=>{ const i=xIn("",ph); if(type) i.type=type; f[k]=i; m.box.append(lblEl(lab), i); };
+    row("v","Vendor","e.g. CE Products"); row("d","Invoice date","","date"); row("n","Invoice #",""); row("it","What","e.g. 10x FX-123"); row("a","Amount","","number"); row("c","Currency","USD"); f.c.value="USD";
+    const k=el("select","bt-sel"); ["stock","parts","packaging","other"].forEach(o=>{ const op=el("option",null,o); op.value=o; k.append(op); }); m.box.append(lblEl("Type"), k);
+    const e2=xErr(m.box);
+    m.box.append(rowOf(xBtn("Add",async()=>{ const a=+f.a.value; if(!f.v.value.trim()||!f.d.value||!(a>0)) return e2("Vendor, date and amount are needed."); const c2=(f.c.value||"USD").toUpperCase();
+      all.push({id:"b"+Date.now().toString(36), v:f.v.value.trim(), d:f.d.value, n:f.n.value.trim(), it:f.it.value.trim(), a, c:c2, u:c2==="USD"?a:null, s:"open", k:k.value, no:"added by hand", g:""});
+      try{ const r=await apiJ("/api/x/pl/buys",{items:all, src:(D.buys||{}).src}); PL.data.buys=r.buys; m.close(); renderBoard(); }catch(e){ e2(errMsg(e)); } },""), cancelBtn(m.close))); });
+  w.append(rowOf(q, add, sv), tb);
+  const vt=plTable(["Vendor","Invoices","Total USD","Not marked paid"],"pl-bv"); Object.values(B.byV).sort((a,b)=>b.u-a.u).forEach(V=>plRowEl(vt,[el("b",null,V.v), String(V.n), money2(V.u), V.open?el("span","neg",money2(V.open)):"–"]));
+  w.append(el("div","qhead","By vendor"), vt);
+  draw(); return w;
+}
+// ===== Profit calculator =====
+const PC=Object.assign({sku:"", price:"", qty:1, cost:"", disc:0, ship:"", label:"", pkg:"", pct:"", fixed:"", target:25}, store.get("plCalc")||{});
+function pcHist(sku){
+  // averages from the P&L data loaded (any range): price paid, shipping charged and postage on one-product orders
+  const D=PL.data; const out={price:null, ship:null, label:null, pkg:null, n:0}; if(!D||!sku) return out;
+  const want=(resolve(sku)||sku).toUpperCase(); let ps=0, pn=0, ss=0, sn=0; const labs={}; const ships=D.ships||{};
+  for(const x of D.labels||[]){ if(x.v||x.ret) continue; const sh=ships[x.sid]; if(!sh) continue; const L=labs[sh.n]||(labs[sh.n]={c:0,pk:0}); L.c+=(x.c||0)+(x.ins||0); L.pk+=x.pk||0; }
+  let ls=0, ln=0, ks=0;
+  for(const r of D.orders||[]){ const L=(r.L||[]).filter(l=>l[3]!=="SERV"); const mine=L.filter(l=>((resolve(l[0])||l[0])||"").toUpperCase()===want); if(!mine.length) continue;
+    mine.forEach(l=>{ if(l[2]>0){ ps+=l[2]*l[1]; pn+=l[1]; } });
+    if(L.length===1 && mine[0][1]===1 && !(r.cc&&r.cc!=="US")){ ss+=r.ship; sn++; const lb=labs[r.n]; if(lb){ ls+=lb.c; ks+=lb.pk; ln++; } } }
+  if(pn) out.price=plR2(ps/pn); if(sn) out.ship=plR2(ss/sn); if(ln){ out.label=plR2(ls/ln); out.pkg=plR2(ks/ln); } out.n=pn; return out;
+}
+function renderCalc(v){
+  const c=el("div","card"); c.append(el("div","order-no","Profit calculator"), el("div","who","Work out what one sale makes you. Pick a product to fill in its cost and what it usually sells and ships for, then change anything."));
+  if(!PF.costs) pfLoad(); if(!PL.data && plOK() && !PL.loading) plLoad();
+  const fee=(PF.costs&&PF.costs.fee)||{pct:2.9, fixed:.3};
+  const R=PL.data?plCompute(PL.data):null; const eff=R&&R.S.effPct!=null?Math.round(R.S.effPct*100)/100:null;
+  const skus=[...new Set([...Object.keys(CAT.i||{}), ...Object.keys((PF.costs&&PF.costs.items)||{})])].sort();
+  const dl=el("datalist"); dl.id="pcSkus"; skus.forEach(s=>{ const o=el("option"); o.value=s; o.label=CAT.i[s]?itemName(s):s; dl.append(o); });
+  const f={}; const num=(k,ph,w)=>{ const i=xIn(PC[k],ph,w||"110px"); i.type="number"; i.step="0.01"; i.oninput=()=>{ PC[k]=i.value; store.set("plCalc",PC); calc(); }; f[k]=i; return i; };
+  const si=xIn(PC.sku,"SKU or product","260px"); si.setAttribute("list","pcSkus");
+  const fill=()=>{ const s=si.value.trim(); PC.sku=s; const h=pcHist(s); const cst=pfCost(s);
+    PC.cost=cst!=null?cst:""; PC.price=h.price!=null?h.price:""; PC.ship=h.ship!=null?h.ship:""; PC.label=h.label!=null?h.label:""; PC.pkg=h.pkg!=null?h.pkg:"";
+    store.set("plCalc",PC); for(const k of ["cost","price","ship","label","pkg"]) f[k].value=PC[k]; hint.textContent=s?(skuName(s)+(h.n?" · history from "+h.n+" sold in the P&L range":" · no sales in the P&L range: enter price and shipping")):""; calc(); };
+  si.onchange=fill;
+  const hint=el("p","hint");
+  const grid=el("div","pc-grid");
+  const fld=(lab,inp,sub)=>{ const d=el("label","pc-f"); d.append(el("span","lbl",lab), inp); if(sub) d.append(el("span","bt-sub",sub)); grid.append(d); };
+  fld("Price each", num("price","$")); fld("Quantity", num("qty","1","80px")); fld("Your cost each", num("cost","$"),"landed cost"); fld("Discount %", num("disc","0","80px"));
+  fld("Shipping charged", num("ship","$")); fld("Label cost", num("label","$"),"what postage costs you"); fld("Packaging", num("pkg","$"));
+  fld("Card fee %", num("pct",String(eff!=null?eff:fee.pct),"80px"), eff!=null?"your real average "+eff+"%":""); fld("Card fee $", num("fixed",String(fee.fixed),"80px")); fld("Target margin %", num("target","25","80px"));
+  const out=el("div","eod-tiles");
+  const calc=()=>{ const g=k=>{ const x=PC[k]; return x===""||x==null||isNaN(+x)?null:+x; };
+    const q=Math.max(1,g("qty")||1), P=g("price")||0, C=g("cost")||0, d=(g("disc")||0)/100, sh=g("ship")||0, lb=g("label")||0, pk=g("pkg")||0;
+    const pct=(g("pct")!=null?g("pct"):(eff!=null?eff:fee.pct))/100, fx=g("fixed")!=null?g("fixed"):fee.fixed, m=(g("target")||0)/100;
+    const goods=P*q*(1-d); const rev=goods+sh; const fees=rev>0?rev*pct+fx:0; const cost=C*q; const profit=rev-fees-cost-lb-pk;
+    const k=q*(1-d)*(1-pct); const be=k>0?(cost+lb+pk+fx-sh*(1-pct))/k:null;
+    const den=1-pct-m; const tRev=den>0?(cost+lb+pk+fx)/den:null; const tP=tRev!=null&&q*(1-d)>0?(tRev-sh)/(q*(1-d)):null;
+    out.textContent="";
+    out.append(anTile("Customer pays", money2(rev), money2(goods)+" goods + "+money2(sh)+" shipping"), anTile("Card fee", money2(fees), Math.round(pct*10000)/100+"% + "+money2(fx)),
+      anTile("Product + shipping cost", money2(cost+lb+pk), money2(cost)+" product · "+money2(lb+pk)+" ship/pack"),
+      anTile("Profit", sgn(profit), pcOf(profit,rev)+" margin · "+sgn(profit/q)+" each", profit<0?"bad":""),
+      anTile("Break-even price", be!=null?money2(Math.max(0,be)):"–", "each, to make $0"),
+      anTile("Price for "+Math.round(m*100)+"% margin", tP!=null?money2(Math.max(0,tP)):"–", "each"),
+      anTile("Shipping result", sgn(sh-lb-pk), sh-lb-pk<0?"shipping loses money":"charged minus label + box", sh-lb-pk<0?"bad":"")); };
+  c.append(dl, rowOf(el("span","lbl","Product"), si, xBtn("Fill from history",fill)), hint, grid, out);
+  v.append(c); calc(); if(PC.sku) hint.textContent=skuName(PC.sku);
+}
+// ===== wiring: the Analytics tab gets the three views =====
+if(typeof renderAnalytics==="function"){ const _renderAnalytics22=renderAnalytics;
+  renderAnalytics=function(v){ v.append(plViewBar());
+    if(AN.view==="calc") return renderCalc(v);
+    if(AN.view==="pl" && plOK()) return renderPL(v);
+    return _renderAnalytics22(v); }; }
+(function(){ const s=document.createElement("style"); s.textContent=
+  ".pl-views{margin-bottom:0}.pl-st{display:grid;max-width:720px;margin-top:6px;border:1px solid var(--line);border-radius:12px;overflow:hidden}"+
+  ".pl-ln{display:grid;grid-template-columns:1fr 130px 70px;gap:10px;padding:7px 12px;border-top:1px solid var(--line);font-size:14px}.pl-ln>span:nth-child(2){text-align:right;font:600 14px var(--f-mono)}.pl-ln>span:nth-child(3){text-align:right}"+
+  ".pl-ln.head{background:var(--surface-2);font:700 11px var(--f-body);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}.pl-ln.sub>span:first-child{padding-left:14px}"+
+  ".pl-ln.tot{font-weight:700;background:var(--surface-2)}.pl-ln.tot>span:nth-child(2){font:800 15px var(--f-mono)}.pl-st .pl-ln:first-child{border-top:0}"+
+  ".pl-o .bt-row{grid-template-columns:80px minmax(160px,1.4fr) 100px 110px 90px 110px 100px 70px}.pl-p .bt-row{grid-template-columns:minmax(220px,2fr) 70px 110px 110px 110px 80px}"+
+  ".pl-m .bt-row{grid-template-columns:90px 70px repeat(6,minmax(90px,1fr))}.pl-i .bt-row{grid-template-columns:80px minmax(140px,1.3fr) 60px minmax(150px,1.2fr) 90px 110px 110px 10px}"+
+  ".pl-x .bt-row{grid-template-columns:minmax(160px,1.5fr) 100px 110px 150px 100px 100px 110px 90px;align-items:center}.pl-by{padding:4px 12px 10px;border-top:0}.pos{color:var(--ok)}.pl-b .bt-row{grid-template-columns:60px minmax(120px,1fr) 120px minmax(200px,2fr) 110px 110px 120px 100px;align-items:center}.pl-bv .bt-row{grid-template-columns:minmax(180px,2fr) 90px 130px 130px}"+
+  ".pc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:10px 0}.pc-f{display:grid;gap:4px;align-content:start}.pc-f .txt{width:100%!important;flex:none!important}";
+  document.head.append(s); })();
+
 /* ---------- start ---------- */
 MC.scanner(code=>{ $("scanInput").value=""; handleScan(code); }, "scanInput");
 $("gear").onclick=()=>MC.openSettings(()=>{ renderShip(); $("scanInput").focus(); });
@@ -5838,6 +6805,106 @@ order.rows[0].got=1;
 renderOrder();
 feedback("idle","Example loaded. Scan a shipping label to start.");
 $("connStatus").textContent = PIN ? "" : "You'll be asked for the pack-station PIN on the first lookup.";
+</script>
+<script id="phase19">
+/* ===== phase19 order payment ===== */
+/* Order view: what the customer paid. Items with prices, discounts and codes, shipping, tax, refunds, total and
+   amount paid, plus billing address, email and the Squarespace order (website orders). Open by default; the
+   ▸ button folds it away (remembered on this computer). */
+(function(){
+"use strict";
+if(typeof orderExtras!=="function") return;
+const PAY={};   // sid -> null (loading) | result | {err}
+const $m=v=>{ const n=Math.round((+v||0)*100)/100; return (n<0?"-$":"$")+Math.abs(n).toFixed(2); };
+const open19=()=>localStorage.getItem("pay19")!=="0";
+const dt=s=>{ if(!s) return ""; const d=new Date(s); return isNaN(d)?String(s):d.toLocaleString(undefined,{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"}); };
+function addr(a){ if(!a) return ""; return [a.name, a.line1, a.line2, [a.city, a.state, a.zip].filter(Boolean).join(", ").replace(/, (\S+)$/," $1"), a.country&&a.country!=="US"?a.country:"", a.phone].filter(Boolean).join("\n"); }
+function load(sid, n){
+  PAY[sid]=null;
+  apiJ("/api/x/pay?sid="+encodeURIComponent(sid)+"&n="+encodeURIComponent(n||""))
+    .then(r=>{ PAY[sid]=r; }).catch(e=>{ PAY[sid]={err:errMsg(e)}; })
+    .then(()=>{ if(order && order.sid===sid) renderOrder(); });
+}
+function row(tbl, k, v, cls){ const r=el("div","py-r"+(cls?" "+cls:"")); r.append(el("span",null,k), el("b",null,v)); tbl.append(r); }
+function payCard(){
+  const sid=order.sid, q=(typeof Q!=="undefined"&&Q.list||[]).find(x=>x.shipment_id===sid)||{};
+  const box=el("div","py-box"); const on=open19();
+  const head=el("button","py-h"); head.type="button"; head.setAttribute("aria-expanded",on);
+  const d=PAY[sid];
+  const paidNow=d&&d.sq?d.sq.total:d&&d.ss?d.ss.amount_paid:(+q.total||0);
+  const sumT=d&&d.sq?(d.sq.total?"Paid "+$m(d.sq.total)+(d.sq.refunded?" · "+$m(d.sq.refunded)+" refunded":""):"$0 order"):(paidNow?"Paid "+$m(paidNow):"");
+  head.append(el("span","py-t",(on?"▾ ":"▸ ")+"Order & payment"), el("span","py-sum", sumT));
+  head.onclick=()=>{ localStorage.setItem("pay19", on?"0":"1"); renderOrder(); };
+  box.append(head);
+  if(!on) return box;
+  if(d===undefined && sid){ load(sid, order.number); }
+  if(!d){ box.append(el("div","hint","Loading what they paid…")); return box; }
+  if(d.err){ box.append(el("div","err sm","Couldn't load the payment details: "+d.err)); const b=el("button","btn ghost sm","Try again"); b.type="button"; b.onclick=()=>{ delete PAY[sid]; renderOrder(); }; box.append(b); return box; }
+  const sq=d.sq, ss=d.ss;
+  if(d.ssErr){ box.append(el("div","err sm","ShipStation didn't answer: "+d.ssErr)); const b=el("button","btn ghost sm","Try again"); b.type="button"; b.onclick=()=>{ delete PAY[sid]; renderOrder(); }; box.append(b); if(!sq) return box; }
+  // line items
+  const lines=sq?sq.lines:(ss?ss.items:[]);
+  if(lines.length){
+    const t=el("div","py-items"); const h=el("div","py-i py-ih"); h.append(el("span",null,"Item"), el("span",null,"Qty"), el("span",null,"Each"), el("span",null,"Total")); t.append(h);
+    lines.forEach(i=>{ const r=el("div","py-i"); const nm=el("span"); nm.append(el("div","py-n",i.name||i.sku||"Item"));
+      const sub=[i.sku, ...(i.opts||[])].filter(Boolean).join(" · "); if(sub) nm.append(el("div","py-s",sub));
+      r.append(nm, el("span",null,String(i.qty)), el("span",null,$m(i.price)), el("b",null,$m(i.price*i.qty))); t.append(r); });
+    box.append(t);
+  }
+  // totals
+  const tt=el("div","py-tot");
+  if(sq){
+    row(tt,"Items subtotal",$m(sq.subtotal));
+    sq.discounts.forEach(x=>row(tt,"Discount"+(x.code?" (code "+x.code+")":"")+(x.name&&x.name!==x.code?": "+x.name:""),"-"+$m(x.amount).replace("-",""),"pyneg"));
+    if(sq.discount && !sq.discounts.length) row(tt,"Discount","-"+$m(sq.discount).replace("-",""),"pyneg");
+    if(sq.shipLines.length) sq.shipLines.forEach(x=>row(tt,"Shipping"+(x.method?": "+x.method:""),$m(x.amount))); else row(tt,"Shipping",$m(sq.shipping));
+    row(tt,"Tax"+(/^INCLU/i.test(sq.taxMode||"")?" (included in prices)":""),$m(sq.tax));
+    row(tt,"Order total",$m(sq.total),"big");
+    if(sq.refunded) { row(tt,"Refunded","-"+$m(sq.refunded).replace("-",""),"warnr"); row(tt,"Kept after refunds",$m(sq.total-sq.refunded),"big"); }
+    if(ss && Math.abs((ss.amount_paid||0)-sq.total)>0.009) row(tt,"ShipStation shows paid",$m(ss.amount_paid),"warnr");
+  } else if(ss){
+    row(tt,"Items",$m(ss.items_total));
+    row(tt,"Shipping paid"+(ss.requested?" ("+ss.requested+")":""),$m(ss.shipping_paid));
+    row(tt,"Tax",$m(ss.tax_paid));
+    const other=Math.round((ss.amount_paid-ss.items_total-ss.shipping_paid-ss.tax_paid)*100)/100;
+    if(ss.amount_paid && Math.abs(other)>0.009) row(tt, other<0?"Discounts / credits":"Other charges", $m(other), other<0?"pyneg":"");
+    row(tt,"Amount paid",$m(ss.amount_paid),"big");
+  }
+  box.append(tt);
+  if(sq && sq.total===0) box.append(el("div","note-box","$0 order: nothing was charged (pre-order reservation or free order)."));
+  if(sq && sq.test) box.append(el("div","note-box","Test order (Squarespace test mode)."));
+  // details
+  const dl=el("dl","kv py-kv"); const add=(k,v)=>{ if(!v) return; const dd=el("dd",null,v); dd.style.whiteSpace="pre-line"; dl.append(el("dt",null,k), dd); };
+  add("Ordered", dt(sq?sq.created:ss&&ss.order_date));
+  add("Email", (sq&&sq.email)||(ss&&ss.email)); add("Phone", (ss&&ss.phone)||(sq&&sq.billing&&sq.billing.phone));
+  if(sq){ add("Billing", addr(sq.billing)); add("Status", (sq.status||"").toLowerCase()+(sq.fulfilled?" "+dt(sq.fulfilled):"")); add("Channel", sq.channel);
+    (sq.form||[]).forEach(f=>add(f.label, f.value)); (sq.notes||[]).forEach(t=>add("Store note", t));
+    (sq.fulfillments||[]).forEach(f=>add("Fulfillment", [dt(f.date), f.carrier, f.service, f.tracking].filter(Boolean).join(" · "))); }
+  if(ss){ add("Customer note", ss.notes); add("Internal note", ss.internal); }
+  if(!sq) add("Source", d.sqErr==="no_permission"?"ShipStation (the Squarespace key can't read orders)":d.sqErr==="not_found"||!d.sqErr?"ShipStation order (not a website order, or not in the customer index yet)":"ShipStation (Squarespace: "+d.sqErr+")");
+  box.append(dl);
+  const acts=el("div","row"); acts.style.cssText="flex-wrap:wrap;gap:6px;margin-top:8px";
+  if(sq){ const a=el("a","btn ghost sm","Open in Squarespace ↗"); a.href="https://www.meehlsolutions.com/config/commerce/orders/"+encodeURIComponent(sq.id); a.target="_blank"; a.rel="noopener"; acts.append(a); }
+  const rf=el("button","btn ghost sm","Refresh"); rf.type="button"; rf.onclick=()=>{ delete PAY[sid]; renderOrder(); }; acts.append(rf);
+  box.append(acts);
+  return box;
+}
+const _oe19=orderExtras;
+orderExtras=function(card){ _oe19(card); try{ if(order && !order.example && order.sid) card.append(payCard()); }catch(e){ console.error("pay19",e); } };
+const css=document.createElement("style"); css.textContent=
+  ".py-box{border:1px solid var(--line);border-radius:12px;margin-top:10px;padding:0 12px 12px;background:var(--surface)}"+
+  ".py-h{all:unset;box-sizing:border-box;cursor:pointer;display:flex;justify-content:space-between;align-items:center;width:100%;padding:10px 0;gap:10px}"+
+  ".py-h:focus-visible{outline:2px solid var(--brand);border-radius:6px}.py-t{font:700 14px var(--f-body)}.py-sum{font:700 15px var(--f-mono);color:var(--ok)}"+
+  ".py-items{display:grid;border-top:1px solid var(--line)}.py-i{display:grid;grid-template-columns:minmax(0,1fr) 40px 80px 86px;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px;align-items:start}"+
+  ".py-i>span:nth-child(n+2),.py-i>b{text-align:right;font-family:var(--f-mono)}.py-ih{font:700 11px var(--f-body);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}"+
+  ".py-n{font-weight:600}.py-s{font:500 12px var(--f-mono);color:var(--muted);word-break:break-word}"+
+  ".py-tot{display:grid;gap:3px;margin-top:8px}.py-r{display:flex;justify-content:space-between;gap:10px;font-size:14px}.py-r b{font-family:var(--f-mono)}"+
+  ".py-r.big{font-weight:700;font-size:16px;border-top:1px solid var(--line);padding-top:5px;margin-top:3px}.py-r.pyneg b{color:var(--ok)}.py-r.warnr{color:var(--warn)}"+
+  ".py-kv{margin-top:10px}.py-kv dd{font-family:var(--f-body)!important}"+
+  "@media (max-width:700px){.py-i{grid-template-columns:minmax(0,1fr) 30px 64px 70px;font-size:13px}}";
+document.head.append(css);
+})();
+
 </script>
 </body>
 </html>
