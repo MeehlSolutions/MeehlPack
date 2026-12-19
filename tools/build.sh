@@ -6,3 +6,4 @@ python3 tools/splice20.py dist/_worker.js; node --check dist/_worker.js; echo BU
 python3 tools/splice22.py dist/_worker.js; node --check dist/_worker.js; echo BUILD22_OK
 python3 tools/splice23.py dist/_worker.js; node --check dist/_worker.js; echo BUILD23_OK
 python3 tools/splice24.py dist/_worker.js; node --check dist/_worker.js; echo BUILD24_OK
+python3 tools/splice25.py dist/_worker.js; node --check dist/_worker.js; echo BUILD25_OK

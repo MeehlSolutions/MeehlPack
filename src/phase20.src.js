@@ -43,7 +43,7 @@ function ivRows(){
       pend:p, shelf:tracked?(x.qty||0)+p:null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b)), combo:!!ivPick(sku)});
   }
   const defs=(d.prepack&&Array.isArray(d.prepack.defs))?d.prepack.defs:(typeof DEF_PACKS!=="undefined"?DEF_PACKS:[]);
-  for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:0, shelf:q, cost:null, last:last[k.sku]||null, inCat:true}); }
+  for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:0, shelf:q, cost:ivCanCost()?prCostOf(k.sku).c:null, last:last[k.sku]||null, inCat:true}); }
   for(const s of d.supplies||[]){ rows.push({key:"u:"+s.id, kind:"sup", id:s.id, sku:"", name:s.name, opt:"Packing supply"+(s.low?" · low at "+s.low:""), tracked:true, qty:+s.count||0, pend:0, shelf:+s.count||0, low:+s.low||0, cost:null, last:last[s.id]||null, inCat:true}); }
   return rows;
 }
@@ -52,7 +52,11 @@ const ivIsLow=r=>r.tracked && r.kind!=="pp" && (r.kind==="sup"?(r.low>0 && r.qty
 const ivToday=t=>t && new Date(t).toDateString()===new Date().toDateString();
 const IV_FILTERS=[["all","All"],["low","Low"],["out","Out"],["waiting","Waiting to ship"],["kits","Pre-packed kits"],["back","Backorder"],["changed","Changed today"],["nocat","Not in catalog"]];
 // three separate lists (Patrick, Dec 19): stocked parts, custom order (not counted, still received and shipped), shipping supplies
-const IV_SECS=[["stock","Stocked parts"],["custom","Custom order"],["sup","Shipping supplies"]];
+const IV_SECS0=[["stock","Stocked parts"],["custom","Custom order"],["sup","Shipping supplies"]];
+// Pricing & margin is a fourth view for Leads and Admins (Patrick, Dec 19: "show margin ... for admin or lead users")
+const ivCanCost=()=>typeof isAtLeast==="function"?isAtLeast("lead"):true;
+let IV_SECS=IV_SECS0;
+const ivSecsNow=()=>{ IV_SECS=ivCanCost()?IV_SECS0.concat([["price","Pricing & margin"]]):IV_SECS0; if(!IV_SECS.some(x=>x[0]===IV.sec)) IV.sec="stock"; return IV_SECS; };
 const ivSecOf=r=>r.kind==="sup"?"sup":(r.kind==="pp"||r.tracked||r.combo)?"stock":"custom";
 function ivFilterOk(r,f){
   if(f==="kits") return r.kind==="pp";
@@ -85,24 +89,27 @@ function ivLastTxt(l){
 
 (function(){ const st=document.createElement("style"); st.textContent=".iv-secs{display:flex;gap:6px;margin:4px 0 14px;border-bottom:1px solid var(--line,#e3e6ea);flex-wrap:wrap}.iv-sec{background:none;border:0;border-bottom:3px solid transparent;padding:8px 12px;font:inherit;font-weight:600;cursor:pointer;color:inherit;opacity:.7}.iv-sec.on{border-bottom-color:currentColor;opacity:1}.iv-sec i{font-style:normal;font-weight:500;margin-left:6px;opacity:.6;font-size:.9em}"; document.head.append(st); })();
 function renderInv(v){
+  ivSecsNow();
   const c=el("div","card iv-card");
   const head=el("div","order-head"); const hl=el("div");
   const SEC_TXT={stock:"Parts we keep on the shelf and count: stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Website listings made from parts (Trickler + kit + FX-123 + cover) aren't listed here: selling one takes its parts out. Counts live in the station's stock library; the website only gets a copy (Trickler items, kits and kit parts always show Unlimited there).",
     custom:"Items we order in when they sell. They aren't counted, but you can still receive and ship them as usual. Use Start tracking to move one to Stocked parts.",
+    price:"Every website listing with its price, cost and margin after the card fee. Costs came from your pricing sheet once; change them here from now on (tap a cost). Listings made from parts add up their parts unless you give them their own cost. Only Leads and Admins see this.",
     sup:"Boxes, tape, labels and other packing supplies. Boxes come off by one per label."};
   hl.append(el("div","order-no sm","Inventory · "+(IV_SECS.find(x=>x[0]===IV.sec)||IV_SECS[0])[1].toLowerCase()), el("div","who",SEC_TXT[IV.sec]||""));
   const acts=el("div","row"); acts.style.cssText="flex-wrap:wrap;gap:8px;align-items:center";
-  acts.append(xBtn(IV.busy?"Loading…":"Refresh",()=>ivLoad(true))); if(IV.sec!=="custom") acts.append(xBtn(IV.count?"Done counting":"Count mode",()=>{ IV.count=!IV.count; if(!IV.count && Object.keys(IV.counted).length && !confirm("Leave Count mode without saving "+Object.keys(IV.counted).length+" count(s)?")){ IV.count=true; return; } if(!IV.count) IV.counted={}; renderBoard(); }, IV.count?"":"ghost"),
-); acts.append(xBtn("History",()=>ivHistory()), xBtn("Download CSV",()=>ivCsv()));
+  acts.append(xBtn(IV.busy||(IV.sec==="price"&&PR.busy)?"Loading…":"Refresh",()=>{ ivLoad(true); if(IV.sec==="price") prLoad(true); })); if(IV.sec==="price") acts.append(xBtn("Download CSV",()=>prCsv())); else { if(IV.sec!=="custom") acts.append(xBtn(IV.count?"Done counting":"Count mode",()=>{ IV.count=!IV.count; if(!IV.count && Object.keys(IV.counted).length && !confirm("Leave Count mode without saving "+Object.keys(IV.counted).length+" count(s)?")){ IV.count=true; return; } if(!IV.count) IV.counted={}; renderBoard(); }, IV.count?"":"ghost"),
+); acts.append(xBtn("History",()=>ivHistory()), xBtn("Download CSV",()=>ivCsv())); }
   head.append(hl, acts); c.append(head);
   { const sw=el("div","iv-secs"); const allR=IV.data?ivRows():[];
-    IV_SECS.forEach(([k,t])=>{ const b=el("button","iv-sec"+(IV.sec===k?" on":""),t); b.type="button"; if(IV.data) b.append(el("i",null,String(allR.filter(r=>ivSecOf(r)===k).length)));
+    IV_SECS.forEach(([k,t])=>{ const b=el("button","iv-sec"+(IV.sec===k?" on":""),t); b.type="button"; if(IV.data && k!=="price") b.append(el("i",null,String(allR.filter(r=>ivSecOf(r)===k).length)));
       b.onclick=()=>{ if(IV.count && Object.keys(IV.counted).length && !confirm("Leave Count mode without saving "+Object.keys(IV.counted).length+" count(s)?")) return; IV.count=false; IV.counted={}; IV.sec=k; store.set("ivSec",k); IV.f="all"; store.set("ivF","all"); IV.lim=250; renderBoard(); }; sw.append(b); });
     c.append(sw); }
   if(IV.err) c.append(el("div","err",IV.err));
   const d=IV.data;
   if(!d){ c.append(el("p","hint",IV.busy?"Loading every item… (a few seconds)":"Not loaded yet.")); v.append(c); if(!IV.busy && !IV.err) ivLoad(); return; }
   if(d.invErr) c.append(el("div","err","Store stock: "+d.invErr));
+  if(IV.sec==="price"){ renderPricing(c); v.append(c); return; }
   if(d.pendErr) c.append(el("p","hint","Couldn't read orders waiting to ship from ShipStation, so “waiting” shows 0. "+d.pendErr));
   const all=ivRows().filter(r=>ivSecOf(r)===IV.sec); if(IV.sec==="custom") IV.count=false;
   // summary tiles
@@ -115,7 +122,7 @@ function renderInv(v){
   if(IV.sec!=="custom"){ tile(all.filter(ivIsLow).length,"low"+(IV.sec==="stock"?" (≤"+ivLowAt()+")":""),"low",all.some(ivIsLow)?"warn":"");
     const out=all.filter(r=>ivFilterOk(r,"out")).length; tile(out,"out","out",out?"bad":""); }
   if(IV.sec!=="sup") tile(all.filter(r=>r.pend>0).reduce((a,r)=>a+r.pend,0),"units waiting to ship","waiting");
-  if(val>0){ const t=el("div","iv-tile static"); t.append(el("b",null,money2(val)), el("span",null,"on shelf at cost"+(noCost?" ("+noCost+" without a cost)":""))); t.title="Shelf units × product cost from Reports > Profit (Admin sets costs)"; tiles.append(t); }
+  if(val>0){ const t=el("div","iv-tile static"); t.append(el("b",null,money2(val)), el("span",null,"on shelf at cost"+(noCost?" ("+noCost+" without a cost)":""))); t.title="Shelf units × cost (Leads and Admins set costs in Pricing & margin or by tapping a cost)"; tiles.append(t); }
   c.append(tiles);
   // search, filters, sort
   const bar=el("div","iv-bar");
@@ -131,7 +138,7 @@ function renderInv(v){
   if(IV.count) c.append(el("div","note-box","Count mode: type what's physically on the shelf (or scan items: each scan adds 1). Store stock becomes the count minus units waiting to ship, because those are sold but still on the shelf. Nothing changes until you press Save."));
   const rows=ivSorted(all.filter(r=>ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
   const t=el("div","iv-t"); const h=el("div","iv-r iv-h");
-  (IV.sec==="sup"?["Item","","On hand","","","","Last change",IV.count?"Counted":""]:IV.sec==="custom"?["Item","SKU","Stock","Waiting","","","Last change",""]:["Item","SKU","Stock","Waiting","On shelf","Value","Last change",IV.count?"Counted":""]).forEach(x=>h.append(el("div",null,x))); t.append(h);
+  (IV.sec==="sup"?["Item","","On hand","","","","Last change",IV.count?"Counted":""]:IV.sec==="custom"?["Item","SKU","Stock","Waiting","",ivCanCost()?"Cost":"","Last change",""]:["Item","SKU","Stock","Waiting","On shelf",ivCanCost()?"Cost · value":"","Last change",IV.count?"Counted":""]).forEach(x=>h.append(el("div",null,x))); t.append(h);
   rows.slice(0,IV.lim).forEach(r=>t.append(ivRow(r)));
   if(!rows.length) t.append(el("p","hint",IV.q?"Nothing matches “"+IV.q+"”.":"Nothing here."));
   c.append(t);
@@ -155,7 +162,7 @@ function ivRow(r){
   if(!r.tracked) stCell.append(el("span","tag"+(r.back?" warn":""),r.back?"Backorder":"Not counted")); else stCell.append(el("b",null,ivNum(r.qty)));
   const nc=(t,l)=>{ const x=el("div","iv-n",t); x.dataset.l=l; return x; }; stCell.dataset.l="Store";
   row.append(stCell, nc(r.pend?String(r.pend):"","Waiting"), nc(r.tracked?ivNum(r.shelf):"","On shelf"),
-    nc(r.cost!=null&&r.tracked&&r.shelf>0?money2(r.cost*r.shelf):"","Value"), el("div","iv-last bt-sub",ivLastTxt(r.last)));
+    ivValCell(r), el("div","iv-last bt-sub",ivLastTxt(r.last)));
   const a=el("div","iv-act");
   if(r.combo){ a.append(el("span","bt-sub","Count its parts")); row.append(a); return row; }
   if(IV.count){
@@ -297,6 +304,131 @@ function ivCsv(){
   const rows=ivSorted(ivRows().filter(r=>ivSecOf(r)===IV.sec && ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
   ivDownload("inventory-"+new Date().toISOString().slice(0,10)+".csv", [["Item","Option","SKU","Squarespace SKU","Type","Store stock","Waiting to ship","On shelf","Unit cost","Value","Last change"]].concat(rows.map(r=>[r.name,r.opt,r.sku,r.sqSku||"",r.kind==="store"?"Store":r.kind==="pp"?"Kit":"Supply",r.tracked?r.qty:"Unlimited",r.pend||0,r.tracked?r.shelf:"",r.cost==null?"":r.cost,r.cost!=null&&r.tracked?Math.round(r.cost*r.shelf*100)/100:"",ivLastTxt(r.last)])));
 }
+
+// ===== Pricing & margin (Leads and Admins; Patrick, Dec 19: "I want this to be my pricing sheet as well") =====
+const PR={data:null, busy:false, err:"", at:0, f:store.get("prF")||"all", sort:store.get("prSort")||"margin", q:""};
+async function prLoad(force){
+  if(PR.busy || !ivCanCost()) return; if(!force && PR.data && Date.now()-PR.at<120000) return;
+  PR.busy=true; if(BT.view==="inv") renderBoard();
+  try{ PR.data=await apiJ("/api/x/inv/price", force?{action:"refresh"}:undefined); PR.err=""; PR.at=Date.now(); }catch(e){ PR.err=errMsg(e); }
+  PR.busy=false; if(BT.view==="inv") renderBoard();
+}
+const prCosts=()=>(PR.data&&PR.data.costs)||(IV.data&&IV.data.costs)||{};
+const prMoney=v=>v<0?"−"+money2(-v):money2(v);
+const prPct=v=>v==null||!isFinite(v)?"":(Math.round(v*1000)/10).toFixed(1)+"%";
+function prPartCost(p){ const C=prCosts(); const alts=p.any||[p.sku]; for(const a of alts){ const k=norm(a); if(C[k]!=null) return +C[k]; const sub=ppDefs().find(d=>d.sku===k); if(sub){ const x=prCostOf(k); if(x.c!=null) return x.c; } } return null; }
+// own cost, else what its parts add up to (pre-built kits, pick and pack listings)
+function prCostOf(sku){
+  const C=prCosts(), k=norm(sku);
+  if(C[k]!=null) return {c:+C[k], own:true, parts:null};
+  let parts=null;
+  const kit=typeof ppDefs==="function"?ppDefs().find(d=>d.sku===k):null;
+  if(kit) parts=kit.parts.map(p=>({label:p.label||itemName(p.sku), q:p.q||1, p}));
+  else { const rec=ivPick(k);
+    if(rec && /^MS-TRK-/.test(k)){ parts=rec.filter(p=>p.sku && /^(MS-TRK|AND-FX123|MS-TRK-COVER-BLK)$/.test(norm(p.sku))).map(p=>({label:itemName(p.sku), q:p.q||1, p}));
+      if(/^MS-TRK-STD/.test(k)) parts.push({label:"Standard Kit (pre-built)", q:1, p:{sku:"MS-PK-STD"}}); if(/^MS-TRK-ULT/.test(k)) parts.push({label:"Ultimate Kit (pre-built)", q:1, p:{sku:"MS-PK-ULT"}}); }
+    else if(rec) parts=rec.filter(p=>p.sku).map(p=>({label:itemName(p.sku)+(itemOpt(p.sku)?" ("+itemOpt(p.sku)+")":""), q:p.q||1, p})); }
+  if(!parts) return {c:null, own:false, parts:null};
+  let sum=0, miss=[]; for(const x of parts){ x.c=prPartCost(x.p); if(x.c==null) miss.push(x.label); else sum+=x.c*x.q; }
+  return {c:miss.length?null:Math.round(sum*100)/100, own:false, parts, miss};
+}
+function prRows(){
+  const d=PR.data, inv=(IV.data&&IV.data.inventory)||[]; if(!d) return [];
+  const fee=d.fee||{pct:2.9,fixed:.3}, seen=new Set(), rows=[];
+  for(const x of inv){
+    const a=CAT.v[x.variantId]; const sku=norm(a?a[0]:(x.sku||"")); if(!sku || seen.has(sku) || /^MS-TRK-PRE/.test(sku)) continue; seen.add(sku);
+    const live=(d.prices||{})[sku]; const price=live&&live.p>0?live.p:((d.sheet||{})[sku]!=null?+(d.sheet||{})[sku]:null);
+    const co=prCostOf(sku); if(!(price>0) && co.c==null) continue; // free items
+    const feeAmt=price>0?Math.round((price*(+fee.pct||0)/100+(+fee.fixed||0))*100)/100:null;
+    const profit=price>0&&co.c!=null?price-co.c-feeAmt:null;
+    rows.push({sku, vid:x.variantId, name:a&&CAT.i[a[0]]?itemName(a[0]):(x.descriptor||sku), opt:a?itemOpt(a[0]):"", price, psrc:live&&live.p>0?"live":price!=null?"sheet":"", sale:live&&live.sale?live.base:null,
+      cost:co.c, own:co.own, parts:co.parts, miss:co.miss||[], meta:(d.meta||{})[sku]||{}, fee:feeAmt, profit, margin:profit!=null?profit/price:null, cash:price>0&&co.c!=null?(price-co.c)/price:null});
+  }
+  return rows;
+}
+const PR_FILTERS=[["all","All"],["below","Below target"],["loss","Losing money"],["nocost","Missing a cost"],["parts","Made from parts"]];
+function prFilterOk(r,f){ const t=((PR.data&&PR.data.target)||15)/100;
+  if(f==="below") return r.margin!=null && r.margin<t; if(f==="loss") return r.profit!=null && r.profit<0; if(f==="nocost") return r.cost==null; if(f==="parts") return !!r.parts && !r.own; return true; }
+function prSorted(rows){ const by={margin:(a,b)=>(a.margin==null?9:a.margin)-(b.margin==null?9:b.margin), mhigh:(a,b)=>(b.margin==null?-9:b.margin)-(a.margin==null?-9:a.margin), profit:(a,b)=>(b.profit||0)-(a.profit||0), name:(a,b)=>a.name.localeCompare(b.name)||a.opt.localeCompare(b.opt), sup:(a,b)=>(a.meta.sup||"~").localeCompare(b.meta.sup||"~")||a.name.localeCompare(b.name)}[PR.sort]||(()=>0); return rows.slice().sort(by); }
+function renderPricing(c){
+  if(!PR.data){ c.append(el(PR.err?"div":"p",PR.err?"err":"hint",PR.err||"Loading prices and costs…")); if(!PR.busy && !PR.err) prLoad(); return; }
+  const d=PR.data, t=(d.target||15)/100;
+  if(PR.err) c.append(el("div","err",PR.err));
+  if(d.seeded) c.append(el("div","note-box","Copied "+d.seeded.n+" costs from your pricing sheet ("+d.seedAt+", landed cost column). Change them here from now on."));
+  if(d.priceErr) c.append(el("p","hint","Live website prices couldn't be read ("+d.priceErr+"). Prices marked “sheet” come from your pricing sheet."));
+  const all=prRows(), costed=all.filter(r=>r.margin!=null);
+  const avg=costed.length?costed.reduce((a,r)=>a+r.margin,0)/costed.length:null;
+  const tiles=el("div","iv-tiles");
+  const tile=(n,txt,f,cls)=>{ const b=el("button","iv-tile"+(cls?" "+cls:"")+(PR.f===f?" on":"")); b.type="button"; b.append(el("b",null,String(n)), el("span",null,txt)); b.onclick=()=>{ PR.f=PR.f===f?"all":f; store.set("prF",PR.f); renderBoard(); }; tiles.append(b); };
+  tile(costed.length,"products costed","all"); { const x=el("div","iv-tile static"); x.append(el("b",null,prPct(avg)), el("span",null,"average margin after card fee")); tiles.append(x); }
+  const below=all.filter(r=>prFilterOk(r,"below")).length, loss=all.filter(r=>prFilterOk(r,"loss")).length, nc=all.filter(r=>prFilterOk(r,"nocost")).length;
+  tile(below,"below "+Math.round(t*100)+"% target","below",below?"warn":""); tile(loss,"losing money","loss",loss?"bad":""); tile(nc,"missing a cost","nocost",nc?"warn":"");
+  c.append(tiles);
+  const bar=el("div","iv-bar"); const q=el("input","txt iv-q"); q.placeholder="Search: name, SKU, supplier"; q.value=PR.q; q.autocomplete="off";
+  let tq; q.oninput=()=>{ clearTimeout(tq); tq=setTimeout(()=>{ PR.q=q.value; const p=q.selectionStart; renderBoard(); const n=document.querySelector(".pr-q"); if(n){ n.focus(); try{ n.setSelectionRange(p,p); }catch(e){} } },180); }; q.classList.add("pr-q");
+  const so=el("select","bt-sel"); [["margin","Lowest margin first"],["mhigh","Highest margin first"],["profit","Most profit"],["name","Name"],["sup","Supplier"]].forEach(([k,x])=>{ const o=el("option",null,"Sort: "+x); o.value=k; o.selected=PR.sort===k; so.append(o); });
+  so.onchange=()=>{ PR.sort=so.value; store.set("prSort",PR.sort); renderBoard(); }; bar.append(q, so); c.append(bar);
+  const chips=el("div","qchips iv-chips"); PR_FILTERS.forEach(([k,x])=>{ const n=all.filter(r=>prFilterOk(r,k)).length; const b=el("button","qchip"+(PR.f===k?" on":""),x); b.type="button"; b.append(el("i",null,String(n))); b.onclick=()=>{ PR.f=k; store.set("prF",k); renderBoard(); }; chips.append(b); }); c.append(chips);
+  const words=norm(PR.q).split(/\s+/).filter(Boolean);
+  const rows=prSorted(all.filter(r=>prFilterOk(r,PR.f) && words.every(w=>norm(r.name+" "+r.opt+" "+r.sku+" "+(r.meta.sup||"")).includes(w))));
+  const tb=el("div","pr-t"); const h=el("div","pr-r iv-h"); ["Item","Price","Cost","Card fee","Profit","Margin","Cash margin"].forEach(x=>h.append(el("div",null,x))); tb.append(h);
+  for(const r of rows){
+    const row=el("div","pr-r"+(r.profit!=null&&r.profit<0?" loss":r.margin!=null&&r.margin<t?" below":""));
+    const it=el("div","iv-it"); it.append(el("b",null,r.name)); it.append(el("span","bt-sub",[r.opt,r.sku].filter(Boolean).join(" · ")));
+    const tags=el("span","qtags"); if(r.meta.sup) tags.append(el("span","tag",r.meta.sup)); if(r.parts&&!r.own) tags.append(el("span","tag","From parts")); if(r.sale) tags.append(el("span","tag","On sale (reg "+money2(r.sale)+")")); if(r.psrc==="sheet") tags.append(el("span","tag warn","Sheet price")); if(tags.childNodes.length) it.append(tags);
+    const nc2=(x,l,cls)=>{ const e=el("div","iv-n"+(cls?" "+cls:""),x); e.dataset.l=l; return e; };
+    const cb=el("button","iv-cost",r.cost!=null?money2(r.cost):(r.miss.length?"Missing: "+r.miss.join(", "):"Add cost")); cb.type="button"; cb.onclick=()=>prEdit(r); const cc=el("div","iv-n"); cc.dataset.l="Cost"; cc.append(cb);
+    row.append(it, nc2(r.price!=null?money2(r.price):"","Price"), cc, nc2(r.fee!=null?money2(r.fee):"","Card fee"), nc2(r.profit!=null?prMoney(r.profit):"","Profit",r.profit<0?"neg":""), nc2(prPct(r.margin),"Margin",r.margin!=null&&r.margin<t?"neg":""), nc2(prPct(r.cash),"Cash margin"));
+    tb.append(row);
+  }
+  if(!rows.length) tb.append(el("p","hint","Nothing here."));
+  c.append(tb, el("p","hint","Margin = (price − cost − card fee "+(d.fee?d.fee.pct+"% + "+money2(d.fee.fixed):"")+") ÷ price. Cash margin leaves out the card fee. Cost is landed: what you pay plus tariff, payment fee and freight in."+(d.priceAt?" Prices read "+new Date(d.priceAt).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})+".":"")));
+}
+function prEditSku(sku,name,opt){ const r=(PR.data?prRows():[]).find(x=>x.sku===norm(sku)); if(r) return prEdit(r); const co=prCostOf(sku); prEdit({sku:norm(sku), name, opt, price:null, cost:co.c, own:co.own, parts:co.parts, miss:co.miss||[], meta:((PR.data&&PR.data.meta)||{})[norm(sku)]||{}}); }
+function prEdit(r){
+  const {box,close}=modal("Cost: "+r.name+(r.opt?" · "+r.opt:""), 520);
+  const info=el("div","iv-info"); const stat=(x,v)=>{ const s=el("div"); s.append(el("span","bt-sub",x), el("b",null,v)); info.append(s); };
+  stat("SKU", r.sku); if(r.price!=null) stat("Price", money2(r.price)); stat("Cost now", r.cost!=null?money2(r.cost):"none"); box.append(info);
+  const m=r.meta||{}; if(m.src||m.who) box.append(el("p","hint","Last set by "+(m.who||m.src)+(m.t?" on "+new Date(m.t).toLocaleDateString():"")+(m.src&&m.src!==m.who?" ("+m.src+")":"")+(m.note?": “"+m.note+"”":"")));
+  if(r.parts){ const pl=el("div","iv-hist"); pl.append(el("div","bt-sub",r.own?"Its parts add up to (not used while it has its own cost):":"Made from parts:")); r.parts.forEach(x=>pl.append(el("div","bt-sub",(x.q>1?x.q+"× ":"")+x.label+": "+(x.c!=null?money2(x.c*x.q):"no cost yet")))); box.append(pl); }
+  const ci=el("input","txt"); ci.type="number"; ci.min="0"; ci.step="0.01"; ci.inputMode="decimal"; ci.value=r.own&&r.cost!=null?r.cost:(!r.parts&&r.cost!=null?r.cost:""); ci.placeholder=r.parts?"Leave empty to add up the parts":"Landed cost in $";
+  const si=el("input","txt"); si.value=m.sup||""; si.placeholder="Supplier"; si.maxLength=60;
+  const ni=el("input","txt"); ni.value=""; ni.placeholder="Note (invoice #, price list, why)"; ni.maxLength=200;
+  const pv=el("div","iv-prev"); const fee=(PR.data&&PR.data.fee)||{pct:2.9,fixed:.3};
+  const prev=()=>{ const n=ci.value===""?null:+ci.value; if(r.price==null||n==null||!(n>=0)){ pv.textContent=""; return; } const f=r.price*fee.pct/100+fee.fixed, pf=r.price-n-f; pv.textContent="Profit "+prMoney(pf)+" · margin "+prPct(pf/r.price)+" after card fee"; };
+  ci.oninput=prev; prev();
+  box.append(el("div","iv-form"), lblEl("Cost (landed, per unit)"), ci, lblEl("Supplier"), si, lblEl("Note"), ni, pv);
+  const go=el("button","btn","Save"); go.type="button";
+  go.onclick=async()=>{ const raw=ci.value.trim(); if(raw!=="" && !(+raw>=0)){ MC.toast("Type a cost in dollars, like 25.39","bad"); return; }
+    if(raw==="" && !r.parts && r.cost!=null && !confirm("Clear the cost for "+r.name+"?")) return;
+    go.disabled=true; go.textContent="Saving…";
+    try{ const res=await apiJ("/api/x/inv/price",{sku:r.sku, cost:raw===""?null:+raw, sup:si.value, note:ni.value});
+      for(const C of [PR.data&&PR.data.costs, IV.data&&IV.data.costs]) if(C){ if(res.cost==null) delete C[r.sku]; else C[r.sku]=res.cost; }
+      if(PR.data){ PR.data.meta=PR.data.meta||{}; PR.data.meta[r.sku]=res.meta; }
+      close(); MC.toast("Cost saved: "+r.name+(res.cost!=null?" "+money2(res.cost):" (from parts)"),"ok"); renderBoard(); }
+    catch(e){ MC.toast(errMsg(e),"bad"); go.disabled=false; go.textContent="Save"; } };
+  ci.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); go.click(); } };
+  box.append(rowOf(go, cancelBtn(close))); setTimeout(()=>{ ci.focus(); ci.select(); },30);
+}
+// Stocked parts / Custom order: cost per unit (tap to change) and value on the shelf, for Leads and Admins
+function ivValCell(r){
+  const x=el("div","iv-n"); x.dataset.l="Cost · value"; if(!ivCanCost() || r.kind==="sup") return x;
+  const cst=r.cost;
+  if(r.tracked && cst!=null && r.shelf>0) x.append(el("b",null,money2(cst*r.shelf)));
+  const b=el("button","iv-cost",cst!=null?money2(cst)+" ea":"Add cost"); b.type="button"; b.onclick=()=>prEditSku(r.sku,r.name,r.opt); x.append(b);
+  return x;
+}
+function prCsv(){
+  const t=((PR.data&&PR.data.target)||15)/100; const rows=prSorted(prRows().filter(r=>prFilterOk(r,PR.f)));
+  ivDownload("pricing-"+new Date().toISOString().slice(0,10)+".csv", [["SKU","Item","Option","Supplier","Price","Price from","Cost","Cost from","Card fee","Profit","Margin %","Cash margin %","Below target"]].concat(rows.map(r=>[r.sku,r.name,r.opt,r.meta.sup||"",r.price==null?"":r.price.toFixed(2),r.psrc,r.cost==null?"":r.cost.toFixed(2),r.own?(r.meta.src||"Station"):r.parts?"Parts":"",r.fee==null?"":r.fee.toFixed(2),r.profit==null?"":r.profit.toFixed(2),r.margin==null?"":(r.margin*100).toFixed(1),r.cash==null?"":(r.cash*100).toFixed(1),r.margin!=null&&r.margin<t?"yes":""])));
+}
+(function(){ const s=document.createElement("style"); s.textContent=
+  ".pr-t{display:grid;margin-top:6px}.pr-r{display:grid;grid-template-columns:minmax(220px,2.4fr) 92px 110px 84px 92px 80px 92px;gap:10px;align-items:center;padding:8px 4px;border-top:1px solid var(--line);font-size:14px}"+
+  ".pr-r.iv-h{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;border-top:0;position:sticky;top:0;background:var(--surface);z-index:1}.pr-r.iv-h>div:nth-child(n+2){text-align:right}"+
+  ".pr-r.below{background:rgba(178,107,0,.06)}.pr-r.loss{background:rgba(200,40,40,.07)}.pr-r .neg{color:var(--bad);font-weight:600}"+
+  ".iv-cost{background:none;border:0;padding:2px 0;font:inherit;font-size:12px;color:var(--brand);cursor:pointer;text-decoration:underline dotted;display:block;margin-left:auto;text-align:right}.pr-r .iv-cost{font-size:14px}"+
+  "@media (max-width:900px){.pr-r{grid-template-columns:1fr 1fr 1fr;gap:4px 10px}.pr-r.iv-h{display:none}.pr-r>.iv-it{grid-column:1/-1}.pr-r>.iv-n{text-align:left}.pr-r>.iv-n::before{content:attr(data-l);display:block;font-size:11px;color:var(--muted)}.iv-cost{margin-left:0;text-align:left}}";
+  document.head.append(s); })();
 
 // ===== tab wiring: Inventory > All items =====
 const IV_TABS=["tabBatch","tabPickup","tabSell","tabShipped","tabBarcodes","tabBackorders","tabAnalytics","tabExport","tabService","tabPreorders","tabTeam"];

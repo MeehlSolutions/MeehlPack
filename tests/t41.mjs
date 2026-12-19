@@ -73,7 +73,7 @@ await pg.click('#nav15 button[data-sec="inv"]'); await pg.waitForTimeout(300);
 ok(await pg.locator('#nav15sub button[data-for="tabInv"]').count()===1,"All items tab in Inventory section");
 await pg.click('#nav15sub button[data-for="tabInv"]'); await pg.waitForTimeout(1200);
 await pg.evaluate(()=>{ store.set("ivSec","stock"); IV.sec="stock"; renderBoard(); }); await pg.waitForTimeout(300);
-ok(await pg.locator(".iv-sec").count()===3, "three lists: Stocked parts, Custom order, Shipping supplies");
+ok(await pg.locator(".iv-sec").count()===4, "three lists + Pricing & margin (owner is Admin)");
 const rows=await pg.locator(".iv-r:not(.iv-h)").count(); ok(rows===3+2,"Stocked parts: 3 counted store items + 2 pre-built kits (Trickler listing and the old bundle left off) = "+rows);
 await pg.click('.iv-sec:has-text("Custom order")'); await pg.waitForTimeout(300);
 { const n=await pg.locator(".iv-r:not(.iv-h)").count(); const t=await pg.locator(".iv-t").innerText(); const hd=await pg.locator(".iv-card .order-head").innerText(); ok(n===2 && /Backorder/i.test(t) && /Not counted/i.test(t) && !/Count mode/.test(hd),"Custom order: 2 not-counted items, no Count mode ("+n+" "+t.replace(/\n/g," | ").slice(0,200)+" // "+hd.replace(/\n/g," ")+")"); }

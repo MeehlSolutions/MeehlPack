@@ -10,8 +10,9 @@ if a in s:
 else:
     k = s.index("export default APP;"); s = s[:k] + srv + "\n" + s[k:]
 anchor = '    if (p.startsWith("/api/x/inv/")) return await inv20(req, env, url, b);'
-hook = '    if (p === "/api/x/pl" || p.startsWith("/api/x/pl/")) return await pl22(req, env, url, w, b);\n' + anchor
-if hook not in s:
+line = '    if (p === "/api/x/pl" || p.startsWith("/api/x/pl/")) return await pl22(req, env, url, w, b);\n'
+hook = line + anchor
+if line not in s:
     assert s.count(anchor) == 1, "route anchor missing"; s = s.replace(anchor, hook)
 cron_old = "ctx.waitUntil(backorderSweep(env, false)"
 cron_new = 'ctx.waitUntil(salStep(env, 4).then(r => console.log("sales", JSON.stringify(r))).catch(e => console.log("sales err", e && e.message))); ' + cron_old
