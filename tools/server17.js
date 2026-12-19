@@ -1,6 +1,6 @@
 // ----- Phase 17: Team (schedule, availability, time off, closed days, announcements) -----
 // One KV doc "team". People are the staff list (+ "owner" for the main PIN).
-const TEAM_DEF = () => ({ avail: {}, shifts: {}, off: [], swaps: [], closed: [], news: [], cfg: { open: [0, 1, 2, 3, 4, 5, 6], from: "08:00", to: "16:30" } });
+const TEAM_DEF = () => ({ avail: {}, reqs: [], shifts: {}, off: [], swaps: [], closed: [], news: [], cfg: { open: [0, 1, 2, 3, 4, 5, 6], from: "08:00", to: "16:30" } });
 const T_DATE = /^\d{4}-\d{2}-\d{2}$/, T_TIME = /^\d{2}:\d{2}$/;
 const tId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const tDay = (d, n) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
@@ -16,9 +16,22 @@ async function teamPut(env, t) {
   for (const d of Object.keys(t.shifts)) if (d < old || !(t.shifts[d] || []).length) delete t.shifts[d];
   t.off = t.off.filter(o => o.to >= old2).slice(-500);
   t.swaps = [];
+  t.reqs = (t.reqs || []).filter(r => r.to >= old).slice(-400);
   t.closed = t.closed.filter(c => c.date >= old2).slice(-200);
   t.news = t.news.slice(-30);
   await kvPut(env, "team", t);
+}
+// put a "can work" range on the schedule as shifts, skipping closed days, approved time off and days already on
+function reqToShifts(t, r, start) {
+  let n = 0;
+  for (let d = start; d <= r.to; d = tDay(d, 1)) {
+    if (!r.days.includes(tDow(d))) continue;
+    if (!t.cfg.open.includes(tDow(d)) || t.closed.some(c => c.date === d && c.kind !== "carrier")) continue;
+    if (t.off.some(o => o.uid === r.uid && o.st === "approved" && o.from <= d && o.to >= d)) continue;
+    const L = t.shifts[d] = t.shifts[d] || []; if (L.some(x => x.uid === r.uid)) continue;
+    L.push({ id: tId(), uid: r.uid, from: r.start, to: r.end, note: "" }); n++;
+  }
+  return n;
 }
 async function team17(req, env, url, w, b) {
   if (!env.PACK_KV) return json({ error: "kv_not_configured" }, 501);
@@ -128,6 +141,26 @@ async function team17(req, env, url, w, b) {
       }
       await teamPut(env, t); return out();
     }
+    return bad("bad_action");
+  }
+  if (p === "/api/x/team/req") { // "I can work these dates": a date range + hours each day, shown on the calendar
+    const a = b.action; const today = dayKey();
+    if (a === "add") {
+      if (!T_DATE.test(b.from) || !T_DATE.test(b.to) || b.to < b.from) return bad("Pick the first and last day.");
+      if (!lead && b.from < today) return bad("Pick days from today on.");
+      if (tDay(b.from, 92) < b.to) return bad("Keep it to 3 months at a time.");
+      if (!T_TIME.test(b.start) || !T_TIME.test(b.end) || b.start >= b.end) return bad("Pick a start time before the end time.");
+      const days = Array.isArray(b.days) ? [...new Set(b.days.map(Number).filter(n => n >= 0 && n <= 6))] : [0, 1, 2, 3, 4, 5, 6];
+      if (!days.length) return bad("Tick at least one day of the week.");
+      const r = { id: tId(), uid, from: b.from, to: b.to, start: b.start, end: b.end, days, note: clip(b.note, 200), t: Date.now(), by: w.name };
+      t.reqs = (t.reqs || []); t.reqs.push(r);
+      let n = 0; if (b.shifts) n = reqToShifts(t, r, lead ? r.from : (r.from < today ? today : r.from));
+      await teamPut(env, t); const o = await (await out()).json(); o.changed = n; o.id = r.id; return json(o);
+    }
+    const r = (t.reqs || []).find(x => x.id === b.id); if (!r) return json({ error: "not_found" }, 404);
+    if (r.uid !== w.id && !lead) return no("That's someone else's.");
+    if (a === "del") { t.reqs = t.reqs.filter(x => x.id !== r.id); await teamPut(env, t); return out(); }
+    if (a === "shifts") { const n = reqToShifts(t, r, lead ? r.from : (r.from < today ? today : r.from)); await teamPut(env, t); const o = await (await out()).json(); o.changed = n; return json(o); }
     return bad("bad_action");
   }
   if (p === "/api/x/team/closed") {
