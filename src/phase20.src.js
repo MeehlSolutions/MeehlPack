@@ -1,0 +1,330 @@
+/* ---------- Phase 20 (Dec 19): Inventory > All items ----------
+   Every item the shop holds in one list: every Squarespace variant (tracked counts and Unlimited), the station's
+   pre-packed kits and packing supplies. Shows store stock, units sold but still on the shelf (waiting to ship),
+   on-shelf count, value at cost and the last change. Adjust one item (add / remove / set shelf count / start
+   tracking / make Unlimited) with a reason, or switch to Count mode and type (or scan) shelf counts for many.
+   Every change goes to one history (server KV "invlog", /api/x/inv/*). ---------- */
+const IV={data:null, err:"", busy:false, q:store.get("ivQ")||"", f:store.get("ivF")||"all", sort:store.get("ivSort")||"tracked", count:false, counted:{}, flash:"", lim:250, at:0};
+const IV_ADD=["received","found","returned","other"], IV_REM=["damaged","kit","sample","lost","personal","other"];
+const ivReasonTxt=k=>((IV.data&&IV.data.reasons)||{})[k]||({sale:"Sold",station:"Station"})[k]||k||"";
+const ivKey=()=>(window.crypto&&crypto.randomUUID)?crypto.randomUUID():"iv"+Date.now().toString(36)+Math.random().toString(36).slice(2,12);
+const ivNum=v=>(Math.round((+v||0)*100)/100).toLocaleString();
+async function ivLoad(force){
+  if(IV.busy) return; if(!force && IV.data && Date.now()-IV.at<60000) return;
+  IV.busy=true; if(BT.view==="inv") renderBoard();
+  try{ IV.data=await apiJ("/api/x/inv/all"); IV.err=""; IV.at=Date.now(); }catch(e){ IV.err=errMsg(e); }
+  IV.busy=false; if(BT.view==="inv") renderBoard();
+}
+// units sold and not shipped yet, by station SKU (ShipStation SKUs can be old SQ codes)
+function ivPendBy(){ const m=new Map(); for(const [raw,q] of Object.entries((IV.data&&IV.data.pending)||{})){ const k=resolve(raw)||norm(raw); m.set(k,(m.get(k)||0)+q); } return m; }
+function ivRows(){
+  const d=IV.data; if(!d) return [];
+  const pend=ivPendBy(), last=d.last||{}, costs=d.costs||{}, rows=[];
+  const cost=(...k)=>{ for(const x of k){ if(x && costs[norm(x)]!=null) return +costs[norm(x)]; } return null; };
+  for(const x of d.inventory||[]){
+    const a=CAT.v[x.variantId]; const sku=a?a[0]:(x.sku||"");
+    const nm=a&&CAT.i[sku]?itemName(sku):(x.descriptor||x.sku||"(no name)");
+    const p=(pend.get(sku)||0)+(x.sku && norm(x.sku)!==norm(sku)?(pend.get(norm(x.sku))||0):0);
+    const tracked=!x.unlimited;
+    rows.push({key:"s:"+x.variantId, kind:"store", vid:x.variantId, sku, sqSku:x.sku||"", name:nm, opt:a?itemOpt(sku):"", inCat:!!a, tracked, qty:tracked?(x.qty||0):null,
+      pend:p, shelf:tracked?(x.qty||0)+p:null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b))});
+  }
+  const defs=(d.prepack&&Array.isArray(d.prepack.defs))?d.prepack.defs:(typeof DEF_PACKS!=="undefined"?DEF_PACKS:[]);
+  for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:0, shelf:q, cost:null, last:last[k.sku]||null, inCat:true}); }
+  for(const s of d.supplies||[]){ rows.push({key:"u:"+s.id, kind:"sup", id:s.id, sku:"", name:s.name, opt:"Packing supply"+(s.low?" · low at "+s.low:""), tracked:true, qty:+s.count||0, pend:0, shelf:+s.count||0, low:+s.low||0, cost:null, last:last[s.id]||null, inCat:true}); }
+  return rows;
+}
+const ivLowAt=()=>typeof LOWSTOCK!=="undefined"?LOWSTOCK:2;
+const ivIsLow=r=>r.tracked && r.kind!=="pp" && (r.kind==="sup"?(r.low>0 && r.qty<=r.low):r.qty<=ivLowAt());
+const ivToday=t=>t && new Date(t).toDateString()===new Date().toDateString();
+const IV_FILTERS=[["all","All"],["tracked","Tracked"],["low","Low"],["out","Out"],["unlimited","Unlimited"],["waiting","Waiting to ship"],["station","Kits & supplies"],["changed","Changed today"],["nocat","Not in catalog"]];
+function ivFilterOk(r,f){
+  if(f==="tracked") return r.kind==="store" && r.tracked;
+  if(f==="low") return ivIsLow(r);
+  if(f==="out") return r.tracked && r.kind!=="pp" && r.qty<=0;
+  if(f==="unlimited") return !r.tracked;
+  if(f==="waiting") return r.pend>0;
+  if(f==="station") return r.kind!=="store";
+  if(f==="changed") return !!(r.last && ivToday(r.last.t));
+  if(f==="nocat") return r.kind==="store" && !r.inCat;
+  return true;
+}
+function ivMatch(r,q){ if(!q) return true; const hay=norm(r.name+" "+r.opt+" "+r.sku+" "+(r.sqSku||"")); const rs=resolve(q); if(rs && (norm(r.sku)===norm(rs))) return true; return norm(q).split(/\s+/).every(w=>hay.includes(w)); }
+function ivSorted(rows){
+  const by={
+    tracked:(a,b)=>(b.tracked-a.tracked)||(a.kind==="store"?0:1)-(b.kind==="store"?0:1)||a.name.localeCompare(b.name)||a.opt.localeCompare(b.opt),
+    name:(a,b)=>a.name.localeCompare(b.name)||a.opt.localeCompare(b.opt),
+    sku:(a,b)=>(a.sku||"~").localeCompare(b.sku||"~"),
+    low:(a,b)=>(a.tracked?a.qty:1e9)-(b.tracked?b.qty:1e9)||a.name.localeCompare(b.name),
+    high:(a,b)=>(b.tracked?b.qty:-1)-(a.tracked?a.qty:-1)||a.name.localeCompare(b.name),
+    value:(a,b)=>((b.shelf||0)*(b.cost||0))-((a.shelf||0)*(a.cost||0)),
+    changed:(a,b)=>((b.last&&b.last.t)||0)-((a.last&&a.last.t)||0)
+  }[IV.sort]||((a,b)=>0);
+  return rows.slice().sort(by);
+}
+function ivLastTxt(l){
+  if(!l) return "";
+  const ch=l.op==="inc"?"+"+ivNum(l.qty):l.op==="dec"?"−"+ivNum(l.qty):l.op==="set"?"set "+ivNum(l.qty):l.op==="unlimited"?"Unlimited":"";
+  return new Date(l.t).toLocaleDateString(undefined,{month:"numeric",day:"numeric"})+" · "+ch+(l.reason?" · "+ivReasonTxt(l.reason):"")+(l.who?" · "+l.who:"");
+}
+
+function renderInv(v){
+  const c=el("div","card iv-card");
+  const head=el("div","order-head"); const hl=el("div");
+  hl.append(el("div","order-no sm","Inventory · all items"), el("div","who","Everything in the store and on the station: store stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Unlimited items aren't counted by Squarespace."));
+  const acts=el("div","row"); acts.style.cssText="flex-wrap:wrap;gap:8px;align-items:center";
+  acts.append(xBtn(IV.busy?"Loading…":"Refresh",()=>ivLoad(true)), xBtn(IV.count?"Done counting":"Count mode",()=>{ IV.count=!IV.count; if(!IV.count && Object.keys(IV.counted).length && !confirm("Leave Count mode without saving "+Object.keys(IV.counted).length+" count(s)?")){ IV.count=true; return; } if(!IV.count) IV.counted={}; renderBoard(); }, IV.count?"":"ghost"),
+    xBtn("History",()=>ivHistory()), xBtn("Download CSV",()=>ivCsv()));
+  head.append(hl, acts); c.append(head);
+  if(IV.err) c.append(el("div","err",IV.err));
+  const d=IV.data;
+  if(!d){ c.append(el("p","hint",IV.busy?"Loading every item from Squarespace… (a few seconds)":"Not loaded yet.")); v.append(c); if(!IV.busy && !IV.err) ivLoad(); return; }
+  if(d.invErr) c.append(el("div","err","Store stock: "+d.invErr));
+  if(d.pendErr) c.append(el("p","hint","Couldn't read orders waiting to ship from ShipStation, so “waiting” shows 0. "+d.pendErr));
+  const all=ivRows();
+  // summary tiles
+  const tr=all.filter(r=>r.tracked), shelfUnits=tr.filter(r=>r.kind==="store").reduce((a,r)=>a+Math.max(0,r.shelf),0);
+  const val=tr.reduce((a,r)=>a+(r.cost&&r.shelf>0?r.cost*r.shelf:0),0), noCost=tr.filter(r=>r.kind==="store" && r.shelf>0 && r.cost==null).length;
+  const tiles=el("div","iv-tiles");
+  const tile=(n,t,f,cls)=>{ const b=el("button","iv-tile"+(cls?" "+cls:"")+(IV.f===f?" on":"")); b.type="button"; b.append(el("b",null,String(n)), el("span",null,t)); b.onclick=()=>{ IV.f=IV.f===f?"all":f; store.set("ivF",IV.f); IV.lim=250; renderBoard(); }; tiles.append(b); };
+  tile(all.filter(r=>r.kind==="store").length,"store items","all");
+  tile(tr.filter(r=>r.kind==="store").length,"tracked","tracked");
+  tile(ivNum(shelfUnits),"units on shelf","tracked");
+  tile(all.filter(ivIsLow).length,"low (≤"+ivLowAt()+")","low",all.some(ivIsLow)?"warn":"");
+  { const out=all.filter(r=>ivFilterOk(r,"out")).length; tile(out,"out","out",out?"bad":""); }
+  tile(all.filter(r=>r.pend>0).reduce((a,r)=>a+r.pend,0),"units waiting to ship","waiting");
+  if(val>0){ const t=el("div","iv-tile static"); t.append(el("b",null,money2(val)), el("span",null,"on shelf at cost"+(noCost?" ("+noCost+" without a cost)":""))); t.title="Shelf units × product cost from Reports > Profit (Admin sets costs)"; tiles.append(t); }
+  c.append(tiles);
+  // search, filters, sort
+  const bar=el("div","iv-bar");
+  const q=el("input","txt iv-q"); q.id="ivQ"; q.placeholder="Search or scan: name, SKU, option"; q.value=IV.q; q.autocomplete="off"; q.spellcheck=false;
+  let tq; q.oninput=()=>{ clearTimeout(tq); tq=setTimeout(()=>{ IV.q=q.value; store.set("ivQ",IV.q); IV.lim=250; const p=q.selectionStart; renderBoard(); const n=$("ivQ"); if(n){ n.focus(); try{ n.setSelectionRange(p,p); }catch(e){} } },180); };
+  const so=el("select","bt-sel"); so.setAttribute("aria-label","Sort");
+  [["tracked","Tracked first"],["name","Name"],["sku","SKU"],["low","Fewest first"],["high","Most first"],["value","Value"],["changed","Recently changed"]].forEach(([k,t])=>{ const o=el("option",null,"Sort: "+t); o.value=k; o.selected=IV.sort===k; so.append(o); });
+  so.onchange=()=>{ IV.sort=so.value; store.set("ivSort",IV.sort); renderBoard(); };
+  bar.append(q, so); c.append(bar);
+  const chips=el("div","qchips iv-chips");
+  IV_FILTERS.forEach(([k,t])=>{ const n=all.filter(r=>ivFilterOk(r,k)).length; if(k!=="all" && !n && IV.f!==k) return; const b=el("button","qchip"+(IV.f===k?" on":""),t); b.type="button"; b.append(el("i",null,String(n))); b.onclick=()=>{ IV.f=k; store.set("ivF",k); IV.lim=250; renderBoard(); }; chips.append(b); });
+  c.append(chips);
+  if(IV.count) c.append(el("div","note-box","Count mode: type what's physically on the shelf (or scan items: each scan adds 1). Store stock becomes the count minus units waiting to ship, because those are sold but still on the shelf. Nothing changes until you press Save."));
+  const rows=ivSorted(all.filter(r=>ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
+  const t=el("div","iv-t"); const h=el("div","iv-r iv-h");
+  ["Item","SKU","Store","Waiting","On shelf","Value","Last change",IV.count?"Counted":""].forEach(x=>h.append(el("div",null,x))); t.append(h);
+  rows.slice(0,IV.lim).forEach(r=>t.append(ivRow(r)));
+  if(!rows.length) t.append(el("p","hint",IV.q?"Nothing matches “"+IV.q+"”.":"Nothing here."));
+  c.append(t);
+  if(rows.length>IV.lim){ const m=xBtn("Show all "+rows.length+" ("+(rows.length-IV.lim)+" more)",()=>{ IV.lim=1e9; renderBoard(); }); m.style.marginTop="10px"; c.append(m); }
+  c.append(el("p","hint","Showing "+Math.min(rows.length,IV.lim)+" of "+rows.length+(IV.at?" · loaded "+new Date(IV.at).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}):"")));
+  if(IV.count){ const n=Object.keys(IV.counted).length; const sb=el("div","iv-save");
+    sb.append(el("b",null,n?n+" count"+(n===1?"":"s")+" typed":"Type counts to save"), xBtn("Save counts",()=>ivSaveCounts(),""), xBtn("Clear",()=>{ IV.counted={}; renderBoard(); }));
+    sb.querySelectorAll("button")[0].disabled=!n; c.append(sb); }
+  v.append(c);
+}
+function ivRow(r){
+  const row=el("div","iv-r"+(IV.flash===r.key?" flashrow":"")+(ivFilterOk(r,"out")?" out":ivIsLow(r)?" low":"")); row.dataset.k=r.key;
+  const it=el("div","iv-it"); it.append(el("b",null,r.name)); if(r.opt) it.append(el("span","bt-sub",r.opt));
+  const tags=el("span","qtags");
+  if(r.kind==="pp") tags.append(el("span","tag","Kit")); if(r.kind==="sup") tags.append(el("span","tag","Supply"));
+  if(r.kind==="store" && !r.inCat) tags.append(el("span","tag warn","Not in station catalog"));
+  if(tags.childNodes.length) it.append(tags);
+  row.append(it, el("div","iv-sku mono",r.sku||(r.kind==="sup"?"—":"")));
+  const stCell=el("div","iv-n");
+  if(!r.tracked) stCell.append(el("span","tag"+(r.back?" warn":""),r.back?"Unlimited · backorder":"Unlimited")); else stCell.append(el("b",null,ivNum(r.qty)));
+  const nc=(t,l)=>{ const x=el("div","iv-n",t); x.dataset.l=l; return x; }; stCell.dataset.l="Store";
+  row.append(stCell, nc(r.pend?String(r.pend):"","Waiting"), nc(r.tracked?ivNum(r.shelf):"","On shelf"),
+    nc(r.cost!=null&&r.tracked&&r.shelf>0?money2(r.cost*r.shelf):"","Value"), el("div","iv-last bt-sub",ivLastTxt(r.last)));
+  const a=el("div","iv-act");
+  if(IV.count){
+    if(r.tracked){ const i=el("input","qin iv-cnt"); i.type="number"; i.min="0"; i.step=r.kind==="sup"?"any":"1"; i.inputMode="decimal"; i.placeholder=ivNum(r.shelf); i.value=IV.counted[r.key]!=null?IV.counted[r.key]:""; i.dataset.k=r.key; i.setAttribute("aria-label","Counted on shelf: "+r.name);
+      i.oninput=()=>{ if(i.value==="") delete IV.counted[r.key]; else IV.counted[r.key]=i.value; const sb=document.querySelector(".iv-save b"); const n=Object.keys(IV.counted).length; if(sb){ sb.textContent=n?n+" count"+(n===1?"":"s")+" typed":"Type counts to save"; sb.nextSibling.disabled=!n; } diff(); };
+      i.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); const all=[...document.querySelectorAll(".iv-cnt")]; const n=all[all.indexOf(i)+1]; if(n) n.focus(); } };
+      const df=el("span","bt-sub iv-diff"); const diff=()=>{ const v=IV.counted[r.key]; if(v==null||v===""){ df.textContent=""; return; } const d=+v-r.shelf; df.textContent=d===0?"no change":(d>0?"+":"")+ivNum(d); df.className="bt-sub iv-diff "+(d===0?"":d>0?"up":"down"); }; diff();
+      a.append(i, df);
+    } else a.append(xBtn("Start tracking",()=>ivAdjust(r,"track")));
+  } else {
+    if(r.tracked){ a.append(xBtn("−",()=>ivAdjust(r,"rem")), xBtn("+",()=>ivAdjust(r,"add"))); a.querySelectorAll("button").forEach((b,i)=>{ b.title=i?"Add stock":"Remove stock"; b.classList.add("iv-pm"); }); }
+    a.append(xBtn(r.tracked?"Adjust…":"Start tracking…",()=>ivAdjust(r,r.tracked?"set":"track")));
+  }
+  row.append(a);
+  return row;
+}
+
+// ----- one item: add / remove / set count / start tracking / make Unlimited -----
+function ivAdjust(r, start){
+  const {box,close}=modal("Adjust: "+r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), 560);
+  const info=el("div","iv-info");
+  const stat=(t,v)=>{ const s=el("div"); s.append(el("span","bt-sub",t), el("b",null,v)); info.append(s); };
+  if(r.kind==="store"){ stat("Store stock", r.tracked?ivNum(r.qty):"Unlimited"); stat("Waiting to ship", String(r.pend||0)); if(r.tracked) stat("On shelf", ivNum(r.shelf)); }
+  else stat(r.kind==="pp"?"Kits on shelf":"On hand", ivNum(r.qty));
+  if(r.sku) stat("SKU", r.sku);
+  box.append(info);
+  const modes=r.tracked?[["add","Add"],["rem","Remove"],["set","Set shelf count"]].concat(r.kind==="store"?[["unl","Make Unlimited"]]:[]):[["track","Start tracking"]];
+  let m=modes.some(x=>x[0]===start)?start:modes[0][0];
+  const seg=el("div","qchips"); box.append(seg);
+  const body=el("div","iv-form"); box.append(body);
+  const msg=el("div","iv-prev"); const go=el("button","btn","Save"); go.type="button"; let keySig="", saveKey="";
+  function draw(){
+    seg.textContent=""; modes.forEach(([k,t])=>{ const b=el("button","qchip"+(m===k?" on":""),t); b.type="button"; b.onclick=()=>{ m=k; draw(); }; seg.append(b); });
+    body.textContent="";
+    if(m==="unl"){ body.append(el("p","hint","Squarespace stops counting this item and customers can order any amount (backorder). Use this for items you order in when they sell; the "+r.qty+" in stock now won't be counted any more.")); msg.textContent="Store stock: "+ivNum(r.qty)+" → Unlimited"; go.textContent="Make Unlimited"; go.disabled=false; return; }
+    const qlab=m==="add"?"How many to add":m==="rem"?"How many to remove":m==="set"||m==="track"?"Counted on the shelf now":"";
+    const qi=el("input","txt"); qi.type="number"; qi.min="0"; qi.step=r.kind==="sup"?"any":"1"; qi.inputMode="decimal"; qi.id="ivQty"; qi.value=m==="add"||m==="rem"?"1":"";
+    const rs=el("select","bt-sel"); rs.id="ivWhy";
+    const list=m==="add"?IV_ADD:m==="rem"?IV_REM:m==="track"?["track"]:["count","found","lost","damaged","other"];
+    list.forEach(k=>{ const o=el("option",null,ivReasonTxt(k)); o.value=k; rs.append(o); });
+    const nt=el("input","txt"); nt.id="ivNote"; nt.placeholder="Note (optional; PO #, who, why)"; nt.maxLength=200;
+    body.append(lblEl(qlab), qi, lblEl("Reason"), rs, lblEl("Note"), nt);
+    if(m==="track" && !r.back) body.append(el("p","hint","Squarespace will count this item from now on and it sells out at 0. Leave it Unlimited if you order it in after each sale."));
+    const prev=()=>{
+      const n=+qi.value; const ok=qi.value!=="" && n>=0 && (r.kind==="sup"||Number.isInteger(n)) && (m==="set"||m==="track"||n>0);
+      go.disabled=!ok; go.textContent="Save";
+      if(!ok){ msg.textContent=qi.value===""?"":"Type a whole number."; return; }
+      if(r.kind!=="store"){ const nv=m==="add"?r.qty+n:m==="rem"?Math.max(0,r.qty-n):n; msg.textContent=(r.kind==="pp"?"Kits":"On hand")+": "+ivNum(r.qty)+" → "+ivNum(nv); return; }
+      if(m==="add"||m==="rem"){ const nv=r.qty+(m==="add"?n:-n); msg.textContent="Store stock: "+ivNum(r.qty)+" → "+ivNum(Math.max(0,nv))+(nv<0?" (can't go below 0)":""); go.disabled=nv<0; return; }
+      const st=Math.max(0,n-(r.pend||0));
+      msg.textContent="Store stock: "+(r.tracked?ivNum(r.qty):"Unlimited")+" → "+st+(r.pend?" ("+n+" on the shelf minus "+r.pend+" waiting to ship)":"");
+    };
+    qi.oninput=prev; qi.onkeydown=e=>{ if(e.key==="Enter" && !go.disabled){ e.preventDefault(); go.click(); } }; prev();
+    setTimeout(()=>{ qi.focus(); qi.select(); },30);
+  }
+  go.onclick=async()=>{
+    let line, reason;
+    if(m==="unl"){ line={op:"unlimited"}; reason="unlimited"; }
+    else { const n=+$("ivQty").value; reason=$("ivWhy").value;
+      if(m==="add") line={op:"inc",qty:n}; else if(m==="rem") line={op:"dec",qty:n};
+      else line={op:"set",qty:r.kind==="store"?Math.max(0,n-(r.pend||0)):n}; }
+    const note=m==="unl"?"":$("ivNote").value.trim();
+    if(reason==="other" && !note){ MC.toast("Add a short note when the reason is Other","bad"); $("ivNote").focus(); return; }
+    Object.assign(line,{kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), before:r.tracked?r.qty:null});
+    const sig=JSON.stringify([reason,note,line]); if(sig!==keySig){ keySig=sig; saveKey=ivKey(); }
+    go.disabled=true; go.textContent="Saving…";
+    try{ const res=await apiJ("/api/x/inv/adjust",{key:saveKey, reason, note, lines:[line]}); ivApplied(res.entries||[]); close(); MC.toast("Saved: "+r.name+" "+ivLastTxt(res.entries&&res.entries[0]).split(" · ")[1],"ok"); }
+    catch(e){ MC.toast(errMsg(e),"bad"); go.disabled=false; go.textContent="Save"; }
+  };
+  draw();
+  const hist=el("div","iv-hist"); hist.append(el("p","hint","Loading history…"));
+  box.append(msg, rowOf(go, cancelBtn(close), xBtn("Full history",()=>{ close(); ivHistory(r); })), hist);
+  apiJ("/api/x/inv/log?n=8&k="+encodeURIComponent(r.vid||r.id||r.sku)).then(x=>{ hist.textContent=""; if(!(x.log||[]).length){ hist.append(el("p","hint","No changes recorded yet.")); return; } hist.append(el("div","bt-sub","Recent changes")); x.log.forEach(e=>hist.append(el("div","bt-sub",ivLastTxt(e)+(e.before!=null&&e.after!=null?" ("+ivNum(e.before)+" → "+ivNum(e.after)+")":"")+(e.note?" · “"+e.note+"”":"")))); }).catch(()=>{ hist.textContent=""; });
+}
+// patch the loaded list (and the station's stock map) without waiting for a reload
+function ivApplied(entries){
+  const d=IV.data; if(!d) return;
+  for(const e of entries){
+    d.last=d.last||{}; d.last[e.vid||e.id]={t:e.t, who:e.who, op:e.op, qty:e.qty, reason:e.reason};
+    if(e.kind==="store"){ const x=(d.inventory||[]).find(i=>i.variantId===e.vid); if(!x) continue;
+      if(e.op==="unlimited"){ x.unlimited=true; x.qty=null; } else { const cur=x.unlimited?0:(x.qty||0); x.unlimited=false; x.qty=e.op==="set"?e.qty:Math.max(0,cur+(e.op==="inc"?e.qty:-e.qty)); }
+      const s=CAT.v[e.vid]; const st=(s&&STK.get(s[0]))||[...STK.values()].find(v=>v.vid===e.vid); if(st){ st.unlimited=x.unlimited; st.qty=x.qty; }
+    } else if(e.kind==="pp"){ d.prepack.counts[e.id]=e.after; if(typeof PP!=="undefined") PP.counts[e.id]=e.after; }
+    else { const s=(d.supplies||[]).find(i=>i.id===e.id); if(s) s.count=e.after; if(typeof SUP!=="undefined" && SUP.items){ const t=SUP.items.find(i=>i.id===e.id); if(t) t.count=e.after; } }
+  }
+  if(BT.view==="inv") renderBoard(); if(typeof renderQueue==="function") renderQueue();
+}
+// ----- Count mode save -----
+async function ivSaveCounts(){
+  const rows=new Map(ivRows().map(r=>[r.key,r]));
+  const lines=[];
+  for(const [k,v] of Object.entries(IV.counted)){ const r=rows.get(k); if(!r||!r.tracked||v==="") continue; const n=+v;
+    if(!(n>=0) || (r.kind!=="sup" && !Number.isInteger(n))){ MC.toast("“"+r.name+"”: type a whole number","bad"); return; }
+    const want=r.kind==="store"?Math.max(0,n-(r.pend||0)):n; if(want===r.qty) continue;
+    lines.push({kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), op:"set", qty:want, before:r.qty, _r:r, _n:n}); }
+  if(!lines.length){ IV.counted={}; MC.toast("All counts match, nothing to change","ok"); renderBoard(); return; }
+  const {box,close}=modal("Save "+lines.length+" count"+(lines.length===1?"":"s"), 640);
+  const l=el("div","iv-hist"); lines.forEach(x=>l.append(el("div",null,x.name+": "+ivNum(x.before)+" → "+ivNum(x.qty)+(x._r.pend?" (counted "+x._n+", "+x._r.pend+" waiting to ship)":""))));
+  const rs=el("select","bt-sel"); ["count","found","lost","damaged","other"].forEach(k=>{ const o=el("option",null,ivReasonTxt(k)); o.value=k; rs.append(o); });
+  const nt=el("input","txt"); nt.placeholder="Note (optional, e.g. year-end count)"; nt.maxLength=200;
+  const go=el("button","btn buy","Save "+lines.length); go.type="button";
+  box.append(l, lblEl("Reason"), rs, lblEl("Note"), nt, rowOf(go, cancelBtn(close)));
+  let done=0, keys=[], fixed=null;
+  go.onclick=async()=>{
+    if(rs.value==="other" && !nt.value.trim()){ MC.toast("Add a short note when the reason is Other","bad"); return; }
+    if(!fixed){ fixed={reason:rs.value, note:nt.value.trim()}; rs.disabled=true; nt.disabled=true; }
+    go.disabled=true; go.textContent="Saving…";
+    try{ for(let i=done;i<lines.length;i+=50){ const part=lines.slice(i,i+50).map(({_r,_n,...x})=>x); const b=i/50; keys[b]=keys[b]||ivKey();
+        const res=await apiJ("/api/x/inv/adjust",{key:keys[b], reason:fixed.reason, note:fixed.note, lines:part}); ivApplied(res.entries||[]); done+=part.length;
+        lines.slice(i,i+50).forEach(x=>delete IV.counted[x._r.key]); }
+      close(); IV.count=false; IV.counted={}; MC.toast("Saved "+done+" count"+(done===1?"":"s"),"ok"); renderBoard();
+    }catch(e){ MC.toast((done?"Saved "+done+", then: ":"")+errMsg(e),"bad"); go.disabled=false; go.textContent="Try again"; renderBoard(); }
+  };
+}
+// ----- history -----
+async function ivHistory(r){
+  const {box,close}=modal(r?"History: "+r.name:"Inventory history", 900);
+  const q=el("input","txt"); q.placeholder="Filter: item, SKU, person, reason"; const list=el("div","iv-hlist"); const dl=xBtn("Download CSV",()=>{});
+  box.append(rowOf(q, dl, cancelBtn(close)), list); list.append(el("p","hint","Loading…"));
+  let log=[];
+  try{ log=(await apiJ("/api/x/inv/log?n=1000"+(r?"&k="+encodeURIComponent(r.vid||r.id||r.sku):""))).log||[]; }catch(e){ list.textContent=""; list.append(el("div","err",errMsg(e))); return; }
+  const nm=e=>e.name||(e.vid&&CAT.v[e.vid]?itemName(CAT.v[e.vid][0])+(itemOpt(CAT.v[e.vid][0])?" · "+itemOpt(CAT.v[e.vid][0]):""):"")||e.sku||e.id||e.vid;
+  const chg=e=>e.op==="inc"?"+"+ivNum(e.qty):e.op==="dec"?"−"+ivNum(e.qty):e.op==="set"?"set to "+ivNum(e.qty):"Unlimited";
+  const shown=()=>{ const f=norm(q.value); return log.filter(e=>!f || norm([nm(e),e.sku,e.who,ivReasonTxt(e.reason),e.note].join(" ")).includes(f)); };
+  const draw=()=>{ list.textContent=""; const L=shown();
+    if(!L.length){ list.append(el("p","hint",log.length?"Nothing matches.":"No changes recorded yet. Changes from this page, Receive, Count, Sell and returns show here from now on.")); return; }
+    const h=el("div","iv-hr iv-h"); ["When","Who","Item","Change","Before → after","Reason","Note"].forEach(x=>h.append(el("div",null,x))); list.append(h);
+    L.slice(0,400).forEach(e=>{ const r2=el("div","iv-hr"); r2.append(el("div",null,new Date(e.t).toLocaleString([], {month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"})), el("div",null,e.who||""), el("div",null,nm(e)), el("b",null,chg(e)),
+      el("div",null,e.before!=null||e.after!=null?(e.before!=null?ivNum(e.before):"?")+" → "+(e.after!=null?ivNum(e.after):e.op==="unlimited"?"Unlimited":"?"):""), el("div",null,ivReasonTxt(e.reason)+(e.src&&e.src!=="inventory"?" ("+e.src+")":"")), el("div","bt-sub",e.note||"")); list.append(r2); });
+  };
+  q.oninput=draw; draw();
+  dl.onclick=()=>ivDownload("inventory-history-"+new Date().toISOString().slice(0,10)+".csv", [["When","Who","Item","SKU","Change","Qty","Before","After","Reason","Source","Note"]].concat(shown().map(e=>[new Date(e.t).toLocaleString(),e.who,nm(e),e.sku||"",e.op,e.qty==null?"":e.qty,e.before==null?"":e.before,e.after==null?"":e.after,ivReasonTxt(e.reason),e.src||"",e.note||""])));
+}
+function ivDownload(name, rows){
+  const csv=rows.map(r=>r.map(x=>{ const s=String(x==null?"":x); return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s; }).join(",")).join("\n");
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"})); a.download=name; document.body.append(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000);
+}
+function ivCsv(){
+  const rows=ivSorted(ivRows().filter(r=>ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
+  ivDownload("inventory-"+new Date().toISOString().slice(0,10)+".csv", [["Item","Option","SKU","Squarespace SKU","Type","Store stock","Waiting to ship","On shelf","Unit cost","Value","Last change"]].concat(rows.map(r=>[r.name,r.opt,r.sku,r.sqSku||"",r.kind==="store"?"Store":r.kind==="pp"?"Kit":"Supply",r.tracked?r.qty:"Unlimited",r.pend||0,r.tracked?r.shelf:"",r.cost==null?"":r.cost,r.cost!=null&&r.tracked?Math.round(r.cost*r.shelf*100)/100:"",ivLastTxt(r.last)])));
+}
+
+// ===== tab wiring: Inventory > All items =====
+const IV_TABS=["tabBatch","tabPickup","tabSell","tabShipped","tabBarcodes","tabBackorders","tabAnalytics","tabExport","tabService","tabPreorders","tabTeam"];
+const _renderBoard20=renderBoard;
+renderBoard=function(){
+  const v=$("batchView"); if(!v) return;
+  const tb=$("tabInv"); if(tb) tb.setAttribute("aria-pressed", String(mode==="batch" && BT.view==="inv"));
+  if(BT.view==="inv"){ IV_TABS.forEach(id=>{ const e=$(id); if(e) e.setAttribute("aria-pressed","false"); }); document.body.classList.remove("tm-on");
+    const ae=document.activeElement, keep=ae&&ae.classList&&ae.classList.contains("iv-cnt")?ae.dataset.k:null, sy=scrollY;
+    v.textContent=""; renderInv(v);
+    if(keep){ const n=v.querySelector('.iv-cnt[data-k="'+keep+'"]'); if(n){ n.focus(); scrollTo(0,sy); } }
+    return; }
+  _renderBoard20();
+};
+const _boardScan20=boardScan;
+boardScan=function(code){
+  if(BT.view!=="inv") return _boardScan20(code);
+  const sku=resolve(code); const rows=ivRows();
+  const r=rows.find(x=>(sku && norm(x.sku)===norm(sku)) || norm(x.sku)===norm(code) || norm(x.sqSku||"")===norm(code));
+  if(!r){ IV.q=String(code).trim(); renderBoard(); beep(false); feedback("bad","No item with that code", code); return; }
+  if(IV.count && r.tracked){ const cur=IV.counted[r.key]; IV.counted[r.key]=String((cur==null||cur===""?0:+cur)+1); IV.q=""; IV.f="all"; IV.flash=r.key; renderBoard();
+    const n=document.querySelector('.iv-cnt[data-k="'+r.key+'"]'); if(n) n.scrollIntoView({block:"center"}); beep(true); feedback("ok",r.name+(r.opt?" · "+r.opt:"")+": counted "+IV.counted[r.key], code); return; }
+  IV.q=r.sku||r.name; IV.flash=r.key; store.set("ivQ",IV.q); renderBoard(); beep(true);
+  feedback("ok",r.name+(r.opt?" · "+r.opt:"")+": "+(r.tracked?"store "+ivNum(r.qty)+(r.pend?", "+r.pend+" waiting":"")+", on shelf "+ivNum(r.shelf):"Unlimited"), code);
+};
+(function(){
+  const before=$("tabStock"); if(!before || $("tabInv")) return;
+  const b=el("button",null,"All items"); b.id="tabInv"; b.type="button"; b.setAttribute("aria-pressed","false"); b.title="Every item in inventory: stock, on shelf, adjust, count, history";
+  b.onclick=()=>{ BT.view="inv"; setMode("batch"); renderBoard(); ivLoad(); feedback("idle", IV.count?"Count mode: scan an item to add 1 to its count.":"Scan an item to find it."); setTimeout(()=>{ const q=$("ivQ"); if(q && !IV.count && innerWidth>700) q.focus(); },60); };
+  before.before(b);
+  IV_TABS.forEach(id=>{ const e=$(id); if(!e) return; const o2=e.onclick; e.onclick=(ev)=>{ if(BT.view==="inv") BT.view="list"; o2&&o2(ev); }; });
+})();
+const _setMode20=setMode;
+setMode=function(m){ if(m!=="batch"){ const e=$("tabInv"); if(e) e.setAttribute("aria-pressed","false"); } return _setMode20(m); };
+// the Stock tab links here too
+if(typeof renderStock==="function"){ const _rs20=renderStock; renderStock=function(){ _rs20.apply(this,arguments); const v=$("stockView"); if(!v || v.querySelector(".iv-link")) return;
+  const c=el("div","card iv-link"); const h=el("div","order-head"); const l=el("div"); l.append(el("div","order-no sm","All items"), el("div","who","Every item with store stock, on-shelf counts and history. Adjust or count from there."));
+  h.append(l, xBtn("Open All items",()=>$("tabInv").click(),"")); c.append(h); v.prepend(c); }; }
+window.addEventListener("beforeunload", e=>{ if(IV.count && Object.keys(IV.counted).length){ e.preventDefault(); e.returnValue=""; } });
+(function(){ const s=document.createElement("style"); s.textContent=
+  ".iv-tiles{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.iv-tile{display:grid;gap:2px;text-align:left;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);min-width:110px;cursor:pointer;font:inherit;color:inherit}"+
+  ".iv-tile b{font-size:20px}.iv-tile span{font-size:12px;color:var(--muted)}.iv-tile.on{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand)}.iv-tile.warn b{color:var(--warn,#b26b00)}.iv-tile.bad b{color:var(--bad)}.iv-tile.static{cursor:default}"+
+  ".iv-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.iv-q{flex:1 1 280px;min-width:0}.iv-chips{margin:8px 0}"+
+  ".iv-t{display:grid;margin-top:6px}.iv-r{display:grid;grid-template-columns:minmax(200px,2.2fr) minmax(110px,1.1fr) 92px 70px 74px 84px minmax(130px,1.2fr) minmax(170px,auto);gap:10px;align-items:center;padding:8px 4px;border-top:1px solid var(--line);font-size:14px}"+
+  ".iv-r.iv-h{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;border-top:0;position:sticky;top:0;background:var(--surface);z-index:1}"+
+  ".iv-it{display:grid;gap:2px;min-width:0}.iv-it b{font-weight:600}.iv-sku{font-size:12px;overflow-wrap:anywhere}.iv-n{text-align:right;font-variant-numeric:tabular-nums}.iv-r.iv-h>div:nth-child(n+3):nth-child(-n+6){text-align:right}"+
+  ".iv-r.out .iv-n b{color:var(--bad)}.iv-r.low .iv-n b{color:var(--warn,#b26b00)}.iv-last{font-size:12px}"+
+  ".iv-act{display:flex;gap:6px;justify-content:flex-end;align-items:center;flex-wrap:wrap}.iv-pm{min-width:38px;font-weight:700}.iv-cnt{width:86px}.iv-diff.up{color:var(--ok)}.iv-diff.down{color:var(--bad)}"+
+  ".iv-save{position:sticky;bottom:calc(var(--dock-h,96px) + 8px);display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:12px;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.12);z-index:3}"+
+  ".iv-info{display:flex;flex-wrap:wrap;gap:16px}.iv-info>div{display:grid}.iv-info b{font-size:18px}.iv-form{display:grid;gap:4px}.iv-prev{font-weight:600;min-height:1.3em}.iv-hist{display:grid;gap:4px;max-height:260px;overflow:auto}"+
+  ".iv-hlist{display:grid;max-height:65vh;overflow:auto}.iv-hr{display:grid;grid-template-columns:110px 90px minmax(160px,1.6fr) 90px 110px 140px minmax(120px,1fr);gap:8px;padding:6px 2px;border-top:1px solid var(--line);font-size:13px}.iv-hr.iv-h{font-size:12px;color:var(--muted);border-top:0}"+
+  "@media (max-width:900px){.iv-r{grid-template-columns:1fr auto auto;gap:4px 10px}.iv-r.iv-h{display:none}.iv-r>.iv-it{grid-column:1/-1}.iv-r>.iv-sku{grid-column:1/-1}"+
+  ".iv-r>.iv-n:empty,.iv-r>.iv-last:empty{display:none}.iv-r>.iv-n::before{content:attr(data-l);display:block;font-size:11px;color:var(--muted);text-align:left}.iv-r>.iv-n{text-align:left}.iv-r>.iv-last,.iv-r>.iv-act{grid-column:1/-1}.iv-act{justify-content:flex-start}"+
+  ".iv-hr{grid-template-columns:1fr 1fr}.iv-hr.iv-h{display:none}.iv-bar>*{flex:1 1 100%}.iv-save .btn{flex:0 0 auto}}";
+  document.head.append(s); })();

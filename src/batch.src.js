@@ -54,7 +54,7 @@ function batchInfo(x){
   if(x.international) return {why:"International: ship it on its own"};
   if(!STK.size) return {why:"Checking stock…", wait:true};
   if(orderStock(x)==="back" && !boOk(x)) return {why:"Has a backorder item", bo:true};
-  if(typeof addrIssues==="function"){ const bad=addrIssues(x.ship_to, x.international).filter(a=>a.bad); if(bad.length) return {why:"Address problem: "+bad.map(a=>a.t).join("; ")}; }
+  if(typeof addrIssues==="function"){ const bad=addrIssues(x.ship_to, x.international).filter(a=>a.bad); if(bad.length) return {why:"Address problem: "+bad.map(a=>a.t).join("; "), addr:true}; }
   const P=profiles().map, pk=[];
   for(const it of x.items||[]){
     const p=P.get(itemSku(it));
@@ -65,6 +65,23 @@ function batchInfo(x){
   if(pk.length>10) return {why:"More than 10 boxes: ship it on its own"};
   return {pk};
 }
+// boxes from the packing setup, ignoring stock and address checks (null when an item has no pre-boxed entry)
+function btBoxes(x){ const P=profiles().map, pk=[];
+  for(const it of x.items||[]){ const p=P.get(itemSku(it)); if(!p) return null; for(let i=0;i<(it.qty||1);i++) pk.push(...p.map(b=>({...b}))); }
+  return pk.length && pk.length<=10 ? pk : null; }
+// What a ticked order becomes in a batch: {pk, setup, warn} or {why}. Any order can go in, except ones that already
+// have a label, are on hold, or are international (customs). Backorders and address warnings ship with a warning.
+function btRowInfo(x){
+  if(x.status && x.status!=="pending") return {why:"Already has a label"};
+  if(x.hold) return {why:"On hold"};
+  if(x.international) return {why:"International: ship it on its own"};
+  let i=batchInfo(x), warn="";
+  if(!i.pk && (i.bo || i.addr)){ warn=i.addr?"":i.why; const b=btBoxes(x); i=b?{pk:b}:{loose:true}; }
+  if(!i.pk && i.loose){ const B=BOXES.find(b=>b.name===store.get("btLastBox"))||BOXES[0]||{name:"Box",l:12,w:9,h:6}; return {pk:[{box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:0}], setup:true, warn}; }
+  return i.pk ? {pk:i.pk, warn} : {why:i.why, bo:i.bo};
+}
+const btCan = x => !!btRowInfo(x).pk;
+const btNewRow = (x,i) => ({x, pk:i.pk, also:[], st:i.setup?"setup":"new", rate:null, rates:null, err:"", on:true, warn:i.warn||""});
 const pkTxt = pk => { const by=new Map(); pk.forEach(b=>by.set(b.box,(by.get(b.box)||0)+1)); return [...by].map(([n,c])=>(c>1?c+" × ":"")+n).join(" + ")+" · "+MC.fmtOz(pk.reduce((a,b)=>a+b.oz,0)); };
 const ageH = x => (Date.now()-new Date(x.order_date||x.created))/3600000;
 
@@ -148,7 +165,7 @@ function renderBoard(){
   }
   function drawBar(){
     bar.textContent="";
-    const sel=selOrders(); const rdy=sel.filter(x=>batchInfo(x).pk);
+    const sel=selOrders(); const rdy=sel.filter(btCan);
     bar.append(el("div","bt-count", sel.length? sel.length+" ticked · "+rdy.length+" batch-ready" : "Nothing ticked"));
     const pl=el("button","btn ghost","Pick list ("+sel.length+")"); pl.type="button"; pl.disabled=!sel.length; pl.onclick=()=>openPick(sel);
     const sb=el("button","btn","Ship batch ("+rdy.length+")"); sb.type="button"; sb.disabled=!rdy.length; sb.onclick=()=>openBatch(sel);
@@ -204,7 +221,7 @@ function renderPick(v){
   const r1=el("div","row"); r1.style.flexWrap="wrap"; r1.style.margin="10px 0";
   const pr=el("button","btn","Print 4×6 pick list"); pr.type="button"; pr.onclick=()=>printPickList(P).catch(e=>MC.toast("Print failed: "+errMsg(e),"bad"));
   const bk=el("button","btn ghost","Back to orders"); bk.type="button"; bk.onclick=()=>{ BT.view="list"; renderBoard(); };
-  const rdy=P.orders.filter(x=>batchInfo(x).pk);
+  const rdy=P.orders.filter(btCan);
   const sb=el("button","btn ghost","Ship these as a batch ("+rdy.length+")"); sb.type="button"; sb.disabled=!rdy.length; if(!rdy.length) sb.classList.add("off"); sb.onclick=()=>openBatch(P.orders);
   r1.append(pr, sb, bk); c.append(r1);
   const list=el("div","plist"); c.append(list);
@@ -312,13 +329,12 @@ async function addPackingSlip(doc, o){
 /* ----- batch shipping ----- */
 function openBatch(orders, pre){
   const rows=[], skip=[];
-  for(const x of orders){ let i=batchInfo(x);
-    if(!i.pk && i.loose){ const B=BOXES.find(b=>b.name===store.get("btLastBox"))||BOXES[0]||{name:"Box",l:12,w:9,h:6}; i={pk:[{box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:0}], setup:true}; }
-    if(!i.pk){ skip.push({x, why:i.why}); continue; }
+  for(const x of orders){ const i=btRowInfo(x);
+    if(!i.pk){ skip.push({x, why:i.why, bo:i.bo}); continue; }
     const k=typeof addrKey==="function"?addrKey(x):""; const host=k && k!=="|" && rows.find(r=>addrKey(r.x)===k);
     // same address: one label for both, but only when it all fits one box (ShipStation keeps just one box per label here)
     if(host && host.pk.length+i.pk.length===1){ host.also.push(x); host.pk=host.pk.concat(i.pk); continue; }
-    rows.push({x, pk:i.pk, also:[], st:i.setup?"setup":"new", rate:null, rates:null, err:"", on:true}); }
+    rows.push(btNewRow(x,i)); }
   if(typeof pre==="function") pre(rows);
   BT.rows=rows; BT.skip=skip; BT.err=""; BT.done=null; BT.view="batch"; renderBoard();
   feedback("idle", rows.some(r=>r.st==="setup")?"Pick a box and type the weight for orders marked “Set box”, then press Buy.":"Check the boxes and prices, then press Buy.");
@@ -418,9 +434,11 @@ function renderBatch(v){
     const oz=el("input","bt-oz"); oz.type="number"; oz.min="0.1"; oz.step="0.1"; oz.placeholder="oz"; oz.setAttribute("aria-label","Weight in ounces for all");
     const sc=MC.scale.dev?el("button","btn ghost sm","⚖ Scale"):null; if(sc){ sc.type="button"; sc.onclick=()=>{ if(MC.scale.oz>0) oz.value=String(Math.round(MC.scale.oz*10)/10); }; }
     const go=el("button","btn sm",need.length?"Apply to "+need.length+" order"+(need.length===1?"":"s")+" that need a box":"Apply to all ticked orders"); go.type="button"; go.disabled=!!BT.busy;
-    go.onclick=()=>{ const n=+oz.value; const B=BOXES.find(b=>b.name===bs.value); if(!B) return; if(!(n>0)){ MC.toast("Type the weight first","bad"); oz.focus(); return; } store.set("btLastBox",B.name);
-      const list=need.length?need:BT.rows.filter(r=>r.on && r.st!=="bought"); list.forEach(r=>{ r.pk=[{box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:n}]; r.st="new"; r.rate=null; }); batchRates(); };
-    ap.append(el("b",null,"Same box for many:"), bs, oz, el("span","bt-sub","oz"), ...(sc?[sc]:[]), go);
+    const apply=all=>{ const n=+oz.value; const B=BOXES.find(b=>b.name===bs.value); if(!B) return; if(!(n>0)){ MC.toast("Type the weight first","bad"); oz.focus(); return; } store.set("btLastBox",B.name);
+      const list=(!all && need.length)?need:BT.rows.filter(r=>r.on && r.st!=="bought"); list.forEach(r=>{ r.pk=[{box:B.name,l:+B.l,w:+B.w,h:+B.h,oz:n}]; r.st="new"; r.rate=null; }); batchRates(); };
+    go.onclick=()=>apply(false);
+    const all=need.length?el("button","btn ghost sm","Apply to all ticked orders"):null; if(all){ all.type="button"; all.disabled=!!BT.busy; all.onclick=()=>apply(true); }
+    ap.append(el("b",null,"Same box for many:"), bs, oz, el("span","bt-sub","oz"), ...(sc?[sc]:[]), go, ...(all?[all]:[]));
     if(need.length) ap.append(el("span","tag warn",need.length+" need a box and weight"));
     c.append(ap); }
   const t=el("div","bt-table bt-b"); c.append(t);
@@ -431,6 +449,7 @@ function renderBatch(v){
     cb.onchange=()=>{ r.on=cb.checked; renderBoard(); };
     const no=el("div"); no.append(el("b",null,"#"+r.x.number+(r.also.length?" + "+r.also.map(y=>"#"+y.number).join(" + "):"")), el("div","bt-sub",(r.x.ship_to&&r.x.ship_to.name)||""));
     if(r.also.length) no.append(el("div","bt-sub","Same address: shipped together"));
+    if(r.warn) no.append(el("div","tag warn","⚠ "+r.warn));
     if(typeof addrIssues==="function"){ const ai=addrIssues(r.x.ship_to,false); if(ai.length) no.append(el("div","tag warn","⚠ "+ai.map(a=>a.t).join("; "))); }
     const bx=el("div","bt-boxes");
     r.pk.forEach((b,i)=>{ const line=el("div","bt-pkg");
