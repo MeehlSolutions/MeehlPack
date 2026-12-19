@@ -72,9 +72,16 @@ let pg=await page({width:1500,height:950});
 await pg.click('#nav15 button[data-sec="inv"]'); await pg.waitForTimeout(300);
 ok(await pg.locator('#nav15sub button[data-for="tabInv"]').count()===1,"All items tab in Inventory section");
 await pg.click('#nav15sub button[data-for="tabInv"]'); await pg.waitForTimeout(1200);
-const rows=await pg.locator(".iv-r:not(.iv-h)").count(); ok(rows===6+3+2,"rows: store 6 + kits 3 + supplies 2 = "+rows);
-const trk=pg.locator('.iv-r[data-k="s:'+V.trk+'"]'); const txt=await trk.innerText(); ok(/17/.test(txt) && /19/.test(txt),"Trickler: store 17, waiting 2, on shelf 19");
+await pg.evaluate(()=>{ store.set("ivSec","stock"); IV.sec="stock"; renderBoard(); }); await pg.waitForTimeout(300);
+ok(await pg.locator(".iv-sec").count()===3, "three lists: Stocked parts, Custom order, Shipping supplies");
+const rows=await pg.locator(".iv-r:not(.iv-h)").count(); ok(rows===3+3,"Stocked parts: 3 counted store items + 3 kits (Trickler listing left off) = "+rows);
+await pg.click('.iv-sec:has-text("Custom order")'); await pg.waitForTimeout(300);
+{ const n=await pg.locator(".iv-r:not(.iv-h)").count(); const t=await pg.locator(".iv-t").innerText(); const hd=await pg.locator(".iv-card .order-head").innerText(); ok(n===2 && /Backorder/i.test(t) && /Not counted/i.test(t) && !/Count mode/.test(hd),"Custom order: 2 not-counted items, no Count mode ("+n+" "+t.replace(/\n/g," | ").slice(0,200)+" // "+hd.replace(/\n/g," ")+")"); }
 { const t=await pg.locator('.iv-r[data-k="s:'+V.odd+'"]').innerText(); ok(!/Not in station catalog/i.test(t) && /Old hidden product/.test(t),"store item outside CAT joins the catalog: "+t.replace(/\n/g," | ")); }
+await pg.click('.iv-sec:has-text("Shipping supplies")'); await pg.waitForTimeout(300);
+ok(await pg.locator(".iv-r:not(.iv-h)").count()===2,"Shipping supplies: 2");
+await pg.click('.iv-sec:has-text("Stocked parts")'); await pg.waitForTimeout(300);
+const trk=pg.locator('.iv-r[data-k="s:'+V.trk+'"]'); const txt=await trk.innerText(); ok(/17/.test(txt) && /19/.test(txt),"Trickler: store 17, waiting 2, on shelf 19");
 await pg.screenshot({path:D+"desktop.png", fullPage:true});
 await pg.click('.iv-chips button:has-text("Out")'); await pg.waitForTimeout(200); ok(await pg.locator(".iv-r:not(.iv-h)").count()===1,"Out filter");
 await pg.click('.iv-chips button:has-text("All")'); await pg.fill("#ivQ","trickler cover"); await pg.waitForTimeout(500); ok(await pg.locator(".iv-r:not(.iv-h)").count()>=1 && await pg.locator('.iv-r[data-k="s:'+V.cvr+'"]').count()===1,"search");
@@ -98,7 +105,7 @@ await pg.click(".mc-modal-open button:has-text('Save 2')"); await pg.waitForTime
 ok(INV[V.cvr].q===8 && INV[V.trk].q===0,"counts saved (trk counted 1 minus 2 waiting = 0): "+INV[V.cvr].q+"/"+INV[V.trk].q);
 await pg.locator('.iv-r[data-k="s:'+V.cvr+'"] button:has-text("Adjust")').click(); await pg.waitForTimeout(300); await pg.click('.mc-modal-open .qchip:has-text("Make Unlimited")'); await pg.waitForTimeout(100);
 await pg.click('.mc-modal-open button:has-text("Make Unlimited"):not(.qchip)'); await pg.waitForTimeout(600); ok(INV[V.cvr].u===true,"Make Unlimited via UI");
-ok(await pg.locator('.iv-r[data-k="s:'+V.combo+'"] .tag:has-text("From parts")').count()===1 && await pg.locator('.iv-r[data-k="s:'+V.combo+'"] button').count()===0,"Trickler combo shows From parts with no adjust buttons");
+ok(await pg.locator('.iv-r[data-k="s:'+V.combo+'"]').count()===0,"Trickler listing made from parts is not listed as stock");
 await pg.click("button:has-text('History')"); await pg.waitForTimeout(600); ok(await pg.locator(".iv-hlist .iv-hr:not(.iv-h)").count()>=9,"history modal lists changes"); await pg.screenshot({path:D+"history.png"});
 await pg.keyboard.press("Escape"); await pg.close();
 // Stock tab link + phone

@@ -4,7 +4,7 @@
    on-shelf count, value at cost and the last change. Adjust one item (add / remove / set shelf count / start
    tracking / make Unlimited) with a reason, or switch to Count mode and type (or scan) shelf counts for many.
    Every change goes to one history (server KV "invlog", /api/x/inv/*). ---------- */
-const IV={data:null, err:"", busy:false, q:store.get("ivQ")||"", f:store.get("ivF")||"all", sort:store.get("ivSort")||"tracked", count:false, counted:{}, flash:"", lim:250, at:0};
+const IV={sec:store.get("ivSec")||"stock", data:null, err:"", busy:false, q:store.get("ivQ")||"", f:store.get("ivF")||"all", sort:store.get("ivSort")||"tracked", count:false, counted:{}, flash:"", lim:250, at:0};
 const IV_ADD=["received","found","returned","other"], IV_REM=["damaged","kit","sample","lost","personal","other"];
 const ivReasonTxt=k=>((IV.data&&IV.data.reasons)||{})[k]||({sale:"Sold",station:"Station"})[k]||k||"";
 const ivKey=()=>(window.crypto&&crypto.randomUUID)?crypto.randomUUID():"iv"+Date.now().toString(36)+Math.random().toString(36).slice(2,12);
@@ -24,6 +24,7 @@ function ivRows(){
   const cost=(...k)=>{ for(const x of k){ if(x && costs[norm(x)]!=null) return +costs[norm(x)]; } return null; };
   for(const x of d.inventory||[]){
     const a=CAT.v[x.variantId]; const sku=a?a[0]:(x.sku||"");
+    if(/^MS-TRK-/.test(norm(sku)) && !/-PRE/.test(norm(sku)) && CAT.k && CAT.k[sku]) continue; // a listing made from parts (Trickler + kit + FX-123 + cover), not a part
     const nm=a&&CAT.i[sku]?itemName(sku):(x.descriptor||x.sku||"(no name)");
     const p=(pend.get(sku)||0)+(x.sku && norm(x.sku)!==norm(sku)?(pend.get(norm(x.sku))||0):0);
     const tracked=!x.unlimited;
@@ -38,14 +39,16 @@ function ivRows(){
 const ivLowAt=()=>typeof LOWSTOCK!=="undefined"?LOWSTOCK:2;
 const ivIsLow=r=>r.tracked && r.kind!=="pp" && (r.kind==="sup"?(r.low>0 && r.qty<=r.low):r.qty<=ivLowAt());
 const ivToday=t=>t && new Date(t).toDateString()===new Date().toDateString();
-const IV_FILTERS=[["all","All"],["tracked","Tracked"],["low","Low"],["out","Out"],["unlimited","Unlimited"],["waiting","Waiting to ship"],["station","Kits & supplies"],["changed","Changed today"],["nocat","Not in catalog"]];
+const IV_FILTERS=[["all","All"],["low","Low"],["out","Out"],["waiting","Waiting to ship"],["kits","Pre-packed kits"],["back","Backorder"],["changed","Changed today"],["nocat","Not in catalog"]];
+// three separate lists (Patrick, Dec 19): stocked parts, custom order (not counted, still received and shipped), shipping supplies
+const IV_SECS=[["stock","Stocked parts"],["custom","Custom order"],["sup","Shipping supplies"]];
+const ivSecOf=r=>r.kind==="sup"?"sup":(r.kind==="pp"||r.tracked||r.combo)?"stock":"custom";
 function ivFilterOk(r,f){
-  if(f==="tracked") return r.kind==="store" && r.tracked;
+  if(f==="kits") return r.kind==="pp";
+  if(f==="back") return !!r.back;
   if(f==="low") return ivIsLow(r);
   if(f==="out") return r.tracked && r.kind!=="pp" && r.qty<=0;
-  if(f==="unlimited") return !r.tracked;
   if(f==="waiting") return r.pend>0;
-  if(f==="station") return r.kind!=="store";
   if(f==="changed") return !!(r.last && ivToday(r.last.t));
   if(f==="nocat") return r.kind==="store" && !r.inCat;
   return true;
@@ -69,31 +72,38 @@ function ivLastTxt(l){
   return new Date(l.t).toLocaleDateString(undefined,{month:"numeric",day:"numeric"})+" · "+ch+(l.reason?" · "+ivReasonTxt(l.reason):"")+(l.who?" · "+l.who:"");
 }
 
+(function(){ const st=document.createElement("style"); st.textContent=".iv-secs{display:flex;gap:6px;margin:4px 0 14px;border-bottom:1px solid var(--line,#e3e6ea);flex-wrap:wrap}.iv-sec{background:none;border:0;border-bottom:3px solid transparent;padding:8px 12px;font:inherit;font-weight:600;cursor:pointer;color:inherit;opacity:.7}.iv-sec.on{border-bottom-color:currentColor;opacity:1}.iv-sec i{font-style:normal;font-weight:500;margin-left:6px;opacity:.6;font-size:.9em}"; document.head.append(st); })();
 function renderInv(v){
   const c=el("div","card iv-card");
   const head=el("div","order-head"); const hl=el("div");
-  hl.append(el("div","order-no sm","Inventory · all items"), el("div","who","Everything in the store and on the station: store stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Counts live in the station's stock library; the website only gets a copy. Trickler items, kits and kit parts always show Unlimited on the website. Trickler combos come from their parts."));
+  const SEC_TXT={stock:"Parts we keep on the shelf and count: stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Website listings made from parts (Trickler + kit + FX-123 + cover) aren't listed here: selling one takes its parts out. Counts live in the station's stock library; the website only gets a copy (Trickler items, kits and kit parts always show Unlimited there).",
+    custom:"Items we order in when they sell. They aren't counted, but you can still receive and ship them as usual. Use Start tracking to move one to Stocked parts.",
+    sup:"Boxes, tape, labels and other packing supplies. Boxes come off by one per label."};
+  hl.append(el("div","order-no sm","Inventory · "+(IV_SECS.find(x=>x[0]===IV.sec)||IV_SECS[0])[1].toLowerCase()), el("div","who",SEC_TXT[IV.sec]||""));
   const acts=el("div","row"); acts.style.cssText="flex-wrap:wrap;gap:8px;align-items:center";
-  acts.append(xBtn(IV.busy?"Loading…":"Refresh",()=>ivLoad(true)), xBtn(IV.count?"Done counting":"Count mode",()=>{ IV.count=!IV.count; if(!IV.count && Object.keys(IV.counted).length && !confirm("Leave Count mode without saving "+Object.keys(IV.counted).length+" count(s)?")){ IV.count=true; return; } if(!IV.count) IV.counted={}; renderBoard(); }, IV.count?"":"ghost"),
-    xBtn("History",()=>ivHistory()), xBtn("Download CSV",()=>ivCsv()));
+  acts.append(xBtn(IV.busy?"Loading…":"Refresh",()=>ivLoad(true))); if(IV.sec!=="custom") acts.append(xBtn(IV.count?"Done counting":"Count mode",()=>{ IV.count=!IV.count; if(!IV.count && Object.keys(IV.counted).length && !confirm("Leave Count mode without saving "+Object.keys(IV.counted).length+" count(s)?")){ IV.count=true; return; } if(!IV.count) IV.counted={}; renderBoard(); }, IV.count?"":"ghost"),
+); acts.append(xBtn("History",()=>ivHistory()), xBtn("Download CSV",()=>ivCsv()));
   head.append(hl, acts); c.append(head);
+  { const sw=el("div","iv-secs"); const allR=IV.data?ivRows():[];
+    IV_SECS.forEach(([k,t])=>{ const b=el("button","iv-sec"+(IV.sec===k?" on":""),t); b.type="button"; if(IV.data) b.append(el("i",null,String(allR.filter(r=>ivSecOf(r)===k).length)));
+      b.onclick=()=>{ if(IV.count && Object.keys(IV.counted).length && !confirm("Leave Count mode without saving "+Object.keys(IV.counted).length+" count(s)?")) return; IV.count=false; IV.counted={}; IV.sec=k; store.set("ivSec",k); IV.f="all"; store.set("ivF","all"); IV.lim=250; renderBoard(); }; sw.append(b); });
+    c.append(sw); }
   if(IV.err) c.append(el("div","err",IV.err));
   const d=IV.data;
   if(!d){ c.append(el("p","hint",IV.busy?"Loading every item… (a few seconds)":"Not loaded yet.")); v.append(c); if(!IV.busy && !IV.err) ivLoad(); return; }
   if(d.invErr) c.append(el("div","err","Store stock: "+d.invErr));
   if(d.pendErr) c.append(el("p","hint","Couldn't read orders waiting to ship from ShipStation, so “waiting” shows 0. "+d.pendErr));
-  const all=ivRows();
+  const all=ivRows().filter(r=>ivSecOf(r)===IV.sec); if(IV.sec==="custom") IV.count=false;
   // summary tiles
   const tr=all.filter(r=>r.tracked), shelfUnits=tr.filter(r=>r.kind==="store").reduce((a,r)=>a+Math.max(0,r.shelf),0);
   const val=tr.reduce((a,r)=>a+(r.cost&&r.shelf>0?r.cost*r.shelf:0),0), noCost=tr.filter(r=>r.kind==="store" && r.shelf>0 && r.cost==null).length;
   const tiles=el("div","iv-tiles");
   const tile=(n,t,f,cls)=>{ const b=el("button","iv-tile"+(cls?" "+cls:"")+(IV.f===f?" on":"")); b.type="button"; b.append(el("b",null,String(n)), el("span",null,t)); b.onclick=()=>{ IV.f=IV.f===f?"all":f; store.set("ivF",IV.f); IV.lim=250; renderBoard(); }; tiles.append(b); };
-  tile(all.filter(r=>r.kind==="store").length,"store items","all");
-  tile(tr.filter(r=>r.kind==="store").length,"tracked","tracked");
-  tile(ivNum(shelfUnits),"units on shelf","tracked");
-  tile(all.filter(ivIsLow).length,"low (≤"+ivLowAt()+")","low",all.some(ivIsLow)?"warn":"");
-  { const out=all.filter(r=>ivFilterOk(r,"out")).length; tile(out,"out","out",out?"bad":""); }
-  tile(all.filter(r=>r.pend>0).reduce((a,r)=>a+r.pend,0),"units waiting to ship","waiting");
+  tile(all.length,IV.sec==="sup"?"supplies":"items","all");
+  if(IV.sec==="stock") tile(ivNum(shelfUnits),"units on shelf","all");
+  if(IV.sec!=="custom"){ tile(all.filter(ivIsLow).length,"low"+(IV.sec==="stock"?" (≤"+ivLowAt()+")":""),"low",all.some(ivIsLow)?"warn":"");
+    const out=all.filter(r=>ivFilterOk(r,"out")).length; tile(out,"out","out",out?"bad":""); }
+  if(IV.sec!=="sup") tile(all.filter(r=>r.pend>0).reduce((a,r)=>a+r.pend,0),"units waiting to ship","waiting");
   if(val>0){ const t=el("div","iv-tile static"); t.append(el("b",null,money2(val)), el("span",null,"on shelf at cost"+(noCost?" ("+noCost+" without a cost)":""))); t.title="Shelf units × product cost from Reports > Profit (Admin sets costs)"; tiles.append(t); }
   c.append(tiles);
   // search, filters, sort
@@ -110,7 +120,7 @@ function renderInv(v){
   if(IV.count) c.append(el("div","note-box","Count mode: type what's physically on the shelf (or scan items: each scan adds 1). Store stock becomes the count minus units waiting to ship, because those are sold but still on the shelf. Nothing changes until you press Save."));
   const rows=ivSorted(all.filter(r=>ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
   const t=el("div","iv-t"); const h=el("div","iv-r iv-h");
-  ["Item","SKU","Store","Waiting","On shelf","Value","Last change",IV.count?"Counted":""].forEach(x=>h.append(el("div",null,x))); t.append(h);
+  (IV.sec==="sup"?["Item","","On hand","","","","Last change",IV.count?"Counted":""]:IV.sec==="custom"?["Item","SKU","Stock","Waiting","","","Last change",""]:["Item","SKU","Stock","Waiting","On shelf","Value","Last change",IV.count?"Counted":""]).forEach(x=>h.append(el("div",null,x))); t.append(h);
   rows.slice(0,IV.lim).forEach(r=>t.append(ivRow(r)));
   if(!rows.length) t.append(el("p","hint",IV.q?"Nothing matches “"+IV.q+"”.":"Nothing here."));
   c.append(t);
@@ -131,7 +141,7 @@ function ivRow(r){
   if(tags.childNodes.length) it.append(tags);
   row.append(it, el("div","iv-sku mono",r.sku||(r.kind==="sup"?"—":"")));
   const stCell=el("div","iv-n");
-  if(!r.tracked) stCell.append(el("span","tag"+(r.back?" warn":""),r.back?"Unlimited · backorder":"Unlimited")); else stCell.append(el("b",null,ivNum(r.qty)));
+  if(!r.tracked) stCell.append(el("span","tag"+(r.back?" warn":""),r.back?"Backorder":"Not counted")); else stCell.append(el("b",null,ivNum(r.qty)));
   const nc=(t,l)=>{ const x=el("div","iv-n",t); x.dataset.l=l; return x; }; stCell.dataset.l="Store";
   row.append(stCell, nc(r.pend?String(r.pend):"","Waiting"), nc(r.tracked?ivNum(r.shelf):"","On shelf"),
     nc(r.cost!=null&&r.tracked&&r.shelf>0?money2(r.cost*r.shelf):"","Value"), el("div","iv-last bt-sub",ivLastTxt(r.last)));
@@ -143,7 +153,7 @@ function ivRow(r){
       i.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); const all=[...document.querySelectorAll(".iv-cnt")]; const n=all[all.indexOf(i)+1]; if(n) n.focus(); } };
       const df=el("span","bt-sub iv-diff"); const diff=()=>{ const v=IV.counted[r.key]; if(v==null||v===""){ df.textContent=""; return; } const d=+v-r.shelf; df.textContent=d===0?"no change":(d>0?"+":"")+ivNum(d); df.className="bt-sub iv-diff "+(d===0?"":d>0?"up":"down"); }; diff();
       a.append(i, df);
-    } else a.append(xBtn("Start tracking",()=>ivAdjust(r,"track")));
+    }
   } else {
     if(r.tracked){ a.append(xBtn("−",()=>ivAdjust(r,"rem")), xBtn("+",()=>ivAdjust(r,"add"))); a.querySelectorAll("button").forEach((b,i)=>{ b.title=i?"Add stock":"Remove stock"; b.classList.add("iv-pm"); }); }
     a.append(xBtn(r.tracked?"Adjust…":"Start tracking…",()=>ivAdjust(r,r.tracked?"set":"track")));
@@ -273,7 +283,7 @@ function ivDownload(name, rows){
   const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"})); a.download=name; document.body.append(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000);
 }
 function ivCsv(){
-  const rows=ivSorted(ivRows().filter(r=>ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
+  const rows=ivSorted(ivRows().filter(r=>ivSecOf(r)===IV.sec && ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
   ivDownload("inventory-"+new Date().toISOString().slice(0,10)+".csv", [["Item","Option","SKU","Squarespace SKU","Type","Store stock","Waiting to ship","On shelf","Unit cost","Value","Last change"]].concat(rows.map(r=>[r.name,r.opt,r.sku,r.sqSku||"",r.kind==="store"?"Store":r.kind==="pp"?"Kit":"Supply",r.tracked?r.qty:"Unlimited",r.pend||0,r.tracked?r.shelf:"",r.cost==null?"":r.cost,r.cost!=null&&r.tracked?Math.round(r.cost*r.shelf*100)/100:"",ivLastTxt(r.last)])));
 }
 
@@ -296,10 +306,11 @@ boardScan=function(code){
   const sku=resolve(code); const rows=ivRows();
   const r=rows.find(x=>(sku && norm(x.sku)===norm(sku)) || norm(x.sku)===norm(code) || norm(x.sqSku||"")===norm(code));
   if(!r){ IV.q=String(code).trim(); renderBoard(); beep(false); feedback("bad","No item with that code", code); return; }
+  if(ivSecOf(r)!==IV.sec){ if(IV.count){ beep(false); feedback("bad",r.name+" is in "+(IV_SECS.find(x=>x[0]===ivSecOf(r))||[0,"another list"])[1]+", not this list", code); return; } IV.sec=ivSecOf(r); store.set("ivSec",IV.sec); }
   if(IV.count && r.tracked){ const cur=IV.counted[r.key]; IV.counted[r.key]=String((cur==null||cur===""?0:+cur)+1); IV.q=""; IV.f="all"; IV.flash=r.key; renderBoard();
     const n=document.querySelector('.iv-cnt[data-k="'+r.key+'"]'); if(n) n.scrollIntoView({block:"center"}); beep(true); feedback("ok",r.name+(r.opt?" · "+r.opt:"")+": counted "+IV.counted[r.key], code); return; }
   IV.q=r.sku||r.name; IV.flash=r.key; store.set("ivQ",IV.q); renderBoard(); beep(true);
-  feedback("ok",r.name+(r.opt?" · "+r.opt:"")+": "+(r.tracked?"store "+ivNum(r.qty)+(r.pend?", "+r.pend+" waiting":"")+", on shelf "+ivNum(r.shelf):"Unlimited"), code);
+  feedback("ok",r.name+(r.opt?" · "+r.opt:"")+": "+(r.tracked?"store "+ivNum(r.qty)+(r.pend?", "+r.pend+" waiting":"")+", on shelf "+ivNum(r.shelf):"not counted (custom order)"), code);
 };
 (function(){
   const before=$("tabStock"); if(!before || $("tabInv")) return;
