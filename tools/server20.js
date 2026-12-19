@@ -15,7 +15,7 @@ async function invLogExt(env, req, b, inc, set, dec) {
   try {
     const w = whoOf(req); const t = Date.now(); const key = clip(b.key, 64); const src = clip(b.src || "", 30);
     const sku = v => (typeof VSKU !== "undefined" && VSKU[v]) || "";
-    const why = src === "count" ? "count" : src === "sale" ? "sale" : src === "return" ? "returned" : "";
+    const why = /^rma-/i.test(key) ? "returned" : src === "count" ? "count" : src === "sale" ? "sale" : src === "return" ? "returned" : "";
     const out = [];
     for (const o of inc) out.push({ t, key, who: w ? w.name : "", kind: "store", vid: o.variantId, sku: sku(o.variantId), op: "inc", qty: o.quantity, reason: why || "received", src: src || "station" });
     for (const o of dec) out.push({ t, key, who: w ? w.name : "", kind: "store", vid: o.variantId, sku: sku(o.variantId), op: "dec", qty: o.quantity, reason: why || "sale", src: src || "station" });
@@ -38,7 +38,7 @@ async function inv20(req, env, url, body) {
       const costs = (await kvGet(env, "costs", null)) || { items: {} };
       const last = {};
       for (const e of await kvGet(env, "invlog", [])) { const k = e.vid || e.id || e.sku; if (k) last[k] = { t: e.t, who: e.who, op: e.op, qty: e.qty, reason: e.reason }; }
-      return json({ inventory, invErr, pending: pend, pendErr, prepack: { defs: pp.defs || [], counts: pp.counts || {} }, supplies: sup.items || [], costs: costs.items || {}, last, reasons: INV_REASONS, t: Date.now() });
+      return json({ inventory, invErr, pending: pend, pendErr, prepack: { defs: Array.isArray(pp.defs) ? pp.defs : null, counts: pp.counts || {} }, supplies: sup.items || [], costs: costs.items || {}, last, reasons: INV_REASONS, t: Date.now() });
     }
     if (op === "log" && req.method === "GET") {
       const k = clip(url.searchParams.get("k") || "", 64); const n = Math.min(1000, Math.max(1, parseInt(url.searchParams.get("n"), 10) || 300));
@@ -54,6 +54,10 @@ async function inv20(req, env, url, body) {
       if (!lines.length) return json({ error: "no_lines" }, 400);
       if (lines.length > 50) return json({ error: "too_many", message: "50 items max per save." }, 400);
       const key = /^[A-Za-z0-9-]{8,64}$/.test(b.key || "") ? b.key : crypto.randomUUID();
+      // same save sent again (lost response): report the first result, change nothing
+      const prior = (await kvGet(env, "invlog", [])).filter(e => e.key === key);
+      if (prior.length) return json({ ok: true, key, entries: prior, already: true });
+      if (!env.PACK_KV && lines.some(l => l && (l.kind === "pp" || l.kind === "sup"))) return json({ error: "kv_not_configured", message: "Kits and supplies need the PACK_KV storage." }, 501);
       const t = Date.now(); const entries = []; const seen = new Set();
       const sqb = { incrementOperations: [], decrementOperations: [], setFiniteOperations: [], setUnlimitedOperations: [] };
       let pp = null, sup = null;

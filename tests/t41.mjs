@@ -45,6 +45,11 @@ ok(r.last[V.cvr] && r.last[V.cvr].reason==="count","last change per item");
 [st,r]=await W("/api/stock/adjust",{key:"recv-abcdef12",inc:[{variantId:V.trk,quantity:6}]},"4444");
 [st,r]=await W("/api/x/inv/log?k="+V.trk); ok(r.log.length===2 && r.log[0].reason==="received" && r.log[0].who==="Mary" && r.log[0].sku==="MS-TRK","receive logged once with who + sku: "+r.log.length);
 [st,r]=await W("/api/x/inv/log"); ok(r.log.length===7,"full history: "+r.log.length);
+[st,r]=await W("/api/x/inv/adjust",{key:"replay-abcdef12",reason:"received",lines:[{kind:"sup",id:tape.id,op:"inc",qty:1}]});
+const t1=(await W("/api/x/inv/all"))[1].supplies.find(s=>s.id===tape.id).count;
+[st,r]=await W("/api/x/inv/adjust",{key:"replay-abcdef12",reason:"received",lines:[{kind:"sup",id:tape.id,op:"inc",qty:1}]});
+ok(r.already && (await W("/api/x/inv/all"))[1].supplies.find(s=>s.id===tape.id).count===t1,"replayed key changes nothing");
+[st,r]=await W("/api/stock/adjust",{key:"rma-55",inc:[{variantId:V.trk,quantity:1}]}); [st,r]=await W("/api/x/inv/log?k="+V.trk); ok(r.log[0].reason==="returned","return restock logged as Customer return");
 const aud=[...kv.keys()].find(k=>k.startsWith("audit:")); ok(aud && JSON.parse(kv.get(aud)).some(e=>e.what==="Adjusted inventory"),"audit log entry");
 
 // ----- UI -----
@@ -68,7 +73,7 @@ await pg.click('#nav15 button[data-sec="inv"]'); await pg.waitForTimeout(300);
 ok(await pg.locator('#nav15sub button[data-for="tabInv"]').count()===1,"All items tab in Inventory section");
 await pg.click('#nav15sub button[data-for="tabInv"]'); await pg.waitForTimeout(1200);
 const rows=await pg.locator(".iv-r:not(.iv-h)").count(); ok(rows===5+3+2,"rows: store 5 + kits 3 + supplies 2 = "+rows);
-const trk=pg.locator('.iv-r[data-k="s:'+V.trk+'"]'); const txt=await trk.innerText(); ok(/16/.test(txt) && /18/.test(txt),"Trickler: store 16, waiting 2, on shelf 18");
+const trk=pg.locator('.iv-r[data-k="s:'+V.trk+'"]'); const txt=await trk.innerText(); ok(/17/.test(txt) && /19/.test(txt),"Trickler: store 17, waiting 2, on shelf 19");
 { const t=await pg.locator('.iv-r[data-k="s:'+V.odd+'"]').innerText(); ok(/Not in station catalog/i.test(t),"unknown variant flagged: "+t.replace(/\n/g," | ")); }
 await pg.screenshot({path:D+"desktop.png", fullPage:true});
 await pg.click('.iv-chips button:has-text("Out")'); await pg.waitForTimeout(200); ok(await pg.locator(".iv-r:not(.iv-h)").count()===1,"Out filter");
@@ -76,7 +81,7 @@ await pg.click('.iv-chips button:has-text("All")'); await pg.fill("#ivQ","trickl
 await pg.fill("#ivQ",""); await pg.waitForTimeout(500);
 // adjust: set shelf count 20 -> store 18
 await trk.locator("button:has-text('Adjust')").click(); await pg.waitForTimeout(400);
-await pg.fill("#ivQty","20"); await pg.waitForTimeout(100); const prev=await pg.locator(".iv-prev").innerText(); ok(/16 → 18/.test(prev),"preview subtracts waiting: "+prev);
+await pg.fill("#ivQty","20"); await pg.waitForTimeout(100); const prev=await pg.locator(".iv-prev").innerText(); ok(/17 → 18/.test(prev),"preview subtracts waiting: "+prev);
 await pg.screenshot({path:D+"adjust.png"});
 await pg.click(".mc-modal-open button:has-text('Save')"); await pg.waitForTimeout(600); ok(INV[V.trk].q===18,"saved set count via UI: "+INV[V.trk].q);
 // remove 1 damaged via "−"
@@ -91,6 +96,8 @@ await pg.screenshot({path:D+"count.png", fullPage:true});
 await pg.click(".iv-save button:has-text('Save counts')"); await pg.waitForTimeout(300); await pg.screenshot({path:D+"count-save.png"});
 await pg.click(".mc-modal-open button:has-text('Save 2')"); await pg.waitForTimeout(700);
 ok(INV[V.cvr].q===8 && INV[V.trk].q===0,"counts saved (trk counted 1 minus 2 waiting = 0): "+INV[V.cvr].q+"/"+INV[V.trk].q);
+await pg.locator('.iv-r[data-k="s:'+V.cvr+'"] button:has-text("Adjust")').click(); await pg.waitForTimeout(300); await pg.click('.mc-modal-open .qchip:has-text("Make Unlimited")'); await pg.waitForTimeout(100);
+await pg.click('.mc-modal-open button:has-text("Make Unlimited"):not(.qchip)'); await pg.waitForTimeout(600); ok(INV[V.cvr].u===true,"Make Unlimited via UI");
 await pg.click("button:has-text('History')"); await pg.waitForTimeout(600); ok(await pg.locator(".iv-hlist .iv-hr:not(.iv-h)").count()>=9,"history modal lists changes"); await pg.screenshot({path:D+"history.png"});
 await pg.keyboard.press("Escape"); await pg.close();
 // Stock tab link + phone

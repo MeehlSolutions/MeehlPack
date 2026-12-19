@@ -29,7 +29,7 @@ function ivRows(){
     rows.push({key:"s:"+x.variantId, kind:"store", vid:x.variantId, sku, sqSku:x.sku||"", name:nm, opt:a?itemOpt(sku):"", inCat:!!a, tracked, qty:tracked?(x.qty||0):null,
       pend:p, shelf:tracked?(x.qty||0)+p:null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b))});
   }
-  const defs=(d.prepack&&d.prepack.defs&&d.prepack.defs.length)?d.prepack.defs:(typeof DEF_PACKS!=="undefined"?DEF_PACKS:[]);
+  const defs=(d.prepack&&Array.isArray(d.prepack.defs))?d.prepack.defs:(typeof DEF_PACKS!=="undefined"?DEF_PACKS:[]);
   for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:0, shelf:q, cost:null, last:last[k.sku]||null, inCat:true}); }
   for(const s of d.supplies||[]){ rows.push({key:"u:"+s.id, kind:"sup", id:s.id, sku:"", name:s.name, opt:"Packing supply"+(s.low?" · low at "+s.low:""), tracked:true, qty:+s.count||0, pend:0, shelf:+s.count||0, low:+s.low||0, cost:null, last:last[s.id]||null, inCat:true}); }
   return rows;
@@ -162,11 +162,11 @@ function ivAdjust(r, start){
   let m=modes.some(x=>x[0]===start)?start:modes[0][0];
   const seg=el("div","qchips"); box.append(seg);
   const body=el("div","iv-form"); box.append(body);
-  const msg=el("div","iv-prev"); const go=el("button","btn","Save"); go.type="button";
+  const msg=el("div","iv-prev"); const go=el("button","btn","Save"); go.type="button"; let keySig="", saveKey="";
   function draw(){
     seg.textContent=""; modes.forEach(([k,t])=>{ const b=el("button","qchip"+(m===k?" on":""),t); b.type="button"; b.onclick=()=>{ m=k; draw(); }; seg.append(b); });
     body.textContent="";
-    if(m==="unl"){ body.append(el("p","hint","Squarespace stops counting this item and customers can order any amount (backorder). Use this for items you order in when they sell; the "+r.qty+" in stock now won't be counted any more.")); msg.textContent="Store stock: "+ivNum(r.qty)+" → Unlimited"; go.textContent="Make Unlimited"; return; }
+    if(m==="unl"){ body.append(el("p","hint","Squarespace stops counting this item and customers can order any amount (backorder). Use this for items you order in when they sell; the "+r.qty+" in stock now won't be counted any more.")); msg.textContent="Store stock: "+ivNum(r.qty)+" → Unlimited"; go.textContent="Make Unlimited"; go.disabled=false; return; }
     const qlab=m==="add"?"How many to add":m==="rem"?"How many to remove":m==="set"||m==="track"?"Counted on the shelf now":"";
     const qi=el("input","txt"); qi.type="number"; qi.min="0"; qi.step=r.kind==="sup"?"any":"1"; qi.inputMode="decimal"; qi.id="ivQty"; qi.value=m==="add"||m==="rem"?"1":"";
     const rs=el("select","bt-sel"); rs.id="ivWhy";
@@ -196,8 +196,9 @@ function ivAdjust(r, start){
     const note=m==="unl"?"":$("ivNote").value.trim();
     if(reason==="other" && !note){ MC.toast("Add a short note when the reason is Other","bad"); $("ivNote").focus(); return; }
     Object.assign(line,{kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), before:r.tracked?r.qty:null});
+    const sig=JSON.stringify([reason,note,line]); if(sig!==keySig){ keySig=sig; saveKey=ivKey(); }
     go.disabled=true; go.textContent="Saving…";
-    try{ const res=await apiJ("/api/x/inv/adjust",{key:ivKey(), reason, note, lines:[line]}); ivApplied(res.entries||[]); close(); MC.toast("Saved: "+r.name+" "+ivLastTxt(res.entries&&res.entries[0]).split(" · ")[1],"ok"); }
+    try{ const res=await apiJ("/api/x/inv/adjust",{key:saveKey, reason, note, lines:[line]}); ivApplied(res.entries||[]); close(); MC.toast("Saved: "+r.name+" "+ivLastTxt(res.entries&&res.entries[0]).split(" · ")[1],"ok"); }
     catch(e){ MC.toast(errMsg(e),"bad"); go.disabled=false; go.textContent="Save"; }
   };
   draw();
@@ -233,11 +234,13 @@ async function ivSaveCounts(){
   const nt=el("input","txt"); nt.placeholder="Note (optional, e.g. year-end count)"; nt.maxLength=200;
   const go=el("button","btn buy","Save "+lines.length); go.type="button";
   box.append(l, lblEl("Reason"), rs, lblEl("Note"), nt, rowOf(go, cancelBtn(close)));
+  let done=0, keys=[], fixed=null;
   go.onclick=async()=>{
     if(rs.value==="other" && !nt.value.trim()){ MC.toast("Add a short note when the reason is Other","bad"); return; }
-    go.disabled=true; go.textContent="Saving…"; let done=0;
-    try{ for(let i=0;i<lines.length;i+=50){ const part=lines.slice(i,i+50).map(({_r,_n,...x})=>x);
-        const res=await apiJ("/api/x/inv/adjust",{key:ivKey(), reason:rs.value, note:nt.value.trim(), lines:part}); ivApplied(res.entries||[]); done+=part.length;
+    if(!fixed){ fixed={reason:rs.value, note:nt.value.trim()}; rs.disabled=true; nt.disabled=true; }
+    go.disabled=true; go.textContent="Saving…";
+    try{ for(let i=done;i<lines.length;i+=50){ const part=lines.slice(i,i+50).map(({_r,_n,...x})=>x); const b=i/50; keys[b]=keys[b]||ivKey();
+        const res=await apiJ("/api/x/inv/adjust",{key:keys[b], reason:fixed.reason, note:fixed.note, lines:part}); ivApplied(res.entries||[]); done+=part.length;
         lines.slice(i,i+50).forEach(x=>delete IV.counted[x._r.key]); }
       close(); IV.count=false; IV.counted={}; MC.toast("Saved "+done+" count"+(done===1?"":"s"),"ok"); renderBoard();
     }catch(e){ MC.toast((done?"Saved "+done+", then: ":"")+errMsg(e),"bad"); go.disabled=false; go.textContent="Try again"; renderBoard(); }
