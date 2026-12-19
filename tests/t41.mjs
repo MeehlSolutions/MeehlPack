@@ -105,5 +105,10 @@ pg=await page({width:390,height:844}); await pg.evaluate(()=>$("tabInv").click()
 const ov=await pg.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2); ok(!ov,"phone: no sideways scroll");
 await pg.screenshot({path:D+"phone.png", fullPage:true});
 await pg.evaluate(()=>$("tabStock").click()); await pg.waitForTimeout(500); ok(await pg.locator(".iv-link").count()===1,"Stock tab links to All items");
+await pg.evaluate(()=>$("tabInv").click()); await pg.waitForTimeout(800);
+ok(await pg.locator(".sc-btn").count()===1,"All items has a Shipped stock check button");
+await pg.locator(".sc-btn").click(); await pg.waitForTimeout(1500);
+ok(await pg.evaluate(()=>!!document.querySelector(".sc-list")),"Shipped stock check opens");
+await pg.screenshot({path:D+"shipcheck.png"});
 await b.close();
 ok(!errs.length,"no page errors"); console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);
