@@ -40,6 +40,10 @@ sw_old = 'async function backorderSweep(env, dry) {\n'
 sw_new = sw_old + '  if (await libOn(env)) return { skip: "stock library (the mirror handles backorders)" };\n'
 if sw_new not in s:
     assert s.count(sw_old) == 1, "sweep anchor missing"; s = s.replace(sw_old, sw_new)
+use_old = '      const order = clip(b.order, 20); if (!order) return json({ error: "bad_body" }, 400);\n'
+use_new = use_old + '      if (await libKitTaken(env, order)) { st.used[order] = st.used[order] || Date.now(); await kvPut(env, "prepack", st); return json({ ok: true, counts: st.counts, already: true, lib: true }); }\n'
+if use_new not in s:
+    assert s.count(use_old) == 1, "prepack use anchor missing"; s = s.replace(use_old, use_new)
 aud = '"/api/x/lib": "Switched the stock library",'
 if aud not in s:
     k = s.index("const AUDIT_PATHS = {") + len("const AUDIT_PATHS = {"); s = s[:k] + "\n  " + aud + s[k:]
