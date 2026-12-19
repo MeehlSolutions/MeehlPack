@@ -37,7 +37,8 @@ async function sellSubmit(){
   let order="", stockKey="", stockErr="", skipped=[];
   try{
     if(SL.kind==="manual"){ const r=await apiJ("/api/ship/manual",{to:SL.to, items:SL.lines.map(l=>({sku:l.sku, name:l.name, qty:l.qty, price:+l.price||0})), note:SL.note, ship:+SL.ship||0, who:MC.cfg.who||""}); order=r.number; SL.made=r; }
-    try{ const s=await sellStock(-1); stockKey=s.key; skipped=s.skipped; }catch(e){ stockErr=errMsg(e); }
+    // on-hand counts: a manual order's stock comes off when its label is bought, a counter sale's right now
+    if(!(SL.kind==="manual" && typeof ONHAND27!=="undefined" && ONHAND27)) try{ const s=await sellStock(-1); stockKey=s.key; skipped=s.skipped; }catch(e){ stockErr=errMsg(e); }
     const rec=(await apiJ("/api/sales",{action:"add", kind:SL.kind, lines:SL.lines, pay:SL.kind==="cash"?SL.pay:"", customer:SL.kind==="cash"?SL.customer:SL.to.name, note:SL.note, order, ship:SL.kind==="manual"?+SL.ship||0:0, stockKey, stockErr, who:MC.cfg.who||""})).rec;
     SL.done={rec, skipped, stockErr}; SL.list=null;
     if(typeof chime==="function") chime();
@@ -115,7 +116,8 @@ function renderSell(v){
       rowOf(g("city","City"), g("state","State","110px"), g("zip","ZIP","130px"), g("country","Country","90px")), rowOf(g("phone","Phone"), g("email","Email (for tracking)")),
       lblEl("Shipping charged ($, optional)"), inp("0.00",SL.ship,v=>SL.ship=v,"160px"), inp("Note for the packer / packing slip (optional)",SL.note,v=>SL.note=v));
   }
-  const sk=el("label","bt-chk"); const sc=el("input"); sc.type="checkbox"; sc.checked=SL.stock; sc.onchange=()=>{ SL.stock=sc.checked; }; sk.append(sc, el("span",null,"Take these items out of Squarespace stock")); f.append(sk);
+  if(SL.kind==="manual" && typeof ONHAND27!=="undefined" && ONHAND27) f.append(el("p","hint","Stock comes off when the label is bought."));
+  else { const sk=el("label","bt-chk"); const sc=el("input"); sc.type="checkbox"; sc.checked=SL.stock; sc.onchange=()=>{ SL.stock=sc.checked; }; sk.append(sc, el("span",null,typeof ONHAND27!=="undefined" && ONHAND27?"Take these items out of stock":"Take these items out of Squarespace stock")); f.append(sk); }
   if(SL.kind==="cash"){ const rp=el("label","bt-chk"); const rc=el("input"); rc.type="checkbox"; rc.checked=!!SL.receipt; rc.onchange=()=>{ SL.receipt=rc.checked; store.set("sellReceipt",rc.checked?"1":"0"); }; rp.append(rc, el("span",null,"Print a receipt on the 4×6 printer")); f.append(rp); }
   c.append(f);
   if(SL.err) c.append(el("div","err",SL.err));

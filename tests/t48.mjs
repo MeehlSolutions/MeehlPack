@@ -1,4 +1,5 @@
-// Phase 27: backorders count against stock (server). node tests/t48.mjs [worker path]
+// Phase 27: on-hand stock (server). node tests/t48.mjs [absolute worker path]
+// The count is the shelf; labels take stock out for every order; the one-time switch carries the old counts over.
 const mod=await import(process.argv[2]||new URL("../dist/_worker.js", import.meta.url).href); const worker=mod.default;
 const kv=new Map(); const PACK_KV={ async get(k,t){ const v=kv.get(k); return v==null?null:(t==="json"?JSON.parse(v):v); }, async put(k,v){ kv.set(k,v); }, async delete(k){kv.delete(k);}, async list(o){ return {keys:[...kv.keys()].filter(k=>k.startsWith(o.prefix||"")).map(name=>({name}))}; } };
 const store=new Map(); const lib=new mod.StockLib({storage:{ async get(k){ return store.has(k)?structuredClone(store.get(k)):undefined; }, async put(k,v){ store.set(k,structuredClone(v)); } }});
@@ -6,30 +7,42 @@ const STOCKLIB={ idFromName(){ return "main"; }, get(){ return { fetch:(u,init)=
 const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",PACK_KV,STOCKLIB};
 let fails=0; const ok=(c,m)=>{ if(!c) fails++; console.log((c?"PASS ":"FAIL ")+m); };
 const TRK="fcf42a62-c896-4e03-a0d3-6cccc95c9756", FX="c4198c10-1162-48af-a9d7-4a47ca1651a1", CVR="71c40c99-6788-44b2-9fe0-86a0aaa456dc", BER="d14cbd73-e249-497f-933c-6bdd5c5eee99";
-const HK="76751a7b-83e3-4f2e-9f22-38c2e9bfb4f2", HT="da005a51-e896-47b3-affa-9f0ba1ad59f6", HB="3a1b9cf5-3d50-40ad-83e0-c032948c05e0";
-const sqs={[TRK]:{sku:"MS-TRK",q:37,u:false},[FX]:{sku:"AND-FX123",q:5,u:false},[CVR]:{sku:"MS-TRK-COVER-BLK",q:0,u:true},[BER]:{sku:"26714",q:10,u:false},
-  [HK]:{sku:"MS-CATCH-HEND-KIT",q:50,u:false},[HT]:{sku:"MS-CATCH-HEND",q:25,u:false},[HB]:{sku:"MS-BRKT-HEND-BIN",q:0,u:true}};
+const BOT="7d3f2e33-9c50-4e77-8f20-3b2f4e5d6c7d", HK="76751a7b-83e3-4f2e-9f22-38c2e9bfb4f2", HT="da005a51-e896-47b3-affa-9f0ba1ad59f6", HB="3a1b9cf5-3d50-40ad-83e0-c032948c05e0", KSTD="5b1d0c11-7a3e-4c55-9d0e-1f0e2d3c4b5a", TSF="6c2e1d22-8b4f-4d66-8e1f-2a1f3e4d5c6b";
+const sqs={[TRK]:{sku:"MS-TRK",q:30,u:false},[FX]:{sku:"AND-FX123",q:4,u:false},[CVR]:{sku:"MS-TRK-COVER-BLK",q:0,u:false},[BER]:{sku:"26714",q:9,u:false},
+  [HK]:{sku:"MS-CATCH-HEND-KIT",q:20,u:false},[HT]:{sku:"MS-CATCH-HEND",q:20,u:false},[HB]:{sku:"MS-BRKT-HEND-BIN",q:0,u:true},[KSTD]:{sku:"MS-KIT-STD",q:0,u:true},[TSF]:{sku:"MS-TRK-STD-FX123",q:0,u:true},[BOT]:{sku:"BOT-TI-01",q:2,u:false}};
+const sqs0=JSON.stringify(sqs);
 const WEB="se-3992297", MAN="se-3992296";
-const T0=Date.parse("2026-12-19T21:00:00Z"); let now=T0; Date.now=()=>now;
-const iso=s=>new Date(Date.parse(s)).toISOString();
+const T0=Date.parse("2026-12-19T16:00:00Z"), T1=Date.parse("2026-12-19T23:00:00Z"); let now=T1; Date.now=()=>now;
+const iso=t=>new Date(typeof t==="number"?t:Date.parse(t)).toISOString();
 const it=(sku,q,extra)=>Object.assign({sku,name:sku,quantity:q,unit_price:10},extra||{});
-// waiting to ship: 3 covers (one alone, one inside a Trickler listing, one as a split part of its listing) and a Berger
+const S=(sid,num,store,status,created,items,extra)=>Object.assign({shipment_id:sid,shipment_number:num,store_id:store,shipment_status:status,created_at:iso(created),ship_to:{name:"N "+num,country_code:"US",postal_code:"97124"},items,packages:[{weight:{value:3,unit:"pound"}}]},extra||{});
+// waiting to ship when the switch runs
 const pending=[
-  {shipment_id:"se-101",shipment_number:"5001",store_id:WEB,shipment_status:"pending",created_at:iso("2026-12-10T18:00:00Z"),items:[it("MS-TRK-COVER-BLK",1)]},
-  {shipment_id:"se-102",shipment_number:"5002",store_id:WEB,shipment_status:"pending",created_at:iso("2026-12-12T18:00:00Z"),items:[it("MS-TRK-ULT-FX123-CVR",1)]},
-  {shipment_id:"se-103",shipment_number:"5003",store_id:WEB,shipment_status:"pending",created_at:iso("2026-12-13T18:00:00Z"),items:[it("MS-TRK-STD-CVR",1),it("MS-TRK-COVER-BLK",1,{bundle_sku:"MS-TRK-STD-CVR",unit_price:0})]},
-  {shipment_id:"se-104",shipment_number:"5004",store_id:WEB,shipment_status:"pending",created_at:iso("2026-12-14T18:00:00Z"),items:[it("26714",1)]}];
-// shipped since Dec 18
+  S("se-101","5001",WEB,"pending","2026-12-10T18:00:00Z",[it("MS-TRK-COVER-BLK",1)]),           // cover alone, before the library: never taken out
+  S("se-102","5002",WEB,"pending","2026-12-12T18:00:00Z",[it("MS-TRK-ULT-FX123-CVR",1)]),       // Trickler listing, before the library: parts never taken out
+  S("se-104","5004",WEB,"pending","2026-12-14T18:00:00Z",[it("26714",1)]),                      // Berger, before the library: Squarespace took it at checkout
+  S("se-7","4254",WEB,"pending","2026-12-18T23:00:00Z",[it("MS-TRK-FX123",1)]),                 // Trickler + FX-123, before the library
+  S("se-10","5010",WEB,"pending",T0+3600e3,[it("MS-TRK-STD-FX123",1)]),                         // after the library: taken out (and a kit) when it came in
+  S("se-12","5012",WEB,"pending",T0+2*3600e3,[it("MS-CATCH-HEND-KIT",2)]),                       // after the library: Henderson tray + bracket x2
+  S("se-20","M1219083000",MAN,"pending",T0+1800e3,[it("MS-TRK",1)])];                           // manual order: the Sell screen took 1 Trickler
+// shipped since Dec 18 (labels already checked by the shipping step)
 const ships={
-  "se-1":{shipment_id:"se-1",shipment_number:"4250",store_id:WEB,shipment_status:"label_purchased",created_at:iso("2026-12-18T20:00:00Z"),ship_to:{name:"Pre Lib"},items:[it("MS-TRK-STD-FX123",1)]},
-  "se-2":{shipment_id:"se-2",shipment_number:"4270",store_id:WEB,shipment_status:"label_purchased",created_at:iso("2026-12-19T21:30:00Z"),ship_to:{name:"After Lib"},items:[it("MS-TRK-STD-FX123",1)]},
-  "se-3":{shipment_id:"se-3",shipment_number:"M1218100000",store_id:MAN,shipment_status:"label_purchased",created_at:iso("2026-12-18T20:00:00Z"),ship_to:{name:"Manual"},items:[it("MS-TRK",1)]},
-  "se-4":{shipment_id:"se-4",shipment_number:"4251",store_id:WEB,shipment_status:"label_purchased",created_at:iso("2026-12-18T21:00:00Z"),ship_to:{name:"Henderson"},items:[it("MS-CATCH-HEND-KIT",2)]},
-  "se-5":{shipment_id:"se-5",shipment_number:"4252",store_id:WEB,shipment_status:"label_purchased",created_at:iso("2026-12-18T22:00:00Z"),ship_to:{name:"Berger"},items:[it("26714",1)]},
-  "se-6":{shipment_id:"se-6",shipment_number:"4253",store_id:WEB,shipment_status:"label_purchased",created_at:iso("2026-12-17T22:00:00Z"),ship_to:{name:"Cover"},items:[it("MS-TRK-COVER-BLK",1)]},
-  "se-7":{shipment_id:"se-7",shipment_number:"4254",store_id:WEB,shipment_status:"pending",created_at:iso("2026-12-18T23:00:00Z"),ship_to:{name:"Buy Now",country_code:"US",postal_code:"97124"},items:[it("MS-TRK-FX123",1)],packages:[{weight:{value:3,unit:"pound"}}]}};
-const labels=[["se-1","2026-12-19T18:00:00Z"],["se-2","2026-12-19T22:00:00Z"],["se-3","2026-12-19T18:30:00Z"],["se-4","2026-12-18T23:30:00Z"],["se-5","2026-12-19T01:00:00Z"],["se-6","2026-12-19T19:00:00Z"]]
-  .map(([sid,t],i)=>({label_id:"se-L"+i, shipment_id:sid, created_at:iso(t), status:"completed"}));
+  "se-1":S("se-1","4250",WEB,"label_purchased","2026-12-18T20:00:00Z",[it("MS-TRK-STD-FX123",1)]),
+  "se-3":S("se-3","M1218100000",MAN,"label_purchased","2026-12-18T20:00:00Z",[it("MS-TRK",1)]),
+  "se-4":S("se-4","4251",WEB,"label_purchased","2026-12-18T21:00:00Z",[it("MS-CATCH-HEND-KIT",2)]),
+  "se-5":S("se-5","4252",WEB,"label_purchased","2026-12-18T22:00:00Z",[it("26714",1)]),
+  "se-6":S("se-6","4253",WEB,"label_purchased","2026-12-17T22:00:00Z",[it("MS-TRK-COVER-BLK",1)]),
+  "se-8":S("se-8","4255",WEB,"label_purchased","2026-12-17T20:00:00Z",[it("MS-TRK-CVR",2)]),
+  "se-9":S("se-9","4240",WEB,"label_purchased","2026-12-16T20:00:00Z",[it("MS-TRK-CVR",1)]),
+  "se-14":S("se-14","5011",WEB,"label_purchased",T0+5400e3,[it("MS-TRK",1)])};
+for(const s of pending) ships[s.shipment_id]=s;
+const L=(sid,t)=>({label_id:"se-L"+sid, shipment_id:sid, created_at:iso(t), status:"completed"});
+const labels=[L("se-1","2026-12-19T18:00:00Z"),L("se-3","2026-12-19T18:30:00Z"),L("se-4","2026-12-18T23:30:00Z"),L("se-5","2026-12-19T01:00:00Z"),L("se-6","2026-12-19T19:00:00Z"),
+  L("se-8","2026-12-18T19:00:00Z"),L("se-9","2026-12-17T20:00:00Z"),L("se-14",T0+3*3600e3)];
+const sqOrders=[
+  {id:"sq-5010",orderNumber:"5010",createdOn:iso(T0+3600e3),fulfillmentStatus:"PENDING",lineItems:[{variantId:TSF,sku:"MS-TRK-STD-FX123",quantity:1}]},
+  {id:"sq-5011",orderNumber:"5011",createdOn:iso(T0+5400e3),fulfillmentStatus:"FULFILLED",lineItems:[{variantId:TRK,sku:"MS-TRK",quantity:1}]},
+  {id:"sq-5012",orderNumber:"5012",createdOn:iso(T0+2*3600e3),fulfillmentStatus:"PENDING",lineItems:[{variantId:HK,sku:"MS-CATCH-HEND-KIT",quantity:2}]}];
 globalThis.fetch=async(u,init={})=>{ u=String(u); const J=(o,s=200)=>new Response(JSON.stringify(o),{status:s});
   const INV="https://api.squarespace.com/1.0/commerce/inventory";
   if(u.startsWith(INV)){ const p=u.slice(INV.length);
@@ -42,61 +55,99 @@ globalThis.fetch=async(u,init={})=>{ u=String(u); const J=(o,s=200)=>new Respons
     const rows=Object.entries(sqs).map(([variantId,s])=>({variantId, sku:s.sku, descriptor:s.sku, isUnlimited:s.u, quantity:s.u?null:s.q}));
     if(p===""||p.startsWith("?")) return J({inventory:rows, pagination:{hasNextPage:false}});
     const ids=p.slice(1).split(","); return J({inventory:rows.filter(r=>ids.includes(r.variantId))}); }
-  if(u.startsWith("https://api.squarespace.com/1.0/commerce/orders")) return J({result:[], pagination:{hasNextPage:false}});
+  if(u.startsWith("https://api.squarespace.com/1.0/commerce/orders")) return J({result:sqOrders, pagination:{hasNextPage:false}});
   if(u.startsWith("https://api.shipstation.com/v2")){ const p=u.slice("https://api.shipstation.com/v2".length); let m;
-    if((m=p.match(/^\/shipments\/(se-\d+)$/))) return J(ships[m[1]]||pending.find(x=>x.shipment_id===m[1]));
+    if((m=p.match(/^\/shipments\/(se-\d+)$/))) return J(ships[m[1]]);
     if(p.startsWith("/shipments?shipment_status=pending")) return J({shipments:pending, pages:1});
+    if(p.startsWith("/shipments?shipment_status=label_purchased")) return J({shipments:Object.values(ships).filter(s=>s.shipment_status==="label_purchased"), pages:1});
     if(p.startsWith("/labels?")) return J({labels, pages:1});
     if(p.startsWith("/rates/")) return J({rate_id:"se-9",shipment_id:"se-7",shipping_amount:{amount:5},service_code:"usps_ground_advantage"});
-    if(p.startsWith("/labels/rates/")){ ships["se-7"].shipment_status="label_purchased"; return J({label_id:"se-L7",shipment_cost:{amount:5},tracking_number:"9400",service_code:"usps_ground_advantage",carrier_code:"usps",ship_date:"2026-12-19"}); }
+    if(p.startsWith("/labels/rates/")){ ships["se-7"].shipment_status="label_purchased"; pending.splice(pending.findIndex(x=>x.shipment_id==="se-7"),1); labels.push(L("se-7",now)); return J({label_id:"se-L7",shipment_cost:{amount:5},tracking_number:"9400",service_code:"usps_ground_advantage",carrier_code:"usps",ship_date:"2026-12-19"}); }
     if(p.startsWith("/shipments?")) return J({shipments:[], pages:1});
     return J({}); }
   return new Response("{}",{status:404}); };
 async function W(path, body){ const r=await worker.fetch(new Request("http://t.local"+path,{method:body?"POST":"GET",headers:{"x-pack-pin":"1234","content-type":"application/json"},body:body?JSON.stringify(body):undefined}),env,{waitUntil(){}}); return [r.status, await r.json().catch(()=>null)]; }
 const cron=async()=>{ const ps=[]; await worker.scheduled({}, env, {waitUntil(p){ ps.push(p); }}); await Promise.allSettled(ps); await new Promise(r=>setTimeout(r,50)); };
-const q=v=>{ const it=(store.get("m")||{items:{}}).items[v]; return it ? (it.t ? it.q : "unl") : null; };
+const q=v=>{ const x=(lib.m||store.get("m")||{items:{}}).items[v]; return x ? (x.t ? x.q : "unl") : null; };
 const log=()=>JSON.parse(kv.get("invlog")||"[]");
+const pk=k=>(JSON.parse(kv.get("prepack")||"{}").counts||{})[k];
+const J=(k,v)=>kv.set(k,JSON.stringify(v));
 
-// the cover was not counted when the library started (trackfix1 counted it later)
-kv.set("lib:trackfix1", JSON.stringify({t:T0}));
-kv.set("invlog", JSON.stringify([{t:T0-3600e3, key:"trackfix1", who:"Station", kind:"store", vid:CVR, sku:"MS-TRK-COVER-BLK", op:"set", qty:0, src:"lib"}]));
-// 1. first run: library starts, the cover fix runs once: shelf 0 minus 3 covers waiting
+// ----- the old way, as it stood on Dec 19 (library started 8 AM PT) -----
+store.set("m",{importAt:T0, items:{[TRK]:{s:"MS-TRK",d:"Trickler",t:true,q:37},[FX]:{s:"AND-FX123",d:"FX-123",t:true,q:5},[CVR]:{s:"MS-TRK-COVER-BLK",d:"Cover",t:true,q:-1},[BER]:{s:"26714",d:"Berger",t:true,q:10},
+  [HK]:{s:"MS-CATCH-HEND-KIT",d:"Tray + bracket",t:false,q:0},[HT]:{s:"MS-CATCH-HEND",d:"Tray",t:true,q:25},[HB]:{s:"MS-BRKT-HEND-BIN",d:"Bracket",t:false,q:0},[KSTD]:{s:"MS-KIT-STD",d:"Std kit",t:false,q:0},[TSF]:{s:"MS-TRK-STD-FX123",d:"Trickler std fx",t:false,q:0},[BOT]:{s:"BOT-TI-01",d:"Botnia",t:true,q:2}}});
+J("lib:state",{importAt:T0}); for(const k of ["lib:kitfix1","lib:bundlefix1","lib:trackfix1"]) J(k,{t:T0});
+J("prepack",{defs:null,counts:{"MS-PK-STD":10,"MS-PK-ULT":3},log:[],used:{}});
+J("invlog",[
+  {t:T0+600e3, key:"trackfix1", who:"Station", kind:"store", vid:CVR, sku:"MS-TRK-COVER-BLK", op:"set", qty:0, src:"lib"},
+  {t:T0+5400e3, key:"recv-1734", who:"Aaron", kind:"store", vid:FX, sku:"AND-FX123", op:"set", qty:5, src:"station"},       // gross Start tracking count (whole shelf)
+  {t:Date.parse("2026-12-19T19:30:00Z"), key:"inv-abc", who:"Patrick", kind:"store", vid:HT, sku:"MS-CATCH-HEND", op:"set", qty:25, src:"inventory"}]); // Inventory count (left waiting orders out)
+J("libord:sq-5010",{t:T0,n:"5010",took:true}); J("libordn:5010",{id:"sq-5010",t:T0}); J("pkord:5010",{t:T0,kits:{"MS-PK-STD":1}});
+J("libord:sq-5011",{t:T0,n:"5011",took:true}); J("libordn:5011",{id:"sq-5011",t:T0});
+J("libord:sq-5012",{t:T0,n:"5012",took:true}); J("libordn:5012",{id:"sq-5012",t:T0});
+J("sales:2026-12-19",[{id:"S1",t:T0+1800e3,kind:"manual",order:"M1219083000",stockKey:"sale-1",lines:[{sku:"MS-TRK",qty:1,stock:true}]}]);
+for(const sid of ["se-1","se-4","se-5","se-6","se-8","se-9","se-14"]) J("shipdec:"+sid,{t:T0,number:ships[sid].shipment_number,lines:[]});
+J("shipdec:se-3",{t:T0,number:"M1218100000",lines:[{sku:"MS-TRK",take:1}]});
+
+// ----- 1. the switch -----
 await cron();
-ok(JSON.parse(kv.get("lib:state")||"{}").importAt===T0, "library started");
-ok(q(CVR)===-3, "cover = 0 on the shelf minus 3 waiting (alone, in a Trickler listing, split part counted once): "+q(CVR));
-const cf=log().find(e=>e.key==="coverfix27"); ok(cf && cf.qty===-3 && /minus 3 waiting/.test(cf.note) && /#5001/.test(cf.note), "history explains the cover count: "+(cf&&cf.note));
-const mark=JSON.parse(kv.get("lib:coverfix27")||"null"); ok(mark && mark.waiting===3, "cover fix marked done");
-// 2. the go-back over labels since Dec 18 (two cron runs: 6 shipments per run)
-now+=25*60e3; await cron(); now+=25*60e3; await cron();
-ok(q(TRK)===35 && q(FX)===4, "pre-library Trickler + FX-123 order takes 1 Trickler and 1 FX-123, the manual order 1 Trickler at its label (TRK "+q(TRK)+", FX "+q(FX)+")");
-ok(q(HT)===23, "pre-library Henderson tray with bracket x2 takes 2 trays: "+q(HT));
-ok(q(BER)===10, "a pre-library Berger order is left alone (Squarespace took it at checkout): "+q(BER));
-ok(q(CVR)===-3, "the cover shipped before the cover fix is not taken twice: "+q(CVR));
-const d1=JSON.parse(kv.get("shipdec27:se-1")||"null"), d2=JSON.parse(kv.get("shipdec27:se-2")||"null"), d3=JSON.parse(kv.get("shipdec27:se-3")||"null"), d6=JSON.parse(kv.get("shipdec27:se-6")||"null");
-ok(d1 && d1.applied, "order 4250 recorded as fixed");
-ok(d2 && /came in/.test(d2.skip), "order after the library started: skipped ("+(d2&&d2.skip)+")");
-ok(d3 && /not a website/.test(d3.skip), "manual order: left to the shipping step");
-ok(d6 && d6.lines[0] && d6.lines[0].take===0 && /Counted/.test(d6.lines[0].why), "cover order: covered by the cover count ("+(d6&&d6.lines[0]&&d6.lines[0].why)+")");
-const sh=log().filter(e=>/^ship27-/.test(e.key)); ok(sh.length===3 && sh.every(e=>e.reason==="shipped" && /before the stock library started/.test(e.note)), "history: 3 Shipped lines (the bracket is not counted) with the reason ("+sh.map(e=>e.sku+" -"+e.qty).join(", ")+")");
-ok(!kv.get("prepack") || !JSON.parse(kv.get("prepack")).counts || !Object.keys(JSON.parse(kv.get("prepack")).counts).some(k=>/MS-PK/.test(k) && JSON.parse(kv.get("prepack")).counts[k]<0), "pre-built kits untouched");
-now+=25*60e3; await cron();
-ok(q(TRK)===35 && q(HT)===23, "running again changes nothing");
-// 3. buying a label in the station for a pre-library order takes its parts right away
+const mk=JSON.parse(kv.get("lib:onhand1")||"null");
+ok(mk && mk.t===T1 && mk.done, "switch ran and is marked done ("+JSON.stringify(mk)+")");
+ok(q(TRK)===36, "Trickler 37 +1 (#5010 taken when it came in) +1 (manual order the Sell screen took) -1 (#4250) -2 (#4255 shipped Dec 18, never taken out) = 36: "+q(TRK));
+ok(q(FX)===4, "FX-123 5: #5010 already counted by the whole-shelf count, -1 for #4250 that shipped after that count = 4: "+q(FX));
+ok(q(BER)===11, "Berger +1 for #5004 (Squarespace took it at checkout, still on the shelf): "+q(BER));
+ok(q(HT)===27, "Henderson tray +2 for #5012 (the Inventory count left it out); #4251 shipped before that count, so no change: "+q(HT));
+ok(q(CVR)===0, "cover on hand 0 (Patrick shipped the last one): "+q(CVR));
+ok(pk("MS-PK-STD")===11, "the kit #5010 took when it came in is back on the shelf: "+pk("MS-PK-STD"));
+const tl=log().find(e=>e.key==="onhand1" && e.vid===TRK);
+ok(tl && /#5010/.test(tl.note) && /#M1219083000/.test(tl.note) && /#4250/.test(tl.note) && /#4255 x2/.test(tl.note) && !/#4240/.test(tl.note), "history explains the Trickler change ("+(tl&&tl.note)+")");
+const cl=log().find(e=>e.key==="onhand1" && e.vid===CVR); ok(cl && cl.op==="set" && cl.qty===0 && /12:06/.test(cl.note), "history explains the cover");
+ok(JSON.stringify(sqs)===sqs0, "nothing was sent to Squarespace by the switch or the cron");
+// 2. orders coming in change nothing now
+sqOrders.push({id:"sq-5020",orderNumber:"5020",createdOn:iso(now+60e3),fulfillmentStatus:"PENDING",lineItems:[{variantId:BER,sku:"26714",quantity:3}]});
+const snap=JSON.stringify(store.get("m").items); now+=5*60e3; await cron();
+ok(q(BER)===11 && !kv.get("libord:sq-5020"), "a new website order doesn't touch the count: "+q(BER));
+ok(JSON.stringify(store.get("m").items)===snap && JSON.stringify(sqs)===sqs0, "running the cron again changes nothing");
+// a Botnia listing that sold out on the site goes back to Unlimited (ordered in), as before
+sqs[BOT].q=0; now+=60e3; await cron(); ok(sqs[BOT].u===true && q(BOT)===2, "sold-out Botnia listing back to Unlimited on the site; the count is untouched");
+// 3. the label takes the stock out: bought in the station
 let [st,r]=await W("/api/ship/buy",{shipment_id:"se-7",rate_id:"se-9",guard_ok:true});
 ok(st===200 && r.ok, "label bought ("+st+" "+JSON.stringify(r).slice(0,140)+")");
-ok(q(TRK)===34 && q(FX)===3, "Trickler + FX-123 came off at the label (TRK "+q(TRK)+", FX "+q(FX)+")");
+ok(q(TRK)===35 && q(FX)===3, "Trickler + FX-123 came off at the label (TRK "+q(TRK)+", FX "+q(FX)+")");
 ok(r.stock && r.stock.some(x=>x.sku==="MS-TRK") && r.stock.some(x=>x.sku==="AND-FX123"), "the label answer lists what came off");
-// 4. counts may go below 0 while the library keeps stock
-[st,r]=await W("/api/x/inv/adjust",{reason:"count", lines:[{kind:"store", vid:BER, op:"set", qty:-2, sku:"26714", name:"Berger"}]});
-ok(st===200 && q(BER)===-2, "Inventory: shelf count minus waiting can set -2 ("+st+" "+q(BER)+")");
-[st,r]=await W("/api/x/inv/adjust",{reason:"count", lines:[{kind:"pp", id:"MS-PK-STD", op:"set", qty:-1}]});
-ok(st===400, "pre-built kit counts still can't be set below 0");
-[st,r]=await W("/api/stock/adjust",{key:"recv-count-test-1", set:[{variantId:BER, quantity:-1}]});
-ok(st===200 && q(BER)===-1, "Receive count can set -1 ("+st+" "+q(BER)+")");
-[st,r]=await W("/api/ping"); ok(r && r.lib===true, "ping tells the pages the library is on");
-[st,r]=await W("/api/x/inv/all?pending=0"); ok(r && r.lib===true, "inventory list tells the page the library is on");
-// 5. the cover fix steps aside when covers were received or counted after Patrick's message
-kv.delete("lib:coverfix27"); const lg=log(); lg.push({t:Date.parse("2026-12-19T20:30:00Z"), key:"recv-x", kind:"store", vid:CVR, op:"inc", qty:5, src:"recv"}); kv.set("invlog", JSON.stringify(lg));
-const before=q(CVR); now+=25*60e3; await cron();
-const m2=JSON.parse(kv.get("lib:coverfix27")||"null"); ok(m2 && /received or counted/.test(m2.skip) && q(CVR)===before, "cover fix skipped after a receive ("+(m2&&m2.skip)+")");
+// 4. labels bought in ShipStation: a website order with a Standard kit, a manual order with a kit listing and a Berger
+now+=60e3;
+ships["se-10"].shipment_status="label_purchased"; pending.splice(pending.findIndex(x=>x.shipment_id==="se-10"),1); labels.push(L("se-10",now));
+ships["se-11"]=S("se-11","M1219150000",MAN,"label_purchased",now-600e3,[it("MS-KIT-STD",1),it("26714",2)]); labels.push(L("se-11",now));
+ships["se-13"]=S("se-13","M1219151000",MAN,"label_purchased",now-300e3,[it("26714",1)]); labels.push(L("se-13",now));
+const sl=JSON.parse(kv.get("sales:2026-12-19")); sl.push({id:"S2",t:now-300e3,kind:"manual",order:"M1219151000",stockKey:"sale-2",lines:[{sku:"26714",qty:1,stock:true}]}); J("sales:2026-12-19",sl);
+J("shipdec:cron",{at:0,idle:false}); await cron();
+ok(q(TRK)===34 && q(FX)===2 && pk("MS-PK-STD")===9, "#5010 took its Trickler, FX-123 and one pre-built kit; the kit listing took one kit (TRK "+q(TRK)+", FX "+q(FX)+", kits "+pk("MS-PK-STD")+")");
+ok(q(BER)===9, "manual order took 2 Bergers; the one a station page took when the order was made isn't taken twice: "+q(BER));
+const d13=JSON.parse(kv.get("shipdec:se-13")||"null"); ok(d13 && d13.lines[0] && d13.lines[0].take===0 && /when the order was made/.test(d13.lines[0].why), "the early take is honored ("+(d13&&d13.lines[0]&&d13.lines[0].why)+")");
+const sh=log().filter(e=>e.key==="ship-se-10"); ok(sh.length===2 && sh.every(e=>e.reason==="shipped" && /5010/.test(e.note)), "history: Shipped lines per part ("+sh.map(e=>e.sku+" -"+e.qty).join(", ")+")");
+ok(log().some(e=>e.key==="shipkit-se-10" && e.kind==="pp" && e.id==="MS-PK-STD"), "history: the kit came off when it shipped");
+now+=25*60e3; J("shipdec:cron",{at:0,idle:false}); await cron();
+ok(q(TRK)===34 && q(BER)===9 && pk("MS-PK-STD")===9, "checking the same labels again takes nothing more");
+// 5. a count is what's on the shelf, and Squarespace gets Available for that item
+[st,r]=await W("/api/x/inv/adjust",{reason:"count", lines:[{kind:"store", vid:BER, op:"set", qty:7, sku:"26714", name:"Berger"}]});
+ok(st===200 && q(BER)===7, "Inventory count sets on hand to 7, no minus waiting ("+st+" "+q(BER)+")");
+ok(sqs[BER].q===6 && !sqs[BER].u, "Squarespace got Available 6 (7 on hand, #5004 waiting): "+sqs[BER].q);
+[st,r]=await W("/api/stock/adjust",{key:"recv-test-0001", inc:[{variantId:HT, quantity:5}], src:"recv"});
+ok(st===200 && q(HT)===32, "Receive adds 5 trays: "+q(HT));
+ok(sqs[HT].q===30 && sqs[HK].q===30, "Squarespace: trays 32 - 2 waiting (#5012) = 30, tray + bracket listing 30 (HT "+sqs[HT].q+", HK "+sqs[HK].q+")");
+ok(sqs[TRK].q===30 && !sqs[TRK].u, "items nobody touched stay as they were on Squarespace");
+// 6. Update Squarespace (Lead/Admin)
+[st,r]=await W("/api/x/inv/push",{});
+ok(st===200 && r.ok && r.pushed>0, "Update Squarespace ran ("+st+" pushed "+(r&&r.pushed)+")");
+ok(sqs[TRK].u && sqs[FX].u && sqs[CVR].u, "Trickler, FX-123 and cover show Unlimited on the site");
+ok(r.changes.some(x=>x.sku==="MS-TRK" && x.from===30 && x.to===null), "the answer lists the changes");
+[st,r]=await W("/api/x/inv/push"); ok(st===200 && r.onhand && r.last && r.last.pushed>0, "the last update is kept");
+// 7. the batch's "kit used" call takes nothing (the label did)
+[st,r]=await W("/api/prepack",{action:"use", order:"4254", uses:{"MS-PK-STD":1}});
+ok(st===200 && pk("MS-PK-STD")===9, "pre-packed kit use after the label: no second take ("+pk("MS-PK-STD")+")");
+// 8. the pages know
+[st,r]=await W("/api/ping"); ok(r && r.onhand===true, "ping says on-hand");
+[st,r]=await W("/api/stock/all"); ok(r && r.onhand===true, "stock list says on-hand");
+[st,r]=await W("/api/x/inv/all?pending=0"); ok(r && r.onhand===true, "inventory list says on-hand");
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

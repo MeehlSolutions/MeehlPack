@@ -1,29 +1,31 @@
-/* ---------- Phase 27 (Dec 19): stock tags say Last one / Short ----------
-   Stock counts already have open orders taken out, so the number on a counted item is what is left after them.
-   "In stock · 0 spare" read as a contradiction (Patrick, order with the last cover): say it plainly, and never
-   call a count below zero "In stock". */
+/* ---------- Phase 27 (Dec 19): on-hand stock ----------
+   Patrick: keep count of what's on hand, update Squarespace when asked, take it out when it ships. The number on the
+   pack screen is what's on the shelf right now, this order included (the label takes it out), so the tag says
+   "On shelf · N" when there's enough and "Short" when there isn't. Manual orders and reships no longer take stock
+   when they're made; their labels do. */
+var ONHAND27=null, oh27At=0;
+async function oh27Check(){ if(!PIN || Date.now()-oh27At<300000) return ONHAND27; oh27At=Date.now(); try{ const b=await apiJ("/api/ping"); ONHAND27=!!(b&&b.onhand); }catch(e){ oh27At=0; } return ONHAND27; }
+const _loadStock27=loadStock;
+loadStock=async function(){ await oh27Check(); return _loadStock27.apply(this, arguments); };
 const _stockBadge27=stockBadge;
 stockBadge=function(skus, row){
   const t=_stockBadge27.apply(this, arguments);
-  if(!t || !/^In stock · /.test(t.textContent||"")) return t;
+  if(!ONHAND27 || !t || !/^In stock · /.test(t.textContent||"")) return t;
   const sku=(skus||[]).find(k=>stockOf(k)); const s=sku && stockOf(sku);
   if(!s || s.unlimited || s.pack || typeof s.qty!=="number") return t;
-  const q=s.qty;
-  if(q>0){ t.textContent="In stock · "+q+" spare after open orders"; t.title="The count already has every open order taken out, this one included."; return t; }
-  if(q===0){ const n=(row&&row.need)||1; const w=el("span","tag warn stk",(n>1?"Last "+n:"Last one")+" · none spare after open orders"); w.title="The count already has every open order taken out, this one included. Nothing left over: reorder or make more."; return w; }
-  const b=el("span","tag bad stk","Short "+(-q)+" · more orders than counted on the shelf");
-  b.title="Open orders need "+(-q)+" more than the count says is on the shelf. Check the shelf, then fix the count in Inventory if it is wrong.";
-  return b;
+  const q=s.qty, n=(row&&row.need)||1;
+  if(q>=n){ t.textContent="On shelf · "+q; t.title="Counted on the shelf right now, this order included. It comes off when the label is bought."; return t; }
+  const b=el("span","tag bad stk",q<=0?"None on the shelf":"Short · "+q+" on the shelf, needs "+n);
+  b.title="The count says there isn't enough on the shelf for this order. Check the shelf, and fix the count in Inventory if it's wrong."; return b;
 };
-// queue and board: an order with a counted item below zero says Short, not In stock
-function short27(s){ return !!s && !s.unlimited && !s.pack && typeof s.qty==="number" && s.qty<0; }
+// queue and board: an order needing more of a counted item than is on the shelf says Short
 const _orderStock27=orderStock;
 orderStock=function(x){
-  const k=_orderStock27.apply(this, arguments); if(k!=="ready") return k;
+  const k=_orderStock27.apply(this, arguments); if(k!=="ready" || !ONHAND27) return k;
   try{ const rows=applyPrepacks(buildRows((x.items||[]).map(i=>({sku:i.sku, qty:i.qty, name:i.name}))));
     for(const r of rows){ if(r.np || r.pack || r.unknown) continue; if(typeof kitOfRow==="function" && kitOfRow(r)) continue;
       const st=(r.any||[]).map(stockOf).filter(s=>s && !s.unlimited && !s.pack && typeof s.qty==="number");
-      if(st.length && st.every(short27)) return "short"; }
+      if(st.length && st.every(s=>s.qty<r.need)) return "short"; }
   }catch(e){}
   return k;
 };

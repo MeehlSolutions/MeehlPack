@@ -3,7 +3,7 @@ const mod=await import(process.argv[2]||new URL("../dist/_worker.js", import.met
 const kv=new Map(); const PACK_KV={ async get(k,t){ const v=kv.get(k); return v==null?null:(t==="json"?JSON.parse(v):v); }, async put(k,v){ kv.set(k,v); }, async delete(k){kv.delete(k);}, async list(o){ return {keys:[...kv.keys()].filter(k=>k.startsWith(o.prefix||"")).map(name=>({name}))}; } };
 const store=new Map(); const lib=new mod.StockLib({storage:{ async get(k){ return store.has(k)?structuredClone(store.get(k)):undefined; }, async put(k,v){ store.set(k,structuredClone(v)); } }});
 const STOCKLIB={ idFromName(){ return "main"; }, get(){ return { fetch:(u,init)=>lib.fetch(new Request(u,init)) }; } };
-const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",PACK_KV,STOCKLIB};
+const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",PACK_KV,STOCKLIB,STOCK_ONHAND:"off"}; // the library's first version (orders came off at intake); on-hand counts are tests/t48
 let fails=0; const ok=(c,m)=>{ if(!c) fails++; console.log((c?"PASS ":"FAIL ")+m); };
 const TRK="fcf42a62-c896-4e03-a0d3-6cccc95c9756", STD="0de173b4-8219-4b45-abe5-bad277c02e1a", UFX="9474b0af-34aa-435f-ab2b-68e886e61b2a", FX="c4198c10-1162-48af-a9d7-4a47ca1651a1", CVR="71c40c99-6788-44b2-9fe0-86a0aaa456dc";
 const BER="d14cbd73-e249-497f-933c-6bdd5c5eee99", BOT="5d73a63d-442c-4104-8287-2fd978c15c20";

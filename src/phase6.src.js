@@ -142,6 +142,7 @@ async function spReship(x){
   const why=el("select","bt-sel"); ["Lost in transit","Arrived damaged","Wrong item sent","Missing item","Other"].forEach(t=>why.append(new Option(t,t)));
   const note=el("input","txt"); note.placeholder="Note (optional)"; note.style.font="500 14px var(--f-body)";
   const sc=el("label","bt-chk"); const scb=el("input"); scb.type="checkbox"; scb.checked=true; sc.append(scb, el("span",null,"Take the reshipped items out of store stock (tracked items only)"));
+  if(typeof ONHAND27!=="undefined" && ONHAND27){ scb.checked=false; sc.style.display="none"; } // on-hand counts: the reship's label takes the stock out
   body.append(lblEl("Reason"), why, note, sc);
   const out=el("div"); body.append(out);
   const go=el("button","btn","Create reship order"); go.type="button";

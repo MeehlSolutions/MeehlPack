@@ -237,7 +237,7 @@ function search(q){
 }
 
 /* ---------- server ---------- */
-let liveOn=null, connErr="", kvOn=false, shared=null, libOn=false; // libOn: the stock library keeps stock, counts may go below 0 (orders owed)
+let liveOn=null, connErr="", kvOn=false, shared=null, onhand=false; // onhand: the count is what's on the shelf (labels take stock out)
 const live = new Map(); // vid -> {unlimited, qty}
 function askPin(msg){
   return new Promise(res=>{
@@ -272,7 +272,7 @@ function applyInventory(list){
 }
 async function boot(){
   try{
-    const p=await call("/api/ping"); liveOn=!!p.stock; kvOn=!!p.kv; libOn=!!p.lib; connErr=""; renderMode();
+    const p=await call("/api/ping"); liveOn=!!p.stock; kvOn=!!p.kv; onhand=!!p.onhand; connErr=""; renderMode();
     if(kvOn) MC.loadBarcodes().then(()=>preview());
     if(kvOn){ MC.get("/api/codes").then(r=>{ for(const [c,v] of Object.entries(r.codes||{})) codeIndex.set(norm(c),v); }).catch(()=>{}); loadShared(); MC.renderStats("stats"); }
     if(liveOn){ const all=await call("/api/stock/all"); applyInventory(all.inventory); renderBatch(); renderLow(); }
@@ -382,7 +382,7 @@ async function receiveAll(withLabels){
       for(const l of lines){
         const lv=live.get(l.vid);
         if(!lv){ status[l.vid]="saved"; continue; }
-        if(lv.unlimited){ if(l.track){ set.push({variantId:l.vid, quantity:libOn ? l.total-pendFor(l.vid) : Math.max(0, l.total-pendFor(l.vid))}); status[l.vid]="set"; } else status[l.vid]="unlimited"; }
+        if(lv.unlimited){ if(l.track){ set.push({variantId:l.vid, quantity:onhand ? l.total : Math.max(0, l.total-pendFor(l.vid))}); status[l.vid]="set"; } else status[l.vid]="unlimited"; }
         else { inc.push({variantId:l.vid, quantity:l.qty}); status[l.vid]="store"; }
       }
       if(inc.length||set.length){
@@ -440,7 +440,7 @@ function pendFor(vid){ if(!PEND) return 0; const me=items.get(vid); const ms=me?
   return n; }
 function countPlan(l){
   const lv=live.get(l.vid); if(!cChecked || !lv) return null;
-  const pend=pendFor(l.vid), to=libOn ? l.qty-pend : Math.max(0, l.qty-pend);
+  const pend=pendFor(l.vid), to=onhand ? l.qty : Math.max(0, l.qty-pend);
   return {from: lv.unlimited ? "Unlimited" : lv.qty, to, pend, same: !lv.unlimited && lv.qty===to, unl: lv.unlimited};
 }
 function renderCount(c, flash){
@@ -452,7 +452,7 @@ function renderCount(c, flash){
   ref.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); $("find").focus(); } };
   head.append(hl, ref); c.append(head);
   if(!B.lines.length){ const e=el("div","empty"); e.append(el("b",null,"Scan to start counting"), document.createTextNode("Scan every unit on the shelf, or scan one and type the total. Best done after the day's orders are packed.")); c.append(e); return; }
-  const t=el("table","lines"); const h=el("tr"); ["Item","Counted","Sold, not shipped","Store",""].forEach(x=>h.append(el("th",null,x))); t.append(h);
+  const t=el("table","lines"); const h=el("tr"); ["Item","Counted",onhand?"Waiting to ship":"Sold, not shipped",onhand?"On hand":"Store",""].forEach(x=>h.append(el("th",null,x))); t.append(h);
   let nChange=0;
   for(const l of B.lines){
     const it=itemFor(l.vid), lv=live.get(l.vid), p=countPlan(l);
@@ -473,7 +473,7 @@ function renderCount(c, flash){
     t.append(r);
   }
   c.append(t);
-  c.append(el("p","hint","The store is set to what you counted minus units already sold but not shipped yet (orders waiting in ShipStation), so those orders stay covered. Unlimited items switch to a tracked count."));
+  c.append(el("p","hint",onhand?"On hand is set to what you counted. Orders waiting to ship still come off when their label is bought. Unlimited items switch to a tracked count.":"The store is set to what you counted minus units already sold but not shipped yet (orders waiting in ShipStation), so those orders stay covered. Unlimited items switch to a tracked count."));
   const acts=el("div","acts");
   if(liveOn===false){ acts.append(el("p","hint","Counts need the store connection (Squarespace key on the server).")); }
   else if(!cChecked){ const ck=el("button","btn big","Check store stock  (F2)"); ck.id="goBtn"; ck.type="button"; ck.onclick=countCheck; acts.append(ck); }
