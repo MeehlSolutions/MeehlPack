@@ -150,4 +150,7 @@ ok(st===200 && pk("MS-PK-STD")===9, "pre-packed kit use after the label: no seco
 [st,r]=await W("/api/ping"); ok(r && r.onhand===true, "ping says on-hand");
 [st,r]=await W("/api/stock/all"); ok(r && r.onhand===true, "stock list says on-hand");
 [st,r]=await W("/api/x/inv/all?pending=0"); ok(r && r.onhand===true, "inventory list says on-hand");
+// 9. waiting to ship counts a part ShipStation split out of its listing once
+pending.push(S("se-30","5030",WEB,"pending",now-60e3,[it("MS-TRK-STD-CVR",1),it("MS-TRK",1,{bundle_sku:"MS-TRK-STD-CVR",unit_price:0}),it("MS-TRK-COVER-BLK",1,{bundle_sku:"MS-TRK-STD-CVR",unit_price:0})]));
+[st,r]=await W("/api/pending"); ok(st===200 && r.qty["MS-TRK-STD-CVR"]===1 && r.qty["MS-TRK-COVER-BLK"]===1 && r.qty["MS-TRK"]===1, "split parts counted once, through the listing (cover and Trickler are the other orders ("+JSON.stringify(r&&r.qty)+")");
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

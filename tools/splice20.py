@@ -20,7 +20,7 @@ if aud not in s:
 # log stock changes made through /api/stock/adjust (Receive, Count, Sell, returns)
 old = '  if (r.status === 204 || r.ok) return json({ ok: true, key });\n  const sub = r.body'
 new = '  if (r.status === 204 || r.ok) { await invLogExt(env, req, b, inc, set, dec); return json({ ok: true, key }); }\n  const sub = r.body'
-if new not in s:
+if "await invLogExt(env, req, b, inc, set, dec);" not in s:  # phase 27 extends this line later
     assert s.count(old) == 1, "stockAdjust anchor missing"; s = s.replace(old, new)
 # station page: rebuild the script block from src
 i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)

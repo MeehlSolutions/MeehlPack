@@ -3609,7 +3609,8 @@ async function pending(req, env) {
       const r = await ss(env, "/shipments?shipment_status=pending&page_size=100&page=" + page);
       for (const s of r.shipments || []) {
         orders++;
-        for (const i of s.items || []) { if (!i.sku || i.unit_price < 0) continue; qty[i.sku] = (qty[i.sku] || 0) + (i.quantity || 1); }
+        const its27 = (s.items || []).filter(i => i && i.sku && !(i.unit_price < 0)), bs27 = new Set(its27.map(i => n23(i.sku)));
+        for (const i of its27) { if (i.bundle_sku && n23(i.bundle_sku) !== n23(i.sku) && bs27.has(n23(i.bundle_sku))) continue; qty[i.sku] = (qty[i.sku] || 0) + (i.quantity || 1); }
       }
       if (!r.pages || page >= r.pages) break;
     }
