@@ -11,7 +11,7 @@ else:
     k = s.index("export default APP;"); s = s[:k] + srv + "\n" + s[k:]
 anchor = '    if (p.startsWith("/api/x/inv/")) return await inv20(req, env, url, b);'
 hook = '    if (p === "/api/x/inv/shipfix") return await shipfix23(req, env, url, w, b);\n'
-if hook + anchor not in s:
+if hook not in s:
     assert s.count(anchor) == 1, "route anchor missing"; s = s.replace(anchor, hook + anchor)
 buy_anchor = "      const su = await useSupplies(env, Array.isArray(b.boxes)"
 buy_hook = '      const stock23 = await shipBuy23(env, s, merged, (whoOf(req) || {}).name || "").catch(e => ({ stock: [], stock_error: String(e.message || e) }));\n'
