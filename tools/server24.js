@@ -4,15 +4,17 @@
 //   calls from the library, so Receive, Count, All items, Sell, kits and shipping all use the library unchanged.
 // - Same meaning as Squarespace's count: units on the shelf minus units sold and not shipped yet. New web orders come
 //   off when they come in (cron reads Squarespace orders, ledger KV "libord:<id>"); canceled ones go back.
-// - Trickler variants are combos: they hold no count of their own; their stock is the lowest of the shared parts
-//   (Trickler unit MS-TRK, FX-123, cover) and a sale of any combo takes those parts out. Counts may go negative
-//   (sold and owed).
+// - Pick and pack listings (any listing made of parts that also sell alone: Trickler options, Henderson tray with
+//   bracket, bridge 2/3-packs) hold no count of their own; their stock is the lowest the parts allow and a sale takes
+//   the parts out. Trickler listings take the Trickler, FX-123 and cover; their Standard/Ultimate kit is pre-built and
+//   comes off as a pre-packed kit. Counts may go negative (sold and owed).
 // - Squarespace only gets a copy: every Trickler variant, kit and kit part always shows Unlimited on the site;
-//   everything else gets its library count (backorder prefixes go Unlimited at 0, like the old sweep).
+//   everything else gets its library count, pick and pack listings the number the parts allow (backorder prefixes
+//   go Unlimited at 0, like the old sweep).
 // - First run copies today's Squarespace numbers in once (Trickler combos drop their own counts).
 // Kill switch: KV "lib:off" (Admin: POST /api/x/lib {action:"off"|"on"}) puts every call back on Squarespace.
 INV_REASONS.web = "Web order"; INV_REASONS.webback = "Web order canceled";
-const LIB_K = /*LIB_K*/{}/*END_LIB_K*/; // combo SKU -> [[part SKU, qty]] (shared parts only)
+const LIB_K = /*LIB_K*/{}/*END_LIB_K*/; // pick and pack SKU -> [[part SKU, qty]]
 const LIB_UNL = new Set(/*LIB_UNL*/[]/*END_LIB_UNL*/); // SKUs that always show Unlimited on the site
 const libAlwaysUnl = sku => { const u = String(sku || "").toUpperCase(); return LIB_UNL.has(u) || /^MS-TRK(-|$)/.test(u) || /^MS-(KIT|PK)-/.test(u); };
 const libBack = (env, sku) => String(env.BACKORDER_PREFIXES || "BOT-").split(",").map(s => s.trim().toUpperCase()).filter(Boolean).some(p => String(sku || "").toUpperCase().startsWith(p));
@@ -132,7 +134,7 @@ async function libSq(env, path, init) {
     const hdr = (init.headers || {}); const key = hdr["idempotency-key"] || hdr["Idempotency-Key"] || "";
     const r = await libCall(env, "adjust", { key, inc: b.incrementOperations || [], dec: b.decrementOperations || [], set: b.setFiniteOperations || [], unl: b.setUnlimitedOperations || [] });
     if (r.status === 200) { if (!r.body.already) await libKitApply(env, r.body.kits, key || crypto.randomUUID(), String(hdr["x-order"] || ""), ""); return R(204, null); }
-    return R(r.status, { subtype: r.body.subtype || null, message: r.body.subtype === "STOCK_IS_COMBO" ? (r.body.sku || "This item") + " is a Trickler combo: its stock comes from its parts (Trickler, FX-123, cover). Change the parts instead." : (r.body.error || "library error") });
+    return R(r.status, { subtype: r.body.subtype || null, message: r.body.subtype === "STOCK_IS_COMBO" ? (r.body.sku || "This item") + " is a pick and pack listing: its stock comes from its parts (" + ((LIB_K[String(r.body.sku || "").toUpperCase()] || []).map(x => x[0]).join(", ") || "its parts") + "). Change the parts instead." : (r.body.error || "library error") });
   }
   if (method === "GET") {
     const ids = path && path.startsWith("/") ? path.slice(1).split(",").filter(Boolean) : null;
@@ -244,6 +246,28 @@ async function libKitFix(env) {
   await invLogAdd(env, entries); await kvPut(env, "lib:kitfix1", { t, add });
   return add;
 }
+// one-time (Patrick, Dec 19): there is no "Trickler + dust cover bundle"; the cover sells by itself. Drop that
+// pre-packed kit; any bundles counted go back to the shelf as Tricklers and covers.
+async function libBundleFix(env) {
+  if (await kvGet(env, "lib:bundlefix1", null)) return null;
+  const st = await kvGet(env, "prepack", { defs: null, counts: {}, log: [], used: {} }); st.counts = st.counts || {}; st.log = st.log || [];
+  const K = "MS-PK-TRK-CVR", n = st.bundlefix1 ? 0 : Math.max(0, Math.floor(+st.counts[K] || 0)), t = Date.now();
+  if (!st.bundlefix1) {
+    let back = null;
+    if (n > 0) {
+      const all = (await libCall(env, "get", {})).body.inventory || []; const vid = s => (all.find(x => String(x.sku || "").toUpperCase() === s) || {}).variantId;
+      const inc = ["MS-TRK", "MS-TRK-COVER-BLK"].map(s => vid(s)).filter(Boolean).map(variantId => ({ variantId, quantity: n }));
+      if (inc.length) { const r = await libCall(env, "adjust", { key: "bundlefix1", inc }); if (r.status !== 200) throw new Error("library refused the bundle put-back"); back = n; }
+    }
+    if (Array.isArray(st.defs)) st.defs = st.defs.filter(d => d && d.sku !== K);
+    const had = st.counts[K]; delete st.counts[K];
+    if (had) st.log.push({ t, sku: K, d: -had, what: "Bundle removed (cover sells by itself); " + (back ? back + " Tricklers + covers back on the shelf" : "count dropped"), who: "Station" });
+    st.bundlefix1 = { t, n, back }; await kvPut(env, "prepack", st);
+    if (had) await invLogAdd(env, [{ t, key: "bundlefix1", who: "Station", kind: "pp", id: K, op: "set", qty: 0, before: had, after: 0, reason: "other", note: "No Trickler + cover bundle: " + (back ? back + " Tricklers and " + back + " covers put back on the shelf" : "count dropped"), src: "lib" }]);
+  }
+  await kvPut(env, "lib:bundlefix1", st.bundlefix1);
+  return st.bundlefix1;
+}
 async function libCron(env) {
   if (!env.STOCKLIB || !env.SQUARESPACE_API_KEY || !env.PACK_KV) return { skip: "not configured" };
   if (await kvGet(env, "lib:off", null)) return { skip: "off" };
@@ -256,6 +280,7 @@ async function libCron(env) {
   const ls = await kvGet(env, "lib:state", null);
   if (!ls || ls.importAt !== st.importAt) { await kvPut(env, "lib:state", { importAt: st.importAt }); libCache.at = 0; }
   try { const kf = await libKitFix(env); if (kf) out.kitfix = kf; } catch (e) { out.kitfixErr = String(e.message || e); }
+  try { const bf = await libBundleFix(env); if (bf) out.bundlefix = bf; } catch (e) { out.bundlefixErr = String(e.message || e); }
   try { out.intake = await libIntake(env, st.importAt); } catch (e) { out.intakeErr = String(e.message || e); }
   try { out.mirror = await libMirror(env, real); } catch (e) { out.mirrorErr = String(e.message || e); }
   await kvPut(env, "lib:cron", { at: Date.now(), ...out });

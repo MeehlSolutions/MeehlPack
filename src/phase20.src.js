@@ -16,11 +16,15 @@ async function ivLoad(force){
   IV.busy=false; if(BT.view==="inv") renderBoard();
 }
 // units sold and not shipped yet, by station SKU (ShipStation SKUs can be old SQ codes)
+// pick and pack listings: made of parts that also sell alone (Trickler options, Henderson tray + bracket, bridge packs)
+const ivPick=sku=>{ const k=norm(sku); return !/^MS-TRK-PRE/.test(k) && CAT.k && (CAT.k[sku]||CAT.k[k]) || null; };
 function ivPendBy(){ const m=new Map(); const add=(k,q)=>m.set(k,(m.get(k)||0)+q);
   for(const [raw,q] of Object.entries((IV.data&&IV.data.pending)||{})){ const k=resolve(raw)||norm(raw);
-    // a Trickler listing waiting to ship holds its parts: Trickler, FX-123, cover and the pre-made kit
-    const rec=/^MS-TRK-/.test(k) && !/-PRE/.test(k) && CAT.k && CAT.k[k];
-    if(rec){ rec.filter(p=>p.sku && /^(MS-TRK|AND-FX123|MS-TRK-COVER-BLK)$/.test(norm(p.sku))).forEach(p=>add(norm(p.sku),q*(p.q||1))); if(/^MS-TRK-STD/.test(k)) add("MS-PK-STD",q); if(/^MS-TRK-ULT/.test(k)) add("MS-PK-ULT",q); continue; }
+    // a pick and pack listing waiting to ship holds its parts; a Trickler listing holds the Trickler, FX-123, cover
+    // and the pre-built kit (never the kit's loose parts)
+    const rec=ivPick(k);
+    if(rec && /^MS-TRK-/.test(k)){ rec.filter(p=>p.sku && /^(MS-TRK|AND-FX123|MS-TRK-COVER-BLK)$/.test(norm(p.sku))).forEach(p=>add(norm(p.sku),q*(p.q||1))); if(/^MS-TRK-STD/.test(k)) add("MS-PK-STD",q); if(/^MS-TRK-ULT/.test(k)) add("MS-PK-ULT",q); continue; }
+    if(rec){ rec.filter(p=>p.sku).forEach(p=>add(norm(p.sku),q*(p.q||1))); continue; }
     if(k==="MS-KIT-STD"||k==="MS-KIT-ULT"){ add(k.replace("KIT","PK"),q); continue; }
     add(k,q); }
   return m; }
@@ -31,12 +35,12 @@ function ivRows(){
   const cost=(...k)=>{ for(const x of k){ if(x && costs[norm(x)]!=null) return +costs[norm(x)]; } return null; };
   for(const x of d.inventory||[]){
     const a=CAT.v[x.variantId]; const sku=a?a[0]:(x.sku||"");
-    if(/^MS-TRK-/.test(norm(sku)) && !/-PRE/.test(norm(sku)) && CAT.k && CAT.k[sku]) continue; // a listing made from parts (Trickler + kit + FX-123 + cover), not a part
+    if(ivPick(sku)) continue; // a pick and pack listing (made of parts that sell alone), not something on the shelf
     const nm=a&&CAT.i[sku]?itemName(sku):(x.descriptor||x.sku||"(no name)");
     const p=(pend.get(sku)||0)+(x.sku && norm(x.sku)!==norm(sku)?(pend.get(norm(x.sku))||0):0);
     const tracked=!x.unlimited;
     rows.push({key:"s:"+x.variantId, kind:"store", vid:x.variantId, sku, sqSku:x.sku||"", name:nm, opt:a?itemOpt(sku):"", inCat:!!a, tracked, qty:tracked?(x.qty||0):null,
-      pend:p, shelf:tracked?(x.qty||0)+p:null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b)), combo:/^MS-TRK-/.test(norm(sku)) && !/-PRE/.test(norm(sku)) && !!(CAT.k && CAT.k[sku])});
+      pend:p, shelf:tracked?(x.qty||0)+p:null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b)), combo:!!ivPick(sku)});
   }
   const defs=(d.prepack&&Array.isArray(d.prepack.defs))?d.prepack.defs:(typeof DEF_PACKS!=="undefined"?DEF_PACKS:[]);
   for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:0, shelf:q, cost:null, last:last[k.sku]||null, inCat:true}); }
