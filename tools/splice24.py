@@ -1,0 +1,46 @@
+# Phase 24: stock library. Idempotent: replaces its own block each build.
+# Renames the Squarespace inventory call to sqReal, adds server24.js (library sq(), Durable Object StockLib, cron),
+# fills the Trickler combo recipes from the page's CAT, adds the route, the cron step and the backorder-sweep skip.
+import json, re, sys
+p = sys.argv[1]; s = open(p).read()
+old_sq = "async function sq(env, path, init = {}) {\n  const r = await fetch(SQ + path"
+if old_sq in s: s = s.replace(old_sq, "async function sqReal(env, path, init = {}) {\n  const r = await fetch(SQ + path")
+assert "async function sqReal(env, path, init = {})" in s, "sq anchor missing"
+# Trickler recipes from the station catalog
+i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)
+h = json.loads(s[i:j].rstrip().rstrip(";"))
+line = [x for x in h.split("\n") if x.startswith("const CAT = ")][0]
+cat = json.loads(line[len("const CAT = "):].rstrip().rstrip(";"))
+SHARED = ["MS-TRK", "AND-FX123", "MS-TRK-COVER-BLK"]
+K, UNL = {}, set()
+for sku, parts in cat["k"].items():
+    u = sku.upper()
+    if not u.startswith("MS-TRK-") or "-PRE" in u: continue
+    K[u] = [[x["sku"].upper(), int(x.get("q", 1))] for x in parts if x.get("sku") and x["sku"].upper() in SHARED]
+    for x in parts:
+        for y in ([x["sku"]] if x.get("sku") else x.get("any", [])): UNL.add(y.upper())
+assert "MS-TRK-ULT-FX123-CVR" in K and len(K["MS-TRK-ULT-FX123-CVR"]) == 3, K.get("MS-TRK-ULT-FX123-CVR")
+srv = open("tools/server24.js").read().strip()
+srv = re.sub(r"/\*LIB_K\*/.*?/\*END_LIB_K\*/", lambda m: json.dumps(K, sort_keys=True), srv)
+srv = re.sub(r"/\*LIB_UNL\*/.*?/\*END_LIB_UNL\*/", lambda m: json.dumps(sorted(UNL)), srv)
+a, b = "// ===== Phase 24: stock library =====", "// ===== Phase 24 end ====="
+if a in s:
+    i = s.index(a); j = s.index(b) + len(b); s = s[:i] + srv + s[j:]
+else:
+    k = s.index("export default APP;"); s = s[:k] + srv + "\n" + s[k:]
+anchor = '    if (p.startsWith("/api/x/inv/")) return await inv20(req, env, url, b);'
+hook = '    if (p === "/api/x/lib") return await libApi(req, env, w, b);\n'
+if hook not in s:
+    assert s.count(anchor) == 1, "route anchor missing"; s = s.replace(anchor, hook + anchor)
+cron_old = "ctx.waitUntil(shipCron23(env).then("
+cron_new = 'ctx.waitUntil(libCron(env).catch(e => ({ err: String(e && e.message) })).then(r => console.log("stocklib", JSON.stringify(r))).then(() => shipCron23(env)).then('
+if cron_new not in s:
+    assert s.count(cron_old) == 1, "cron anchor missing"; s = s.replace(cron_old, cron_new)
+sw_old = 'async function backorderSweep(env, dry) {\n'
+sw_new = sw_old + '  if (await libOn(env)) return { skip: "stock library (the mirror handles backorders)" };\n'
+if sw_new not in s:
+    assert s.count(sw_old) == 1, "sweep anchor missing"; s = s.replace(sw_old, sw_new)
+aud = '"/api/x/lib": "Switched the stock library",'
+if aud not in s:
+    k = s.index("const AUDIT_PATHS = {") + len("const AUDIT_PATHS = {"); s = s[:k] + "\n  " + aud + s[k:]
+open(p, "w").write(s); print("spliced phase24", len(K), "combos,", len(UNL), "always-unlimited parts")

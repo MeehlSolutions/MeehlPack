@@ -21,3 +21,12 @@ class_name = "PrintQueue"
 [[migrations]]
 tag = "v1-printq"
 new_sqlite_classes = ["PrintQueue"]
+
+# Stock library (phase 24): the station's master stock count; Squarespace only gets a copy
+[[durable_objects.bindings]]
+name = "STOCKLIB"
+class_name = "StockLib"
+
+[[migrations]]
+tag = "v2-stocklib"
+new_sqlite_classes = ["StockLib"]
