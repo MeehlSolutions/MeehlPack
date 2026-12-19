@@ -53,7 +53,9 @@ ok(d.tx.a1 && d.tx.a1[1]===13.65 && d.tx.a3[1]===5.1 && d.tx.a4[1]===1.69,"real 
 ok(d.labels.length===7,"labels for in-range orders + manual + warranty: "+d.labels.length);
 // staff can't read it
 kv.set("staff",JSON.stringify({salt:"x",people:[]}));
-// overhead
+// overhead: QuickBooks starting list until saved
+const seed=(await call("/api/x/pl/opex")).j; ok(seed.items && seed.items.length===11 && seed.items.find(x=>x.id==="qb-rd").below===1,"starting overhead from QuickBooks (R&D kept apart)");
+const keep=await call("/api/x/pl/opex",{items:[{name:"Only months",amt:0,per:"month",by:{"2025-10":50}}]}); ok(keep.j.opex.items.length===1 && keep.j.opex.items[0].by["2025-10"]===50,"a cost with only monthly amounts is kept");
 const ox=await call("/api/x/pl/opex",{items:[{name:"Payroll",amt:3100,per:"month"},{name:"SHOT booth",amt:500,per:"once",date:today},{name:"",amt:5}],venmo:{pct:0,fixed:0}});
 ok(ox.j.ok && ox.j.opex.items.length===2,"overhead saved, blanks dropped");
 // UI
@@ -82,6 +84,7 @@ ok(R.by["MANUAL-FOX-DASHER-OF"] && R.by["MANUAL-FOX-DASHER-OF"].kind==="off" && 
 ok(R.by["W123"] && R.by["W123"].kind==="wty" && R.T.wtyCost===10 && R.T.wtyPost===15,"warranty: parts + label as a cost");
 ok(R.miss.some(([s])=>s==="MYSTERY-1"),"missing cost flagged");
 ok(R.T.tax===30,"sales tax kept apart: "+R.T.tax);
+ok(await pg.evaluate(()=>{ const o=plOpex([{name:"x",amt:100,per:"month",by:{"2025-10":50}},{name:"y",amt:10,per:"month",by:{"2025-11":30},below:1}],"2025-09-01","2025-12-31"); return Math.abs(o.total-(50+100+100))<0.01 && Math.abs(o.below-(30+10))<0.01; }),"monthly real amounts, typical amount after, nothing before; kept-apart total");
 const exp=R.T.netSales-R.T.cogs-R.T.selling-R.T.opex; ok(Math.abs(exp-R.T.net)<0.02 && R.T.opex>500,"net = sales − cost − selling − overhead, overhead includes one-off + prorated payroll ("+R.T.opex+")");
 await pg.screenshot({path:D+"stmt.png", fullPage:true});
 for(const t of ["Orders","Products","Months","Shipping result","Overhead"]){ await pg.locator(".g-subs:not(.pl-views) button",{hasText:new RegExp("^"+t+"$")}).click(); await pg.waitForTimeout(300); await pg.screenshot({path:D+t.split(" ")[0].toLowerCase()+".png", fullPage:true}); }

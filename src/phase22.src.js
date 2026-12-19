@@ -36,18 +36,25 @@ async function plCatchUp(){
   }
   PL.stepping=false; if(BT.view==="analytics") renderBoard();
 }
-// overhead spread over the range by days
+// overhead spread over the range by days. it.by = real monthly amounts (from QuickBooks): used for those months,
+// it.amt for months after the last one (before the first one the cost didn't exist yet). The current month's real
+// amount is "so far", so it's spread over the days gone by, not the whole month.
 function plOpex(items, f, t){
-  const out={total:0, rows:[], byM:{}}; const F=new Date(f+"T12:00:00"), T=new Date(t+"T12:00:00");
-  for(const it of items||[]){ let sum=0;
-    if(it.per==="once"){ if(it.date && it.date>=f && it.date<=t){ sum=it.amt; const mk=it.date.slice(0,7); out.byM[mk]=(out.byM[mk]||0)+it.amt; } }
-    else { const mon=it.per==="year"?it.amt/12:it.amt;
-      for(let d=new Date(F.getFullYear(),F.getMonth(),1,12); d<=T; d=new Date(d.getFullYear(),d.getMonth()+1,1,12)){
+  const out={total:0, below:0, rows:[], byM:{}}; const F=new Date(f+"T12:00:00"), T=new Date(t+"T12:00:00");
+  const now=new Date(); const curM=anYmd(now).slice(0,7);
+  for(const it of items||[]){ let sum=0; const bk=it.by?Object.keys(it.by).sort():[];
+    if(it.per==="once"){ if(it.date && it.date>=f && it.date<=t){ sum=it.amt; const mk=it.date.slice(0,7); if(!it.below) out.byM[mk]=(out.byM[mk]||0)+it.amt; } }
+    else { for(let d=new Date(F.getFullYear(),F.getMonth(),1,12); d<=T; d=new Date(d.getFullYear(),d.getMonth()+1,1,12)){
         const mk=anYmd(d).slice(0,7); if((it.from && mk<it.from) || (it.to && mk>it.to)) continue;
         const dim=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();
         const a=Math.max(F, new Date(d.getFullYear(),d.getMonth(),1,12)), b=Math.min(T, new Date(d.getFullYear(),d.getMonth(),dim,12));
-        const days=Math.round((b-a)/86400000)+1; if(days<=0) continue; const v=mon*days/dim; sum+=v; out.byM[mk]=(out.byM[mk]||0)+v; } }
-    if(sum) out.rows.push({name:it.name, cat:it.cat||"", per:it.per, amt:it.amt, v:sum}); out.total+=sum; }
+        const days=Math.round((b-a)/86400000)+1; if(days<=0) continue;
+        let mon, base=dim;
+        if(bk.length && it.by[mk]!=null){ mon=it.by[mk]; if(mk===curM) base=Math.max(1, now.getDate()); }
+        else if(bk.length && mk<bk[0]) mon=0;
+        else mon=it.per==="year"?it.amt/12:it.amt;
+        const v=mon*Math.min(1, days/base); if(!v) continue; sum+=v; if(!it.below) out.byM[mk]=(out.byM[mk]||0)+v; } }
+    if(sum){ out.rows.push({name:it.name, cat:it.cat||"", per:it.per, amt:it.amt, v:sum, below:!!it.below, src:it.src||""}); if(it.below) out.below+=sum; else out.total+=sum; } }
   return out;
 }
 function plCompute(D){
@@ -116,7 +123,7 @@ function plCompute(D){
   T.gross=T.netSales-T.cogs;
   T.selling=T.fee+T.post+T.pkg+T.ret+T.wtyCost+T.wtyPost+T.freePost+T.other;
   T.contrib=T.gross-T.selling;
-  const OX=plOpex((D.opex||{}).items, D.from, D.to); T.opex=OX.total; T.net=T.contrib-T.opex;
+  const OX=plOpex((D.opex||{}).items, D.from, D.to); T.opex=OX.total; T.below=OX.below; T.net=T.contrib-T.opex;
   for(const [mk,v] of Object.entries(OX.byM)){ const M=months[mk]||(months[mk]={m:mk, n:0, rev:0, cogs:0, fee:0, post:0, other:0, profit:0}); M.other+=v; M.profit-=v; }
   S.effPct=S.feeActPaid>0?S.feeActAmt/S.feeActPaid*100:null;
   return {rows, T, S, OX, prods:Object.values(prods), months:Object.values(months).sort((a,b)=>a.m<b.m?-1:1), missing:[...missing.entries()].sort((a,b)=>b[1]-a[1])};
@@ -156,9 +163,11 @@ function plStmt(R, D){
   if(T.other) line("Other labels (no order found)",T.other,{sub:true, minus:true});
   line("Profit before overhead",T.contrib,{tot:true, pct:pc(T.contrib)});
   line("Overhead",0,{head:true});
-  if(!R.OX.rows.length) line("Nothing entered yet (Overhead tab)",0,{sub:true});
-  R.OX.rows.forEach(x=>line(x.name+(x.per==="once"?"":" ("+money2(x.amt)+"/"+(x.per==="year"?"yr":"mo")+")"),x.v,{sub:true, minus:true}));
+  if(!R.OX.rows.filter(x=>!x.below).length) line("Nothing entered yet (Overhead tab)",0,{sub:true});
+  const oxName=x=>x.name+(x.src?" ("+x.src+")":x.per==="once"?"":" ("+money2(x.amt)+"/"+(x.per==="year"?"yr":"mo")+")");
+  R.OX.rows.filter(x=>!x.below).forEach(x=>line(oxName(x),x.v,{sub:true, minus:true, pct:pc(x.v)}));
   line("Net profit",T.net,{tot:true, pct:pc(T.net)});
+  if(R.OX.below){ line("Kept apart",0,{head:true}); R.OX.rows.filter(x=>x.below).forEach(x=>line(oxName(x),x.v,{sub:true, minus:true, pct:pc(x.v)})); line("Net profit after these",T.net-R.OX.below,{tot:true, pct:pc(T.net-R.OX.below)}); }
   const memo=el("p","hint"); memo.textContent="Sales tax collected "+money2(T.tax)+" is not income (you owe it to the state). Product purchases from suppliers aren't an expense here: the cost of what sold is (Product cost).";
   return [t, memo];
 }
@@ -236,19 +245,22 @@ function renderPL(v){
 function plOpexEd(D){
   const w=el("div"); const items=((D.opex||{}).items||[]).map(x=>Object.assign({},x)); const ven=Object.assign({pct:0,fixed:0},(D.opex||{}).venmo||{});
   w.append(el("p","hint","Costs of running the business that aren't tied to one order: payroll, rent, Squarespace, ShipStation, ads, insurance, software, loan payments. Monthly and yearly costs are spread over the days of the range; one-off costs count on their date. Leave \"From\" / \"To\" empty if it always applies."));
-  const tb=plTable(["Name","Amount","Every","Date (one-off)","From month","To month",""],"pl-x");
+  const tb=plTable(["Name","Amount","Every","Date (one-off)","From month","To month","",""],"pl-x");
   const draw=()=>{ while(tb.children.length>1) tb.lastChild.remove();
     items.forEach((it,i)=>{ const nm=xIn(it.name,"e.g. Payroll"), am=xIn(it.amt,"$","90px"); am.type="number"; am.step="0.01";
       const per=el("select","bt-sel sm"); [["month","Month"],["year","Year"],["once","One-off"]].forEach(([k,t])=>{ const o=el("option",null,t); o.value=k; if(it.per===k) o.selected=true; per.append(o); });
       const dt=xIn(it.date,"","140px"); dt.type="date"; const fm=xIn(it.from,"YYYY-MM","100px"), tm=xIn(it.to,"YYYY-MM","100px");
       nm.oninput=()=>it.name=nm.value; am.oninput=()=>it.amt=+am.value||0; per.onchange=()=>{ it.per=per.value; }; dt.onchange=()=>it.date=dt.value; fm.oninput=()=>it.from=fm.value.trim(); tm.oninput=()=>it.to=tm.value.trim();
-      plRowEl(tb,[nm, am, per, dt, fm, tm, xBtn("Remove",()=>{ items.splice(i,1); draw(); })]); }); };
+      const bl=el("label","bt-chk"); const bc=el("input"); bc.type="checkbox"; bc.checked=!!it.below; bc.onchange=()=>it.below=bc.checked?1:0; bl.append(bc, el("span",null,"Keep apart")); bl.title="Show it under net profit instead of in it (e.g. R&D)";
+      const r=plRowEl(tb,[nm, am, per, dt, fm, tm, el("span"), xBtn("Remove",()=>{ items.splice(i,1); draw(); })]); r.children[6].replaceWith(bl);
+      if(it.by && Object.keys(it.by).length){ const ks=Object.keys(it.by).sort(); const tot=ks.reduce((a,k)=>a+it.by[k],0);
+        const info=el("div","bt-sub pl-by"); info.textContent="Real amounts"+(it.src?" from "+it.src:"")+" for "+ks[0]+" to "+ks[ks.length-1]+" ("+money2(tot)+"): "+ks.map(k=>k.slice(5)+"/"+k.slice(2,4)+" "+money2(it.by[k])).join(" · ")+". The amount is used for later months."; tb.append(info); } }); };
   draw(); w.append(tb);
   const add=xBtn("+ Add a cost",()=>{ items.push({name:"", amt:0, per:"month", date:"", from:"", to:""}); draw(); });
   const quick=el("div","qchips"); ["Payroll","Rent","Squarespace plan","ShipStation","Google Workspace","Advertising","Insurance","Software"].forEach(n=>{ const b=el("button","qchip","+ "+n); b.type="button"; b.onclick=()=>{ items.push({name:n, amt:0, per:"month", date:"", from:"", to:""}); draw(); }; quick.append(b); });
   const vp=xIn(ven.pct,"","70px"), vf=xIn(ven.fixed,"","70px"); [vp,vf].forEach(i=>{ i.type="number"; i.step="0.01"; i.min="0"; });
   const err=xErr(w);
-  const save=xBtn("Save overhead",async()=>{ try{ const r=await apiJ("/api/x/pl/opex",{items:items.filter(x=>x.name&&x.amt), venmo:{pct:+vp.value||0, fixed:+vf.value||0}}); PL.data.opex=r.opex; MC.toast("Overhead saved","ok"); renderBoard(); }catch(e){ err(errMsg(e)); } },"");
+  const save=xBtn("Save overhead",async()=>{ try{ const r=await apiJ("/api/x/pl/opex",{items:items.filter(x=>x.name&&(x.amt||(x.by&&Object.keys(x.by).length))), venmo:{pct:+vp.value||0, fixed:+vf.value||0}}); PL.data.opex=r.opex; MC.toast("Overhead saved","ok"); renderBoard(); }catch(e){ err(errMsg(e)); } },"");
   w.append(rowOf(add), quick, el("div","qhead","Fees on off-site (Venmo / manual) sales"), rowOf(vp, el("span",null,"% +"), vf, el("span",null,"$ per order (0 if personal Venmo)")), rowOf(save));
   return w;
 }
@@ -314,6 +326,6 @@ if(typeof renderAnalytics==="function"){ const _renderAnalytics22=renderAnalytic
   ".pl-ln.tot{font-weight:700;background:var(--surface-2)}.pl-ln.tot>span:nth-child(2){font:800 15px var(--f-mono)}.pl-st .pl-ln:first-child{border-top:0}"+
   ".pl-o .bt-row{grid-template-columns:80px minmax(160px,1.4fr) 100px 110px 90px 110px 100px 70px}.pl-p .bt-row{grid-template-columns:minmax(220px,2fr) 70px 110px 110px 110px 80px}"+
   ".pl-m .bt-row{grid-template-columns:90px 70px repeat(6,minmax(90px,1fr))}.pl-i .bt-row{grid-template-columns:80px minmax(140px,1.3fr) 60px minmax(150px,1.2fr) 90px 110px 110px 10px}"+
-  ".pl-x .bt-row{grid-template-columns:minmax(160px,1.5fr) 100px 110px 150px 110px 110px 90px;align-items:center}.pos{color:var(--ok)}"+
+  ".pl-x .bt-row{grid-template-columns:minmax(160px,1.5fr) 100px 110px 150px 100px 100px 110px 90px;align-items:center}.pl-by{padding:4px 12px 10px;border-top:0}.pos{color:var(--ok)}"+
   ".pc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:10px 0}.pc-f{display:grid;gap:4px;align-content:start}.pc-f .txt{width:100%!important;flex:none!important}";
   document.head.append(s); })();

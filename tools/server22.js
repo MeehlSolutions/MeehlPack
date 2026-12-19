@@ -113,17 +113,35 @@ async function plData(env, from, to) {
     }
   }
   const st = await kvGet(env, "sal:st", null); const ana = await kvGet(env, "ana:st", null);
-  return { orders, inv, tx, labels, ships, opex: await kvGet(env, "pl:opex", { items: [] }), state: st ? salProg(st) : null, ana: ana ? { ldone: ana.ldone, sdone: ana.sdone } : null, from, to };
+  return { orders, inv, tx, labels, ships, opex: (await kvGet(env, "pl:opex", null)) || PL_OPEX_SEED, state: st ? salProg(st) : null, ana: ana ? { ldone: ana.ldone, sdone: ana.sdone } : null, from, to };
 }
+// Starting overhead (until someone saves the Overhead tab): real monthly totals from QuickBooks (P&L by month,
+// Jan 1 - Dec 18 2026, read Dec 18). Left out on purpose: QuickBooks COGS (stock purchases), Shipping & postage and
+// Commissions & fees, because the station already counts product cost, labels and card fees.
+const PL_OPEX_SEED = { src: "QuickBooks Dec 18 2026", items: [
+  { id: "qb-pay", name: "Payroll (wages + payroll taxes)", amt: 5200, per: "month", src: "QuickBooks", by: { "2026-06": 2027.09, "2026-07": 4370.06, "2026-08": 4846.71, "2026-09": 4692.62, "2026-10": 4672.36, "2026-11": 6238.58, "2026-12": 3363.84 } },
+  { id: "qb-rent", name: "Rent", amt: 2079.95, per: "month", from: "2026-10", src: "QuickBooks", by: { "2026-10": 2079.95, "2026-11": 2079.95, "2026-12": 2079.95 } },
+  { id: "qb-util", name: "Utilities + internet", amt: 105, per: "month", src: "QuickBooks", by: { "2026-08": 186.15, "2026-09": 105, "2026-10": 105, "2026-11": 412.44, "2026-12": 105 } },
+  { id: "qb-ins", name: "Business insurance", amt: 5879.2, per: "year", from: "2026-08", cat: "insurance" },
+  { id: "qb-ads", name: "Advertising & marketing", amt: 0, per: "month", src: "QuickBooks", by: { "2026-06": 490, "2026-07": -7808.54, "2026-08": 430.98, "2026-09": 400.98, "2026-10": 138, "2026-11": 5526.51, "2026-12": 4642.69 } },
+  { id: "qb-soft", name: "Software & subscriptions", amt: 0, per: "month", src: "QuickBooks", by: { "2026-10": 759.6, "2026-11": 1605.72, "2026-12": 459.72 } },
+  { id: "qb-bank", name: "Bank fees", amt: 0, per: "month", src: "QuickBooks", by: { "2026-01": 7.62, "2026-03": 4.86, "2026-04": 230, "2026-05": 126.14, "2026-06": 256.49, "2026-07": 35.8, "2026-08": 23.83, "2026-09": 195.87, "2026-11": 173, "2026-12": 121.55 } },
+  { id: "qb-legal", name: "Legal & accounting", amt: 0, per: "month", src: "QuickBooks", by: { "2026-05": 44, "2026-06": 80.64, "2026-07": 73, "2026-09": 146 } },
+  { id: "qb-office", name: "Office, tools, supplies & repairs", amt: 0, per: "month", src: "QuickBooks", by: { "2026-05": 219.96, "2026-06": 165, "2026-07": 1519.88, "2026-08": 816.01, "2026-09": 1416.95, "2026-11": 11386.56, "2026-12": 520.99 } },
+  { id: "qb-travel", name: "Travel, meals & vehicle", amt: 0, per: "month", src: "QuickBooks", by: { "2026-06": 778.92, "2026-08": 6209.66, "2026-09": 3951.21, "2026-10": 4210.76, "2026-11": 5200.45, "2026-12": 831.14 } },
+  { id: "qb-rd", name: "Research & development", amt: 0, per: "month", below: 1, src: "QuickBooks", by: { "2026-04": 3133, "2026-05": 1100, "2026-06": 7797.08, "2026-07": 29753.29, "2026-09": 9123, "2026-10": 5448.68, "2026-11": 14951.11, "2026-12": 12775.67 } }
+], venmo: { pct: 0, fixed: 0 } };
 async function pl22(req, env, url, w, b) {
   if (!(w.role === "admin" || w.owner)) return json({ error: "role", message: "Profit & loss is for Admins. Ask an Admin to sign in." }, 403);
   if (!env.PACK_KV) return json({ error: "kv_not_configured" }, 501);
   const p = url.pathname;
   if (p === "/api/x/pl/step") return json(await salStep(env, 8));
   if (p === "/api/x/pl/opex") {
-    if (req.method !== "POST") return json(await kvGet(env, "pl:opex", { items: [] }));
+    if (req.method !== "POST") return json((await kvGet(env, "pl:opex", null)) || PL_OPEX_SEED);
     const items = (Array.isArray(b.items) ? b.items : []).slice(0, 200).map(x => ({ id: clip(x.id, 20) || "e" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: clip(x.name, 80), amt: Math.round((+x.amt || 0) * 100) / 100,
-      per: ["month", "year", "once"].includes(x.per) ? x.per : "month", date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || "") ? x.date : "", from: /^\d{4}-\d{2}$/.test(x.from || "") ? x.from : "", to: /^\d{4}-\d{2}$/.test(x.to || "") ? x.to : "", cat: clip(x.cat, 30) })).filter(x => x.name && x.amt);
+      per: ["month", "year", "once"].includes(x.per) ? x.per : "month", date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || "") ? x.date : "", from: /^\d{4}-\d{2}$/.test(x.from || "") ? x.from : "", to: /^\d{4}-\d{2}$/.test(x.to || "") ? x.to : "", cat: clip(x.cat, 30), below: x.below ? 1 : 0, src: clip(x.src, 20),
+      by: x.by && typeof x.by === "object" ? Object.fromEntries(Object.entries(x.by).filter(([k, v]) => /^\d{4}-\d{2}$/.test(k) && isFinite(+v)).slice(0, 60).map(([k, v]) => [k, Math.round(+v * 100) / 100])) : undefined }))
+      .filter(x => x.name && (x.amt || (x.by && Object.keys(x.by).length)));
     const venmo = { pct: Math.max(0, Math.min(20, +(b.venmo && b.venmo.pct) || 0)), fixed: Math.max(0, Math.min(5, +(b.venmo && b.venmo.fixed) || 0)) };
     const o = { items, venmo, t: Date.now(), who: w.name }; await kvPut(env, "pl:opex", o); return json({ ok: true, opex: o });
   }
