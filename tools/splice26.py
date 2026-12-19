@@ -16,15 +16,21 @@ def rep(src, old, new, n=1, what=""):
     return src.replace(old, new)
 
 # server: lookup tries the picked shipment / the order name before labels, and the order name again when no label matched
-anchor = "    // Shipping-label barcode -> label -> shipment(s)"
+# (before the numbered-order branch too, so a picked numbered order also opens its exact shipment)
+anchor = "    // Order number (or packing-slip barcode)\n    // also manual orders"
 hook = '    { const r26 = await lookup26(env, code, url.searchParams.get("sid") || "", false); if (r26) return r26; }\n'
-s = rep(s, anchor, hook + anchor, what="lookup label anchor")
+s = s.replace(hook + "    // Shipping-label barcode -> label -> shipment(s)", "    // Shipping-label barcode -> label -> shipment(s)")  # older build put it after the numbered branch
+s = rep(s, anchor, hook + anchor, what="lookup order anchor")
 nf = '    return json({ error: "not_found", kind: "label", code }, 404);'
 s = rep(s, nf, '    { const r26 = await lookup26(env, code, "", true); if (r26) return r26; }\n' + nf, what="lookup not_found")
 
 # open orders list: a manual order whose lines have no SKU still shows (it was dropped as "no items")
 s = rep(s, '    items: (s.items || []).filter(i => i.sku && !(i.unit_price < 0)).map(i => ({ sku: i.sku, name: i.name, qty: i.quantity, price: amt(i.unit_price) })),',
         '    items: (s.items || []).filter(i => (i.sku || i.name) && !(i.unit_price < 0)).map(i => ({ sku: i.sku || "", name: i.name || "Item", qty: i.quantity, price: amt(i.unit_price) })),', what="shipSummary items")
+
+# insurance / signature rules value the whole order, lines with no SKU included
+s = rep(s, "const orderValue = s => Math.round((s.items || []).filter(i => i.sku && !(i.unit_price < 0))",
+        "const orderValue = s => Math.round((s.items || []).filter(i => (i.sku || i.name) && !(i.unit_price < 0))", what="orderValue")
 
 # station page
 i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)
@@ -42,5 +48,15 @@ h = rep(h, 'filter(it=>it.sku && it.ext!=="Discount" && !(it.price<0))\n    .map
 # an order with nothing to scan still gets its box and shipping section
 h = rep(h, 'if(!order.rows.length){ showErr("Shipment #"+order.number+" has no items to pick."); order=null; return; }',
         'if(!order.rows.length){ feedback("warn","#"+order.number+" has no items listed. Pack it by eye, then pick a box and ship it."); return; }', what="afterLoad")
+# moving on to the next order while the label PDF is still printing no longer throws
+h = rep(h, '''  SH.busy="print"; renderShip();
+  try{
+    if(!PIN) await askPin();
+    let r=await fetch(MC.API+"/api/ship/label?id="''', '''  const sh=SH; sh.busy="print"; renderShip();
+  try{
+    if(!PIN) await askPin();
+    let r=await fetch(MC.API+"/api/ship/label?id="''', what="shipPrint start")
+h = rep(h, 'await MC.printShipPdf(await r.arrayBuffer()); SH.printed=true;\n  }catch(e){ SH.err=errMsg(e); }\n  SH.busy=""; renderShip();\n}',
+        'await MC.printShipPdf(await r.arrayBuffer()); sh.printed=true;\n  }catch(e){ sh.err=errMsg(e); }\n  sh.busy=""; renderShip();\n}', what="shipPrint end")
 s = s[:i] + json.dumps(h, ensure_ascii=False) + ";" + s[j:]
 open(p, "w").write(s); print("spliced phase26")
