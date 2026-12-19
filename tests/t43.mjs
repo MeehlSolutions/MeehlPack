@@ -54,10 +54,13 @@ ok(d.labels.length===7,"labels for in-range orders + manual + warranty: "+d.labe
 // staff can't read it
 kv.set("staff",JSON.stringify({salt:"x",people:[]}));
 // overhead: QuickBooks starting list until saved
-const seed=(await call("/api/x/pl/opex")).j; ok(seed.items && seed.items.length===11 && seed.items.find(x=>x.id==="qb-rd").below===1,"starting overhead from QuickBooks (R&D kept apart)");
+const seed=(await call("/api/x/pl/opex")).j; ok(seed.items && seed.items.length===10 && !seed.items.some(x=>/research/i.test(x.name)),"starting overhead list, no R&D");
 const keep=await call("/api/x/pl/opex",{items:[{name:"Only months",amt:0,per:"month",by:{"2025-10":50}}]}); ok(keep.j.opex.items.length===1 && keep.j.opex.items[0].by["2025-10"]===50,"a cost with only monthly amounts is kept");
 const ox=await call("/api/x/pl/opex",{items:[{name:"Payroll",amt:3100,per:"month"},{name:"SHOT booth",amt:500,per:"once",date:today},{name:"",amt:5}],venmo:{pct:0,fixed:0}});
 ok(ox.j.ok && ox.j.opex.items.length===2,"overhead saved, blanks dropped");
+const bs=(await call("/api/x/pl/buys")).j; ok(bs.items.length===186,"dealer invoices from email are the starting list: "+bs.items.length);
+const bsv=await call("/api/x/pl/buys",{items:[{v:"CE Products",d:today,n:"1",a:1000,c:"USD",u:1000,s:"paid",k:"stock"},{v:"Uline",d:today,n:"2",a:50,c:"USD",u:50,s:"open",k:"packaging"},{v:"A3X",d:today,n:"3",a:900,c:"EUR",s:"open",k:"stock"},{v:"Uline",d:today,n:"4",a:300,c:"USD",u:300,s:"paid",k:"other"},{v:"",d:today,a:5}]});
+ok(bsv.j.ok && bsv.j.buys.items.length===4,"dealer invoices saved, blank vendor dropped");
 // UI
 const b=await chromium.launch(); const errs=[];
 const ck=(await worker.fetch(new Request("http://t.local/login",{method:"POST",body:JSON.stringify({pin:"1234"})}),env)).headers.get("set-cookie").split(";")[0];
@@ -85,9 +88,11 @@ ok(R.by["W123"] && R.by["W123"].kind==="wty" && R.T.wtyCost===10 && R.T.wtyPost=
 ok(R.miss.some(([s])=>s==="MYSTERY-1"),"missing cost flagged");
 ok(R.T.tax===30,"sales tax kept apart: "+R.T.tax);
 ok(await pg.evaluate(()=>{ const o=plOpex([{name:"x",amt:100,per:"month",by:{"2025-10":50}},{name:"y",amt:10,per:"month",by:{"2025-11":30},below:1}],"2025-09-01","2025-12-31"); return Math.abs(o.total-(50+100+100))<0.01 && Math.abs(o.below-(30+10))<0.01; }),"monthly real amounts, typical amount after, nothing before; kept-apart total");
+const B=await pg.evaluate(()=>{ const R=plCompute(PL.data); return R.T.buys; }); ok(B.stock===1000 && B.packaging===50 && B.open===50 && B.noUsd===1 && B.other===300,"invoices in range summed, EUR without USD flagged: "+JSON.stringify({s:B.stock,p:B.packaging,o:B.open,n:B.noUsd}));
+const inv=await pg.evaluate(()=>{ PL.cogs="inv"; const R=plCompute(PL.data); PL.cogs="sold"; return {c:R.T.cogs, pk:R.T.pkg, sold:R.T.cogsSold, ox:R.OX.rows.some(x=>/Equipment/.test(x.name))}; }); ok(inv.c===1000 && inv.pk===50 && inv.sold===620 && inv.ox,"invoice mode: product cost = stock + parts invoices, packaging from invoices, equipment in overhead");
 const exp=R.T.netSales-R.T.cogs-R.T.selling-R.T.opex; ok(Math.abs(exp-R.T.net)<0.02 && R.T.opex>500,"net = sales − cost − selling − overhead, overhead includes one-off + prorated payroll ("+R.T.opex+")");
 await pg.screenshot({path:D+"stmt.png", fullPage:true});
-for(const t of ["Orders","Products","Months","Shipping result","Overhead"]){ await pg.locator(".g-subs:not(.pl-views) button",{hasText:new RegExp("^"+t+"$")}).click(); await pg.waitForTimeout(300); await pg.screenshot({path:D+t.split(" ")[0].toLowerCase()+".png", fullPage:true}); }
+for(const t of ["Orders","Products","Months","Shipping result","Dealer invoices","Overhead"]){ await pg.locator(".g-subs:not(.pl-views) button",{hasText:new RegExp("^"+t+"$")}).click(); await pg.waitForTimeout(300); await pg.screenshot({path:D+t.split(" ")[0].toLowerCase()+".png", fullPage:true}); }
 ok(await pg.locator(".pl-x .bt-row").count()===3,"overhead editor lists 2 costs");
 await pg.locator(".pl-views button",{hasText:"Profit calculator"}).click(); await pg.waitForTimeout(500);
 await pg.fill('input[list="pcSkus"]',"MS-TRK"); await pg.locator("button",{hasText:"Fill from history"}).click(); await pg.waitForTimeout(300);

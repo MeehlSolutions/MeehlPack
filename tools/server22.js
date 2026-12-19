@@ -113,7 +113,7 @@ async function plData(env, from, to) {
     }
   }
   const st = await kvGet(env, "sal:st", null); const ana = await kvGet(env, "ana:st", null);
-  return { orders, inv, tx, labels, ships, opex: (await kvGet(env, "pl:opex", null)) || PL_OPEX_SEED, state: st ? salProg(st) : null, ana: ana ? { ldone: ana.ldone, sdone: ana.sdone } : null, from, to };
+  return { orders, inv, tx, labels, ships, opex: (await kvGet(env, "pl:opex", null)) || PL_OPEX_SEED, buys: (await kvGet(env, "pl:buys", null)) || PL_BUYS_SEED, state: st ? salProg(st) : null, ana: ana ? { ldone: ana.ldone, sdone: ana.sdone } : null, from, to };
 }
 // Starting overhead (until someone saves the Overhead tab): real monthly totals from QuickBooks (P&L by month,
 // Jan 1 - Dec 18 2026, read Dec 18). Left out on purpose: QuickBooks COGS (stock purchases), Shipping & postage and
@@ -128,14 +128,21 @@ const PL_OPEX_SEED = { src: "QuickBooks Dec 18 2026", items: [
   { id: "qb-bank", name: "Bank fees", amt: 0, per: "month", src: "QuickBooks", by: { "2026-01": 7.62, "2026-03": 4.86, "2026-04": 230, "2026-05": 126.14, "2026-06": 256.49, "2026-07": 35.8, "2026-08": 23.83, "2026-09": 195.87, "2026-11": 173, "2026-12": 121.55 } },
   { id: "qb-legal", name: "Legal & accounting", amt: 0, per: "month", src: "QuickBooks", by: { "2026-05": 44, "2026-06": 80.64, "2026-07": 73, "2026-09": 146 } },
   { id: "qb-office", name: "Office, tools, supplies & repairs", amt: 0, per: "month", src: "QuickBooks", by: { "2026-05": 219.96, "2026-06": 165, "2026-07": 1519.88, "2026-08": 816.01, "2026-09": 1416.95, "2026-11": 11386.56, "2026-12": 520.99 } },
-  { id: "qb-travel", name: "Travel, meals & vehicle", amt: 0, per: "month", src: "QuickBooks", by: { "2026-06": 778.92, "2026-08": 6209.66, "2026-09": 3951.21, "2026-10": 4210.76, "2026-11": 5200.45, "2026-12": 831.14 } },
-  { id: "qb-rd", name: "Research & development", amt: 0, per: "month", below: 1, src: "QuickBooks", by: { "2026-04": 3133, "2026-05": 1100, "2026-06": 7797.08, "2026-07": 29753.29, "2026-09": 9123, "2026-10": 5448.68, "2026-11": 14951.11, "2026-12": 12775.67 } }
+  { id: "qb-travel", name: "Travel, meals & vehicle", amt: 0, per: "month", src: "QuickBooks", by: { "2026-06": 778.92, "2026-08": 6209.66, "2026-09": 3951.21, "2026-10": 4210.76, "2026-11": 5200.45, "2026-12": 831.14 } }
 ], venmo: { pct: 0, fixed: 0 } };
+/*BUYS_SEED*/
 async function pl22(req, env, url, w, b) {
   if (!(w.role === "admin" || w.owner)) return json({ error: "role", message: "Profit & loss is for Admins. Ask an Admin to sign in." }, 403);
   if (!env.PACK_KV) return json({ error: "kv_not_configured" }, 501);
   const p = url.pathname;
   if (p === "/api/x/pl/step") return json(await salStep(env, 8));
+  if (p === "/api/x/pl/buys") {
+    if (req.method !== "POST") return json((await kvGet(env, "pl:buys", null)) || PL_BUYS_SEED);
+    const num = v => v === "" || v == null || !isFinite(+v) ? null : Math.round(+v * 100) / 100;
+    const items = (Array.isArray(b.items) ? b.items : []).slice(0, 3000).map((x, i) => ({ id: clip(x.id, 24) || "b" + Date.now().toString(36) + i, v: clip(x.v, 60), d: /^\d{4}-\d{2}-\d{2}$/.test(x.d || "") ? x.d : "", n: clip(x.n, 60), a: num(x.a), c: clip(x.c || "USD", 4).toUpperCase(), u: num(x.u),
+      s: ["paid", "open", "proforma", "refunded"].includes(x.s) ? x.s : "open", k: ["stock", "parts", "packaging", "other"].includes(x.k) ? x.k : "stock", it: clip(x.it, 120), no: clip(x.no, 200), g: clip(x.g, 24) })).filter(x => x.v && x.d);
+    const o = { src: clip(b.src, 40) || "Station", items, t: Date.now(), who: w.name }; await kvPut(env, "pl:buys", o); return json({ ok: true, buys: o });
+  }
   if (p === "/api/x/pl/opex") {
     if (req.method !== "POST") return json((await kvGet(env, "pl:opex", null)) || PL_OPEX_SEED);
     const items = (Array.isArray(b.items) ? b.items : []).slice(0, 200).map(x => ({ id: clip(x.id, 20) || "e" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: clip(x.name, 80), amt: Math.round((+x.amt || 0) * 100) / 100,

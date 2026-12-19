@@ -9,7 +9,7 @@
      - postage + packaging of every label bought for the order; return labels charged to their order
    Labels for no website order (Venmo/manual orders, warranty and reships, other) are added on their label date.
    Overhead (monthly / yearly / one-off costs) comes off last, spread by days over the range. */
-const PL={range:store.get("plRange")||"month", cf:store.get("plFrom")||"", ct:store.get("plTo")||"", data:null, key:"", loading:false, err:"", stepping:false, tab:"stmt", sort:"profit"};
+const PL={cogs:store.get("plCogs")||"sold", btab:"list", bq:"", range:store.get("plRange")||"month", cf:store.get("plFrom")||"", ct:store.get("plTo")||"", data:null, key:"", loading:false, err:"", stepping:false, tab:"stmt", sort:"profit"};
 AN.view=store.get("anView")||"pl";
 const plOK=()=>!!(ME.owner || ME.role==="admin");
 function plRange(){ const t=new Date(), y=t.getFullYear();
@@ -120,10 +120,17 @@ function plCompute(D){
   T.other=S.otherPost+S.retPost;
   const om=String(D.to||"").slice(0,7); if(T.other && months[om]){ months[om].post+=T.other; months[om].profit-=T.other; }
   T.netSales=T.prod-T.disc-T.ref+T.ship+T.invShip+T.svc+T.feeLine+T.offProd+T.offShip;
+  // dealer invoices dated in the range
+  const B={stock:0, parts:0, packaging:0, other:0, open:0, n:0, noUsd:0, rows:[], byV:{}};
+  for(const x of ((D.buys||{}).items||[])){ if(!x.d || x.d<D.from || x.d>D.to) continue; B.rows.push(x); if(x.s==="refunded"||x.s==="proforma") continue;
+    const u=x.u!=null?x.u:(x.c==="USD"?x.a:null); if(u==null){ B.noUsd++; continue; } B.n++; B[x.k]=(B[x.k]||0)+u; if(x.s==="open") B.open+=u;
+    const V=B.byV[x.v]||(B.byV[x.v]={v:x.v, n:0, u:0, open:0}); V.n++; V.u+=u; if(x.s==="open") V.open+=u; }
+  T.buys=B;
+  if(PL.cogs==="inv"){ T.cogsSold=T.cogs; T.pkgSold=T.pkg; T.cogs=B.stock+B.parts; T.pkg=B.packaging; }
+  const OX=plOpex((D.opex||{}).items, D.from, D.to); if(B.other){ OX.rows.push({name:"Equipment & other (dealer invoices)", per:"once", amt:B.other, v:B.other, below:false, src:"invoices"}); OX.total+=B.other; } T.opex=OX.total;
   T.gross=T.netSales-T.cogs;
   T.selling=T.fee+T.post+T.pkg+T.ret+T.wtyCost+T.wtyPost+T.freePost+T.other;
-  T.contrib=T.gross-T.selling;
-  const OX=plOpex((D.opex||{}).items, D.from, D.to); T.opex=OX.total; T.below=OX.below; T.net=T.contrib-T.opex;
+  T.contrib=T.gross-T.selling; T.below=OX.below; T.net=T.contrib-T.opex;
   for(const [mk,v] of Object.entries(OX.byM)){ const M=months[mk]||(months[mk]={m:mk, n:0, rev:0, cogs:0, fee:0, post:0, other:0, profit:0}); M.other+=v; M.profit-=v; }
   S.effPct=S.feeActPaid>0?S.feeActAmt/S.feeActPaid*100:null;
   return {rows, T, S, OX, prods:Object.values(prods), months:Object.values(months).sort((a,b)=>a.m<b.m?-1:1), missing:[...missing.entries()].sort((a,b)=>b[1]-a[1])};
@@ -151,12 +158,13 @@ function plStmt(R, D){
   if(T.offProd||T.offShip) line("Off-site sales (manual ShipStation orders)",T.offProd+T.offShip,{sub:true, hint:"Venmo / phone sales entered as manual orders, counted when the label is bought"});
   line("Net sales",T.netSales,{tot:true, pct:"100%"});
   line("Cost of goods",0,{head:true});
-  line("Product cost",T.cogs,{sub:true, minus:true, pct:pc(T.cogs)});
+  if(PL.cogs==="inv"){ line("Stock bought (dealer invoices)",T.buys.stock,{sub:true, minus:true, pct:pc(T.buys.stock)}); line("Parts for your products (invoices)",T.buys.parts,{sub:true, minus:true, pct:pc(T.buys.parts)}); }
+  else line("Product cost (what sold, at landed cost)",T.cogs,{sub:true, minus:true, pct:pc(T.cogs)});
   line("Gross profit",T.gross,{tot:true, pct:pc(T.gross)});
   line("Selling costs",0,{head:true});
   line("Card processing fees",T.fee,{sub:true, minus:true, pct:pc(T.fee), hint:R.S.feeActN+" orders with real fees, "+R.S.feeEstN+" estimated"});
   line("Postage (domestic + international)",T.post,{sub:true, minus:true, pct:pc(T.post)});
-  if(T.pkg) line("Packaging",T.pkg,{sub:true, minus:true});
+  if(T.pkg) line(PL.cogs==="inv"?"Packaging (invoices)":"Packaging",T.pkg,{sub:true, minus:true});
   if(T.ret) line("Return labels",T.ret,{sub:true, minus:true});
   if(T.wtyN) line("Warranty & reships ("+T.wtyN+"): parts + labels",T.wtyCost+T.wtyPost,{sub:true, minus:true});
   if(T.freePost) line("$0 orders shipped (labels)",T.freePost,{sub:true, minus:true});
@@ -168,8 +176,11 @@ function plStmt(R, D){
   R.OX.rows.filter(x=>!x.below).forEach(x=>line(oxName(x),x.v,{sub:true, minus:true, pct:pc(x.v)}));
   line("Net profit",T.net,{tot:true, pct:pc(T.net)});
   if(R.OX.below){ line("Kept apart",0,{head:true}); R.OX.rows.filter(x=>x.below).forEach(x=>line(oxName(x),x.v,{sub:true, minus:true, pct:pc(x.v)})); line("Net profit after these",T.net-R.OX.below,{tot:true, pct:pc(T.net-R.OX.below)}); }
+  const B=T.buys; const bm=el("p","hint"); bm.textContent=PL.cogs==="inv"
+    ? "Product cost here = dealer invoices dated in this range (what you bought, sold or not). Product cost of what actually sold, at landed cost: "+money2(T.cogsSold)+"."+(B.noUsd?" "+B.noUsd+" invoice(s) in euros/złoty have no USD amount yet (Purchases tab).":"")
+    : "Dealer invoices in this range: "+money2(B.stock)+" stock, "+money2(B.parts)+" parts, "+money2(B.packaging)+" packaging"+(B.open?" ("+money2(B.open)+" not marked paid)":"")+". That's what you bought; product cost above is what sold.";
   const memo=el("p","hint"); memo.textContent="Sales tax collected "+money2(T.tax)+" is not income (you owe it to the state). Product purchases from suppliers aren't an expense here: the cost of what sold is (Product cost).";
-  return [t, memo];
+  return [t, bm, memo];
 }
 function plTable(cols, cls){ const t=el("div","bt-table pl-t "+(cls||"")); const h=el("div","bt-row bt-h"); cols.forEach(s=>h.append(el("span",null,s))); t.append(h); return t; }
 function plRowEl(t, cells){ const r=el("div","bt-row"); r.style.cursor="default"; cells.forEach(c=>r.append(typeof c==="string"?el("span",null,c):c)); t.append(r); return r; }
@@ -206,8 +217,8 @@ function renderPL(v){
     anTile("Overhead", money2(T.opex), R.OX.rows.length?R.OX.rows.length+" costs":"none entered"),
     anTile("Net profit", sgn(T.net), pcOf(T.net,T.netSales)+" margin · "+f.slice(5).replace("-","/")+"–"+t.slice(5).replace("-","/"), T.net<0?"bad":""));
   c.append(tiles);
-  const subs=el("div","g-subs"); [["stmt","Statement"],["orders","Orders"],["products","Products"],["months","Months"],["ship","Shipping result"],["opex","Overhead"]].forEach(([k,t2])=>{ const b=el("button","btn sm "+(PL.tab===k?"":"ghost"),t2); b.type="button"; b.onclick=()=>{ PL.tab=k; renderBoard(); }; subs.append(b); }); c.append(subs);
-  if(PL.tab==="stmt"){ c.append(...plStmt(R, D)); if(R.S.effPct!=null) c.append(el("p","hint","Real card fees averaged "+(Math.round(R.S.effPct*100)/100)+"% of what was paid ("+R.S.feeActN+" payments).")); }
+  const subs=el("div","g-subs"); [["stmt","Statement"],["orders","Orders"],["products","Products"],["months","Months"],["ship","Shipping result"],["buys","Dealer invoices"],["opex","Overhead"]].forEach(([k,t2])=>{ const b=el("button","btn sm "+(PL.tab===k?"":"ghost"),t2); b.type="button"; b.onclick=()=>{ PL.tab=k; renderBoard(); }; subs.append(b); }); c.append(subs);
+  if(PL.tab==="stmt"){ const sel=el("select","bt-sel sm"); [["sold","Product cost: what sold, at landed cost"],["inv","Product cost: dealer invoices in this range"]].forEach(([k,t2])=>{ const o=el("option",null,t2); o.value=k; if(PL.cogs===k) o.selected=true; sel.append(o); }); sel.onchange=()=>{ PL.cogs=sel.value; store.set("plCogs",PL.cogs); renderBoard(); }; c.append(rowOf(sel)); c.append(...plStmt(R, D)); if(R.S.effPct!=null) c.append(el("p","hint","Real card fees averaged "+(Math.round(R.S.effPct*100)/100)+"% of what was paid ("+R.S.feeActN+" payments).")); }
   else if(PL.tab==="orders"){
     const srt={profit:(a,b)=>a.profit-b.profit, rev:(a,b)=>b.rev-a.rev, date:(a,b)=>a.d<b.d?1:-1};
     const sel=el("select","bt-sel sm"); [["profit","Lowest profit first"],["rev","Biggest sale first"],["date","Newest first"]].forEach(([k,t2])=>{ const op=el("option",null,t2); op.value=k; if(PL.sort===k) op.selected=true; sel.append(op); }); sel.onchange=()=>{ PL.sort=sel.value; renderBoard(); };
@@ -239,6 +250,7 @@ function renderPL(v){
     intl.sort((a,b)=>(a.invShip+a.ship-a.post)-(b.invShip+b.ship-b.post)).forEach(o=>{ const res=o.invShip+o.ship-o.post; plRowEl(tb,[el("b",null,"#"+o.n), o.nm||"", o.cc||"", o.invShip?money2(o.invShip)+(o.invs.length?" (#"+o.invs.join(", #")+")":""):(o.labs?"not paid yet":"–"), money2(o.post), el("b",res<0?"neg":"pos",sgn(res)), el("span",o.profit<0?"neg":null,sgn(o.profit)), el("span")]); });
     c.append(el("div","qhead","International orders ("+intl.length+")"), intl.length?tb:el("p","hint","None in this range."));
   }
+  else if(PL.tab==="buys") c.append(plBuys(D, R));
   else c.append(plOpexEd(D));
   v.append(c);
 }
@@ -263,6 +275,36 @@ function plOpexEd(D){
   const save=xBtn("Save overhead",async()=>{ try{ const r=await apiJ("/api/x/pl/opex",{items:items.filter(x=>x.name&&(x.amt||(x.by&&Object.keys(x.by).length))), venmo:{pct:+vp.value||0, fixed:+vf.value||0}}); PL.data.opex=r.opex; MC.toast("Overhead saved","ok"); renderBoard(); }catch(e){ err(errMsg(e)); } },"");
   w.append(rowOf(add), quick, el("div","qhead","Fees on off-site (Venmo / manual) sales"), rowOf(vp, el("span",null,"% +"), vf, el("span",null,"$ per order (0 if personal Venmo)")), rowOf(save));
   return w;
+}
+
+function plBuys(D, R){
+  const w=el("div"); const all=((D.buys||{}).items||[]).map(x=>Object.assign({},x)); const B=R.T.buys; let dirty=false;
+  const tiles=el("div","eod-tiles");
+  tiles.append(anTile("Stock to resell", money2(B.stock), ""), anTile("Parts for your products", money2(B.parts), ""), anTile("Packaging", money2(B.packaging), ""), anTile("Equipment & other", money2(B.other), ""),
+    anTile("Not marked paid", money2(B.open), B.open?"check these against the bank":"", B.open?"bad":""));
+  w.append(tiles, el("p","hint","Supplier invoices found in your email ("+((D.buys||{}).src||"")+"), dated in this range. Fix anything wrong here: mark paid, add the USD amount for euro or złoty invoices, change the type, or add one by hand. CE Products never emails payment receipts, so its invoices show as not paid until you mark them."));
+  const q=xIn(PL.bq,"Filter: vendor, invoice, item"); q.oninput=()=>{ PL.bq=q.value; draw(); };
+  const tb=plTable(["Date","Vendor","Invoice","What","Type","Status","Amount","USD"],"pl-b");
+  const inRange=x=>x.d>=D.from && x.d<=D.to;
+  const draw=()=>{ while(tb.children.length>1) tb.lastChild.remove(); const wd=PL.bq.toLowerCase().split(/\s+/).filter(Boolean);
+    all.filter(x=>inRange(x) && wd.every(t=>(x.v+" "+x.n+" "+x.it+" "+x.no).toLowerCase().includes(t))).sort((a,b)=>a.d<b.d?1:-1).forEach(x=>{
+      const sel=(opts,val,on)=>{ const s2=el("select","bt-sel sm"); opts.forEach(o=>{ const op=el("option",null,o); op.value=o; if(o===val) op.selected=true; s2.append(op); }); s2.onchange=()=>{ on(s2.value); dirty=true; sv.disabled=false; }; return s2; };
+      const u=xIn(x.u==null?"":x.u,x.c==="USD"?"":"USD?","90px"); u.type="number"; u.step="0.01"; u.oninput=()=>{ x.u=u.value===""?null:+u.value; dirty=true; sv.disabled=false; };
+      const what=el("span"); what.append(el("span",null,x.it||""), x.no?el("div","bt-sub",x.no):""); if(x.g){ const a=el("a","bt-sub","open email"); a.href="https://mail.google.com/mail/u/0/#all/"+x.g; a.target="_blank"; a.rel="noopener"; what.append(" ",a); }
+      plRowEl(tb,[x.d.slice(5).replace("-","/"), el("b",null,x.v), el("span","mono bt-sub",x.n||""), what, sel(["stock","parts","packaging","other"],x.k,v=>x.k=v), sel(["paid","open","proforma","refunded"],x.s,v=>x.s=v), (x.a!=null?x.a.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):"–")+" "+x.c, u]); }); };
+  const err=xErr(w);
+  const sv=xBtn("Save changes",async()=>{ try{ const r=await apiJ("/api/x/pl/buys",{items:all, src:(D.buys||{}).src}); PL.data.buys=r.buys; MC.toast("Dealer invoices saved","ok"); renderBoard(); }catch(e){ err(errMsg(e)); } },""); sv.disabled=true;
+  const add=xBtn("+ Add an invoice",()=>{ const m=modal("Add a dealer invoice",520); const f={}; const row=(k,lab,ph,type)=>{ const i=xIn("",ph); if(type) i.type=type; f[k]=i; m.box.append(lblEl(lab), i); };
+    row("v","Vendor","e.g. CE Products"); row("d","Invoice date","","date"); row("n","Invoice #",""); row("it","What","e.g. 10x FX-123"); row("a","Amount","","number"); row("c","Currency","USD"); f.c.value="USD";
+    const k=el("select","bt-sel"); ["stock","parts","packaging","other"].forEach(o=>{ const op=el("option",null,o); op.value=o; k.append(op); }); m.box.append(lblEl("Type"), k);
+    const e2=xErr(m.box);
+    m.box.append(rowOf(xBtn("Add",async()=>{ const a=+f.a.value; if(!f.v.value.trim()||!f.d.value||!(a>0)) return e2("Vendor, date and amount are needed."); const c2=(f.c.value||"USD").toUpperCase();
+      all.push({id:"b"+Date.now().toString(36), v:f.v.value.trim(), d:f.d.value, n:f.n.value.trim(), it:f.it.value.trim(), a, c:c2, u:c2==="USD"?a:null, s:"open", k:k.value, no:"added by hand", g:""});
+      try{ const r=await apiJ("/api/x/pl/buys",{items:all, src:(D.buys||{}).src}); PL.data.buys=r.buys; m.close(); renderBoard(); }catch(e){ e2(errMsg(e)); } },""), cancelBtn(m.close))); });
+  w.append(rowOf(q, add, sv), tb);
+  const vt=plTable(["Vendor","Invoices","Total USD","Not marked paid"],"pl-bv"); Object.values(B.byV).sort((a,b)=>b.u-a.u).forEach(V=>plRowEl(vt,[el("b",null,V.v), String(V.n), money2(V.u), V.open?el("span","neg",money2(V.open)):"–"]));
+  w.append(el("div","qhead","By vendor"), vt);
+  draw(); return w;
 }
 // ===== Profit calculator =====
 const PC=Object.assign({sku:"", price:"", qty:1, cost:"", disc:0, ship:"", label:"", pkg:"", pct:"", fixed:"", target:25}, store.get("plCalc")||{});
@@ -326,6 +368,6 @@ if(typeof renderAnalytics==="function"){ const _renderAnalytics22=renderAnalytic
   ".pl-ln.tot{font-weight:700;background:var(--surface-2)}.pl-ln.tot>span:nth-child(2){font:800 15px var(--f-mono)}.pl-st .pl-ln:first-child{border-top:0}"+
   ".pl-o .bt-row{grid-template-columns:80px minmax(160px,1.4fr) 100px 110px 90px 110px 100px 70px}.pl-p .bt-row{grid-template-columns:minmax(220px,2fr) 70px 110px 110px 110px 80px}"+
   ".pl-m .bt-row{grid-template-columns:90px 70px repeat(6,minmax(90px,1fr))}.pl-i .bt-row{grid-template-columns:80px minmax(140px,1.3fr) 60px minmax(150px,1.2fr) 90px 110px 110px 10px}"+
-  ".pl-x .bt-row{grid-template-columns:minmax(160px,1.5fr) 100px 110px 150px 100px 100px 110px 90px;align-items:center}.pl-by{padding:4px 12px 10px;border-top:0}.pos{color:var(--ok)}"+
+  ".pl-x .bt-row{grid-template-columns:minmax(160px,1.5fr) 100px 110px 150px 100px 100px 110px 90px;align-items:center}.pl-by{padding:4px 12px 10px;border-top:0}.pos{color:var(--ok)}.pl-b .bt-row{grid-template-columns:60px minmax(120px,1fr) 120px minmax(200px,2fr) 110px 110px 120px 100px;align-items:center}.pl-bv .bt-row{grid-template-columns:minmax(180px,2fr) 90px 130px 130px}"+
   ".pc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:10px 0}.pc-f{display:grid;gap:4px;align-content:start}.pc-f .txt{width:100%!important;flex:none!important}";
   document.head.append(s); })();

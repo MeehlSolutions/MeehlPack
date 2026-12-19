@@ -3,7 +3,7 @@
 # script block of PAGE from src/*.src.js with phase22 last.
 import json, sys
 p = sys.argv[1]; s = open(p).read()
-srv = open("tools/server22.js").read().strip()
+srv = open("tools/server22.js").read().strip().replace("/*BUYS_SEED*/", open("tools/buys-seed.js").read().strip())
 a, b = "// ===== Phase 22: profit & loss =====", "// ===== Phase 22 end ====="
 if a in s:
     i = s.index(a); j = s.index(b) + len(b); s = s[:i] + srv + s[j:]
@@ -17,8 +17,8 @@ cron_old = "ctx.waitUntil(backorderSweep(env, false)"
 cron_new = 'ctx.waitUntil(salStep(env, 4).then(r => console.log("sales", JSON.stringify(r))).catch(e => console.log("sales err", e && e.message))); ' + cron_old
 if cron_new not in s:
     assert s.count(cron_old) == 1, "cron anchor missing"; s = s.replace(cron_old, cron_new)
-aud = '"/api/x/pl/opex": "Changed overhead costs",'
-if aud not in s:
+for aud in ['"/api/x/pl/opex": "Changed overhead costs",', '"/api/x/pl/buys": "Changed dealer invoices",']:
+  if aud not in s:
     k = s.index("const AUDIT_PATHS = {") + len("const AUDIT_PATHS = {"); s = s[:k] + "\n  " + aud + s[k:]
 i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)
 h = json.loads(s[i:j].rstrip().rstrip(";"))
