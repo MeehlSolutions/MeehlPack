@@ -233,14 +233,15 @@ async function libMirror(env, real) {
 async function libKitFix(env) {
   if (await kvGet(env, "lib:kitfix1", null)) return null;
   const st = await kvGet(env, "prepack", { defs: null, counts: {}, log: [], used: {} });
+  if (st.kitfix1) { await kvPut(env, "lib:kitfix1", st.kitfix1); return null; } // counts already added (the marker write failed last time)
   st.counts = st.counts || {}; st.log = st.log || []; const t = Date.now(), add = { "MS-PK-STD": 22, "MS-PK-ULT": 8 }, entries = [];
   for (const [k, n] of Object.entries(add)) {
     const before = st.counts[k] || 0; st.counts[k] = before + n;
     st.log.push({ t, sku: k, d: n, what: "Kit boxes moved from the Trickler kit listing", who: "Station" });
     entries.push({ t, key: "kitfix1-" + k, who: "Station", kind: "pp", id: k, op: "inc", qty: n, before, after: before + n, reason: "found", note: "Kit boxes counted on the Trickler kit listing before the stock library", src: "lib" });
   }
-  await kvPut(env, "prepack", st); await invLogAdd(env, entries);
-  await kvPut(env, "lib:kitfix1", { t, add });
+  st.kitfix1 = { t, add }; await kvPut(env, "prepack", st); // marker saved with the counts, so a retry never adds twice
+  await invLogAdd(env, entries); await kvPut(env, "lib:kitfix1", { t, add });
   return add;
 }
 async function libCron(env) {

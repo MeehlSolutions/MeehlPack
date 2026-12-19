@@ -16,7 +16,14 @@ async function ivLoad(force){
   IV.busy=false; if(BT.view==="inv") renderBoard();
 }
 // units sold and not shipped yet, by station SKU (ShipStation SKUs can be old SQ codes)
-function ivPendBy(){ const m=new Map(); for(const [raw,q] of Object.entries((IV.data&&IV.data.pending)||{})){ const k=resolve(raw)||norm(raw); m.set(k,(m.get(k)||0)+q); } return m; }
+function ivPendBy(){ const m=new Map(); const add=(k,q)=>m.set(k,(m.get(k)||0)+q);
+  for(const [raw,q] of Object.entries((IV.data&&IV.data.pending)||{})){ const k=resolve(raw)||norm(raw);
+    // a Trickler listing waiting to ship holds its parts: Trickler, FX-123, cover and the pre-made kit
+    const rec=/^MS-TRK-/.test(k) && !/-PRE/.test(k) && CAT.k && CAT.k[k];
+    if(rec){ rec.filter(p=>p.sku && /^(MS-TRK|AND-FX123|MS-TRK-COVER-BLK)$/.test(norm(p.sku))).forEach(p=>add(norm(p.sku),q*(p.q||1))); if(/^MS-TRK-STD/.test(k)) add("MS-PK-STD",q); if(/^MS-TRK-ULT/.test(k)) add("MS-PK-ULT",q); continue; }
+    if(k==="MS-KIT-STD"||k==="MS-KIT-ULT"){ add(k.replace("KIT","PK"),q); continue; }
+    add(k,q); }
+  return m; }
 function ivRows(){
   const d=IV.data; if(!d) return [];
   if(typeof catAddAll==="function") catAddAll(d.inventory);
@@ -306,7 +313,7 @@ boardScan=function(code){
   const sku=resolve(code); const rows=ivRows();
   const r=rows.find(x=>(sku && norm(x.sku)===norm(sku)) || norm(x.sku)===norm(code) || norm(x.sqSku||"")===norm(code));
   if(!r){ IV.q=String(code).trim(); renderBoard(); beep(false); feedback("bad","No item with that code", code); return; }
-  if(ivSecOf(r)!==IV.sec){ if(IV.count){ beep(false); feedback("bad",r.name+" is in "+(IV_SECS.find(x=>x[0]===ivSecOf(r))||[0,"another list"])[1]+", not this list", code); return; } IV.sec=ivSecOf(r); store.set("ivSec",IV.sec); }
+  if(ivSecOf(r)!==IV.sec){ if(IV.count){ beep(false); feedback("bad",r.name+" is in "+(IV_SECS.find(x=>x[0]===ivSecOf(r))||[0,"another list"])[1]+", not this list", code); return; } IV.sec=ivSecOf(r); store.set("ivSec",IV.sec); IV.f="all"; store.set("ivF","all"); IV.lim=250; }
   if(IV.count && r.tracked){ const cur=IV.counted[r.key]; IV.counted[r.key]=String((cur==null||cur===""?0:+cur)+1); IV.q=""; IV.f="all"; IV.flash=r.key; renderBoard();
     const n=document.querySelector('.iv-cnt[data-k="'+r.key+'"]'); if(n) n.scrollIntoView({block:"center"}); beep(true); feedback("ok",r.name+(r.opt?" · "+r.opt:"")+": counted "+IV.counted[r.key], code); return; }
   IV.q=r.sku||r.name; IV.flash=r.key; store.set("ivQ",IV.q); renderBoard(); beep(true);
