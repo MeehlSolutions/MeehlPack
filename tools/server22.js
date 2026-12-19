@@ -115,20 +115,18 @@ async function plData(env, from, to) {
   const st = await kvGet(env, "sal:st", null); const ana = await kvGet(env, "ana:st", null);
   return { orders, inv, tx, labels, ships, opex: (await kvGet(env, "pl:opex", null)) || PL_OPEX_SEED, buys: (await kvGet(env, "pl:buys", null)) || PL_BUYS_SEED, state: st ? salProg(st) : null, ana: ana ? { ldone: ana.ldone, sdone: ana.sdone } : null, from, to };
 }
-// Starting overhead (until someone saves the Overhead tab): real monthly totals from QuickBooks (P&L by month,
-// Jan 1 - Dec 18 2026, read Dec 18). Left out on purpose: QuickBooks COGS (stock purchases), Shipping & postage and
-// Commissions & fees, because the station already counts product cost, labels and card fees.
-const PL_OPEX_SEED = { src: "QuickBooks Dec 18 2026", items: [
-  { id: "qb-pay", name: "Payroll (wages + payroll taxes)", amt: 5200, per: "month", src: "QuickBooks", by: { "2026-06": 2027.09, "2026-07": 4370.06, "2026-08": 4846.71, "2026-09": 4692.62, "2026-10": 4672.36, "2026-11": 6238.58, "2026-12": 3363.84 } },
-  { id: "qb-rent", name: "Rent", amt: 2079.95, per: "month", from: "2026-10", src: "QuickBooks", by: { "2026-10": 2079.95, "2026-11": 2079.95, "2026-12": 2079.95 } },
-  { id: "qb-util", name: "Utilities + internet", amt: 105, per: "month", src: "QuickBooks", by: { "2026-08": 186.15, "2026-09": 105, "2026-10": 105, "2026-11": 412.44, "2026-12": 105 } },
-  { id: "qb-ins", name: "Business insurance", amt: 5879.2, per: "year", from: "2026-08", cat: "insurance" },
-  { id: "qb-ads", name: "Advertising & marketing", amt: 0, per: "month", src: "QuickBooks", by: { "2026-06": 490, "2026-07": -7808.54, "2026-08": 430.98, "2026-09": 400.98, "2026-10": 138, "2026-11": 5526.51, "2026-12": 4642.69 } },
-  { id: "qb-soft", name: "Software & subscriptions", amt: 0, per: "month", src: "QuickBooks", by: { "2026-10": 759.6, "2026-11": 1605.72, "2026-12": 459.72 } },
-  { id: "qb-bank", name: "Bank fees", amt: 0, per: "month", src: "QuickBooks", by: { "2026-01": 7.62, "2026-03": 4.86, "2026-04": 230, "2026-05": 126.14, "2026-06": 256.49, "2026-07": 35.8, "2026-08": 23.83, "2026-09": 195.87, "2026-11": 173, "2026-12": 121.55 } },
-  { id: "qb-legal", name: "Legal & accounting", amt: 0, per: "month", src: "QuickBooks", by: { "2026-05": 44, "2026-06": 80.64, "2026-07": 73, "2026-09": 146 } },
-  { id: "qb-office", name: "Office, tools, supplies & repairs", amt: 0, per: "month", src: "QuickBooks", by: { "2026-05": 219.96, "2026-06": 165, "2026-07": 1519.88, "2026-08": 816.01, "2026-09": 1416.95, "2026-11": 11386.56, "2026-12": 520.99 } },
-  { id: "qb-travel", name: "Travel, meals & vehicle", amt: 0, per: "month", src: "QuickBooks", by: { "2026-06": 778.92, "2026-08": 6209.66, "2026-09": 3951.21, "2026-10": 4210.76, "2026-11": 5200.45, "2026-12": 831.14 } }
+// Starting overhead (until someone saves the Overhead tab), from the bills in the mailbox (Dec 18 2026,
+// /mnt/project-files/pnl/overhead-bills-2026.csv). Payroll is the one exception: no paycheck emails exist, so wages +
+// payroll taxes come from QuickBooks Payroll. Utilities: no bills found in email (ask Patrick).
+const PL_OPEX_SEED = { src: "Email bills Dec 18 2026", items: [
+  { id: "em-rent", name: "Rent (Cornelius Pass Business Park)", amt: 2070, per: "month", from: "2026-08", src: "bills", by: { "2026-08": 762.95, "2026-09": 2079.95, "2026-10": 2070 } },
+  { id: "qb-pay", name: "Payroll (wages + payroll taxes)", amt: 5200, per: "month", src: "QuickBooks Payroll", by: { "2026-06": 2027.09, "2026-07": 4370.06, "2026-08": 4846.71, "2026-09": 4692.62, "2026-10": 4672.36, "2026-11": 6238.58, "2026-12": 3363.84 } },
+  { id: "em-ups", name: "UPS account bills (outside ShipStation)", amt: 0, per: "month", src: "bills", by: { "2026-06": 213.04, "2026-07": 1148.75, "2026-08": 3395.46, "2026-09": 2671.34, "2026-10": 741.7, "2026-11": 3537.37, "2026-12": 287.6 } },
+  { id: "em-soft", name: "Software & subscriptions", amt: 0, per: "month", src: "bills", by: { "2026-04": 0.88, "2026-05": 638.42, "2026-06": 652.55, "2026-07": 99.4, "2026-08": 26.4, "2026-09": 172.4, "2026-10": 218.4, "2026-11": 1370.4, "2026-12": 207.2 } },
+  { id: "em-ins", name: "Business insurance (Clandestine)", amt: 5879.2, per: "year", from: "2026-08" },
+  { id: "em-sh", name: "Sniper's Hide membership", amt: 19.95, per: "month", from: "2026-05" },
+  { id: "em-ad1", name: "Long Shot Tactical TV (advertising)", amt: 2366, per: "once", date: "2026-06-01" },
+  { id: "em-llc", name: "Oregon LLC renewal", amt: 100, per: "once", date: "2026-11-15" }
 ], venmo: { pct: 0, fixed: 0 } };
 /*BUYS_SEED*/
 async function pl22(req, env, url, w, b) {

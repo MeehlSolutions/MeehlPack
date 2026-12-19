@@ -54,7 +54,7 @@ ok(d.labels.length===7,"labels for in-range orders + manual + warranty: "+d.labe
 // staff can't read it
 kv.set("staff",JSON.stringify({salt:"x",people:[]}));
 // overhead: QuickBooks starting list until saved
-const seed=(await call("/api/x/pl/opex")).j; ok(seed.items && seed.items.length===10 && !seed.items.some(x=>/research/i.test(x.name)),"starting overhead list, no R&D");
+const seed=(await call("/api/x/pl/opex")).j; ok(seed.items && seed.items.length===8 && !seed.items.some(x=>/research/i.test(x.name)),"starting overhead list, no R&D");
 const keep=await call("/api/x/pl/opex",{items:[{name:"Only months",amt:0,per:"month",by:{"2025-10":50}}]}); ok(keep.j.opex.items.length===1 && keep.j.opex.items[0].by["2025-10"]===50,"a cost with only monthly amounts is kept");
 const ox=await call("/api/x/pl/opex",{items:[{name:"Payroll",amt:3100,per:"month"},{name:"SHOT booth",amt:500,per:"once",date:today},{name:"",amt:5}],venmo:{pct:0,fixed:0}});
 ok(ox.j.ok && ox.j.opex.items.length===2,"overhead saved, blanks dropped");
