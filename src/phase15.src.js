@@ -7,7 +7,7 @@
   const old=document.querySelector("nav.tabs"); if(!old || store.get("nav15")==="0" || $("nav15")) return;
   const SECTIONS=[
     {k:"ship", t:"Ship",      items:[["tabPick"],["tabBatch","F2"],["tabShipped"],["tabBackorders"],["tabPickup"],["tabExport"]]},
-    {k:"inv",  t:"Inventory", items:[["tabStock"],["tabRecv","F4"],["tabBarcodes"],["tabId","F3"]]},
+    {k:"inv",  t:"Inventory", items:[["tabInv"],["tabStock"],["tabRecv","F4"],["tabBarcodes"],["tabId","F3"]]},
     {k:"cust", t:"Customers", items:[["tabService"],["tabPreorders"],["tabSell"]]},
     {k:"rep",  t:"Reports",   items:[["tabAnalytics"]]},
     {k:"team", t:"Team",      items:[["tabTeam"]]},
