@@ -63,6 +63,7 @@ async function shipStock23(env, s, opts = {}) {
   const isSq = s.store_id === SQ_STORE23(env);
   const log = await kvGet(env, "invlog", []);
   // stock the station already took out for this order: Sell records by SKU, reship log entries by variant
+  const webOwed = isSq ? await libWebOwed(env, s) : false, lib = await libOn(env);
   const pre = isSq ? {} : await preDone23(env, s), reship = {};
   if (!isSq) for (const e of log) if (e.key === "reship-" + s.shipment_number && e.op === "dec" && e.vid) reship[e.vid] = (reship[e.vid] || 0) + (+e.qty || 0);
   const want = [];
@@ -76,7 +77,7 @@ async function shipStock23(env, s, opts = {}) {
     let owe = 0, why = "";
     if (after) why = "Counted after it shipped";
     else if (last) { owe = gross23(last) ? qty : 0; why = owe ? "Shelf count on " + dayKey(new Date(last.t)) + " included this order" : "Counted since the order came in"; }
-    else if (isSq) why = "Taken out by Squarespace at checkout";
+    else if (isSq && !webOwed) why = lib ? "Taken out when the web order came in" : "Taken out by Squarespace at checkout";
     else {
       const d1 = Math.min(qty, reship[vid] || 0); if (d1) reship[vid] -= d1;
       const d2 = Math.min(qty - d1, pre[n23(i.sku)] || 0); if (d2) pre[n23(i.sku)] -= d2;
@@ -92,7 +93,7 @@ async function shipStock23(env, s, opts = {}) {
       if (!l.take) continue; const s2 = st[l.vid];
       if (!s2) { res.error = "Couldn't read store stock for " + l.sku + ". Nothing was changed; try again."; return res; }
       if (s2.unlimited) { l.take = 0; l.why = "Unlimited in the store (not counted)"; continue; }
-      const left = s2.qty - (by.get(l.vid) || 0); const t = Math.max(0, Math.min(l.take, left));
+      const left = s2.qty - (by.get(l.vid) || 0); const t = lib ? l.take : Math.max(0, Math.min(l.take, left)); // the library may go negative (shipped without a count)
       if (t < l.take) l.why += t ? " (only " + t + " left in the store)" : " (store already at 0)";
       l.take = t; l.before = s2.qty; if (t) by.set(l.vid, (by.get(l.vid) || 0) + t);
     }
@@ -103,6 +104,7 @@ async function shipStock23(env, s, opts = {}) {
       const t = Date.now(), who = clip(opts.who || "", 40);
       await invLogAdd(env, res.lines.filter(l => l.take).map(l => ({ t, key: "ship-" + sid, who, kind: "store", vid: l.vid, sku: l.sku, name: clip(l.name, 80), op: "dec", qty: l.take, before: l.before, after: l.before - l.take, reason: "shipped", src: "ship", note: "Order " + res.number })));
       res.applied = true;
+      if (isSq && webOwed && res.number) await kvPut(env, "libordn:" + res.number, { ship: sid, t }, 120);
     }
   }
   if (opts.apply) { await kvPut(env, "shipdec:" + sid, { t: Date.now(), number: res.number, lines: res.lines }); res.done = !!res.applied; }

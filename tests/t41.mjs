@@ -5,8 +5,8 @@ const { chromium } = require("playwright"); const fs=require("fs");
 const worker=(await import(process.cwd()+"/dist/_worker.js?"+Date.now())).default;
 const kv=new Map(); const PACK_KV={ async get(k,t){ const v=kv.get(k); return v==null?null:(t==="json"?JSON.parse(v):v); }, async put(k,v){ kv.set(k,v); }, async delete(k){kv.delete(k);}, async list(o){ return {keys:[...kv.keys()].filter(k=>k.startsWith(o.prefix||"")).map(name=>({name}))}; } };
 const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",PACK_KV};
-const V={trk:"fcf42a62-c896-4e03-a0d3-6cccc95c9756", cvr:"e9b8fc74-2fa1-4f10-80e8-6d532448a82f", bot:"5d73a63d-442c-4104-8287-2fd978c15c20", alp:"47751504-8c18-4bbd-b554-dcd6ff836aaa", odd:"11111111-2222-4333-8444-555555555555"};
-const INV={ [V.trk]:{q:12,u:false,sku:"MS-TRK"}, [V.cvr]:{q:1,u:false,sku:"MS-TRK-CVR"}, [V.bot]:{q:null,u:true,sku:"BOT-BRK-MIDI-34-223-SS"}, [V.alp]:{q:0,u:false,sku:"ALP-BRASS-6GT-SRP-100"}, [V.odd]:{q:null,u:true,sku:"SQ9999999",d:"Old hidden product [Red]"} };
+const V={trk:"fcf42a62-c896-4e03-a0d3-6cccc95c9756", cvr:"71c40c99-6788-44b2-9fe0-86a0aaa456dc", combo:"e9b8fc74-2fa1-4f10-80e8-6d532448a82f", bot:"5d73a63d-442c-4104-8287-2fd978c15c20", alp:"47751504-8c18-4bbd-b554-dcd6ff836aaa", odd:"11111111-2222-4333-8444-555555555555"};
+const INV={ [V.trk]:{q:12,u:false,sku:"MS-TRK"}, [V.cvr]:{q:1,u:false,sku:"MS-TRK-COVER-BLK"}, [V.combo]:{q:null,u:true,sku:"MS-TRK-CVR"}, [V.bot]:{q:null,u:true,sku:"BOT-BRK-MIDI-34-223-SS"}, [V.alp]:{q:0,u:false,sku:"ALP-BRASS-6GT-SRP-100"}, [V.odd]:{q:null,u:true,sku:"SQ9999999",d:"Old hidden product [Red]"} };
 const adj=[]; const seenKeys=new Set();
 globalThis.fetch=async(u,init={})=>{ u=String(u); const J=(o,st=200)=>new Response(JSON.stringify(o),{status:st});
   if(u.includes("squarespace.com")){
@@ -25,7 +25,7 @@ async function W(path, body, pin){ const r=await worker.fetch(new Request("http:
 let st,r;
 [st,r]=await W("/api/x/staff",{action:"add",name:"Mary",role:"packer",pin:"4444"});
 [st,r]=await W("/api/supplies",{action:"save",items:[{name:"Tape",count:10,low:2},{name:"Boxes 12x9x6",count:40,low:10}]});
-[st,r]=await W("/api/x/inv/all"); ok(st===200 && r.inventory.length===5,"all: "+st+" "+(r.inventory||[]).length+" store items");
+[st,r]=await W("/api/x/inv/all"); ok(st===200 && r.inventory.length===6,"all: "+st+" "+(r.inventory||[]).length+" store items");
 ok(r.pending["MS-TRK"]===2,"pending units from ShipStation"); ok(r.supplies.length===2 && r.reasons.damaged,"supplies + reasons");
 [st,r]=await W("/api/x/inv/all","", "0000"); ok(st===401,"bad PIN refused");
 [st,r]=await W("/api/x/inv/adjust",{reason:"damaged",lines:[{kind:"store",vid:V.trk,op:"dec",qty:2,before:12,sku:"MS-TRK",name:"Trickler"}]},"4444");
@@ -72,7 +72,7 @@ let pg=await page({width:1500,height:950});
 await pg.click('#nav15 button[data-sec="inv"]'); await pg.waitForTimeout(300);
 ok(await pg.locator('#nav15sub button[data-for="tabInv"]').count()===1,"All items tab in Inventory section");
 await pg.click('#nav15sub button[data-for="tabInv"]'); await pg.waitForTimeout(1200);
-const rows=await pg.locator(".iv-r:not(.iv-h)").count(); ok(rows===5+3+2,"rows: store 5 + kits 3 + supplies 2 = "+rows);
+const rows=await pg.locator(".iv-r:not(.iv-h)").count(); ok(rows===6+3+2,"rows: store 6 + kits 3 + supplies 2 = "+rows);
 const trk=pg.locator('.iv-r[data-k="s:'+V.trk+'"]'); const txt=await trk.innerText(); ok(/17/.test(txt) && /19/.test(txt),"Trickler: store 17, waiting 2, on shelf 19");
 { const t=await pg.locator('.iv-r[data-k="s:'+V.odd+'"]').innerText(); ok(!/Not in station catalog/i.test(t) && /Old hidden product/.test(t),"store item outside CAT joins the catalog: "+t.replace(/\n/g," | ")); }
 await pg.screenshot({path:D+"desktop.png", fullPage:true});
@@ -98,6 +98,7 @@ await pg.click(".mc-modal-open button:has-text('Save 2')"); await pg.waitForTime
 ok(INV[V.cvr].q===8 && INV[V.trk].q===0,"counts saved (trk counted 1 minus 2 waiting = 0): "+INV[V.cvr].q+"/"+INV[V.trk].q);
 await pg.locator('.iv-r[data-k="s:'+V.cvr+'"] button:has-text("Adjust")').click(); await pg.waitForTimeout(300); await pg.click('.mc-modal-open .qchip:has-text("Make Unlimited")'); await pg.waitForTimeout(100);
 await pg.click('.mc-modal-open button:has-text("Make Unlimited"):not(.qchip)'); await pg.waitForTimeout(600); ok(INV[V.cvr].u===true,"Make Unlimited via UI");
+ok(await pg.locator('.iv-r[data-k="s:'+V.combo+'"] .tag:has-text("From parts")').count()===1 && await pg.locator('.iv-r[data-k="s:'+V.combo+'"] button').count()===0,"Trickler combo shows From parts with no adjust buttons");
 await pg.click("button:has-text('History')"); await pg.waitForTimeout(600); ok(await pg.locator(".iv-hlist .iv-hr:not(.iv-h)").count()>=9,"history modal lists changes"); await pg.screenshot({path:D+"history.png"});
 await pg.keyboard.press("Escape"); await pg.close();
 // Stock tab link + phone

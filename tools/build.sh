@@ -5,3 +5,4 @@ python3 tools/splice14.py dist/_worker.js; cp dist/_worker.js $P/_worker.js; pyt
 python3 tools/splice20.py dist/_worker.js; node --check dist/_worker.js; echo BUILD20_OK
 python3 tools/splice22.py dist/_worker.js; node --check dist/_worker.js; echo BUILD22_OK
 python3 tools/splice23.py dist/_worker.js; node --check dist/_worker.js; echo BUILD23_OK
+python3 tools/splice24.py dist/_worker.js; node --check dist/_worker.js; echo BUILD24_OK

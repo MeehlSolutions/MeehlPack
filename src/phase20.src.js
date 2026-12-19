@@ -28,7 +28,7 @@ function ivRows(){
     const p=(pend.get(sku)||0)+(x.sku && norm(x.sku)!==norm(sku)?(pend.get(norm(x.sku))||0):0);
     const tracked=!x.unlimited;
     rows.push({key:"s:"+x.variantId, kind:"store", vid:x.variantId, sku, sqSku:x.sku||"", name:nm, opt:a?itemOpt(sku):"", inCat:!!a, tracked, qty:tracked?(x.qty||0):null,
-      pend:p, shelf:tracked?(x.qty||0)+p:null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b))});
+      pend:p, shelf:tracked?(x.qty||0)+p:null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b)), combo:/^MS-TRK-/.test(norm(sku)) && !/-PRE/.test(norm(sku)) && !!(CAT.k && CAT.k[sku])});
   }
   const defs=(d.prepack&&Array.isArray(d.prepack.defs))?d.prepack.defs:(typeof DEF_PACKS!=="undefined"?DEF_PACKS:[]);
   for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:0, shelf:q, cost:null, last:last[k.sku]||null, inCat:true}); }
@@ -72,14 +72,14 @@ function ivLastTxt(l){
 function renderInv(v){
   const c=el("div","card iv-card");
   const head=el("div","order-head"); const hl=el("div");
-  hl.append(el("div","order-no sm","Inventory · all items"), el("div","who","Everything in the store and on the station: store stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Unlimited items aren't counted by Squarespace."));
+  hl.append(el("div","order-no sm","Inventory · all items"), el("div","who","Everything in the store and on the station: store stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Counts live in the station's stock library; the website only gets a copy. Trickler items, kits and kit parts always show Unlimited on the website. Trickler combos come from their parts."));
   const acts=el("div","row"); acts.style.cssText="flex-wrap:wrap;gap:8px;align-items:center";
   acts.append(xBtn(IV.busy?"Loading…":"Refresh",()=>ivLoad(true)), xBtn(IV.count?"Done counting":"Count mode",()=>{ IV.count=!IV.count; if(!IV.count && Object.keys(IV.counted).length && !confirm("Leave Count mode without saving "+Object.keys(IV.counted).length+" count(s)?")){ IV.count=true; return; } if(!IV.count) IV.counted={}; renderBoard(); }, IV.count?"":"ghost"),
     xBtn("History",()=>ivHistory()), xBtn("Download CSV",()=>ivCsv()));
   head.append(hl, acts); c.append(head);
   if(IV.err) c.append(el("div","err",IV.err));
   const d=IV.data;
-  if(!d){ c.append(el("p","hint",IV.busy?"Loading every item from Squarespace… (a few seconds)":"Not loaded yet.")); v.append(c); if(!IV.busy && !IV.err) ivLoad(); return; }
+  if(!d){ c.append(el("p","hint",IV.busy?"Loading every item… (a few seconds)":"Not loaded yet.")); v.append(c); if(!IV.busy && !IV.err) ivLoad(); return; }
   if(d.invErr) c.append(el("div","err","Store stock: "+d.invErr));
   if(d.pendErr) c.append(el("p","hint","Couldn't read orders waiting to ship from ShipStation, so “waiting” shows 0. "+d.pendErr));
   const all=ivRows();
@@ -127,6 +127,7 @@ function ivRow(r){
   const tags=el("span","qtags");
   if(r.kind==="pp") tags.append(el("span","tag","Kit")); if(r.kind==="sup") tags.append(el("span","tag","Supply"));
   if(r.kind==="store" && !r.inCat) tags.append(el("span","tag warn","Not in station catalog"));
+  if(r.combo) tags.append(el("span","tag","From parts"));
   if(tags.childNodes.length) it.append(tags);
   row.append(it, el("div","iv-sku mono",r.sku||(r.kind==="sup"?"—":"")));
   const stCell=el("div","iv-n");
@@ -135,6 +136,7 @@ function ivRow(r){
   row.append(stCell, nc(r.pend?String(r.pend):"","Waiting"), nc(r.tracked?ivNum(r.shelf):"","On shelf"),
     nc(r.cost!=null&&r.tracked&&r.shelf>0?money2(r.cost*r.shelf):"","Value"), el("div","iv-last bt-sub",ivLastTxt(r.last)));
   const a=el("div","iv-act");
+  if(r.combo){ a.append(el("span","bt-sub","Count its parts")); row.append(a); return row; }
   if(IV.count){
     if(r.tracked){ const i=el("input","qin iv-cnt"); i.type="number"; i.min="0"; i.step=r.kind==="sup"?"any":"1"; i.inputMode="decimal"; i.placeholder=ivNum(r.shelf); i.value=IV.counted[r.key]!=null?IV.counted[r.key]:""; i.dataset.k=r.key; i.setAttribute("aria-label","Counted on shelf: "+r.name);
       i.oninput=()=>{ if(i.value==="") delete IV.counted[r.key]; else IV.counted[r.key]=i.value; const sb=document.querySelector(".iv-save b"); const n=Object.keys(IV.counted).length; if(sb){ sb.textContent=n?n+" count"+(n===1?"":"s")+" typed":"Type counts to save"; sb.nextSibling.disabled=!n; } diff(); };
@@ -167,7 +169,7 @@ function ivAdjust(r, start){
   function draw(){
     seg.textContent=""; modes.forEach(([k,t])=>{ const b=el("button","qchip"+(m===k?" on":""),t); b.type="button"; b.onclick=()=>{ m=k; draw(); }; seg.append(b); });
     body.textContent="";
-    if(m==="unl"){ body.append(el("p","hint","Squarespace stops counting this item and customers can order any amount (backorder). Use this for items you order in when they sell; the "+r.qty+" in stock now won't be counted any more.")); msg.textContent="Store stock: "+ivNum(r.qty)+" → Unlimited"; go.textContent="Make Unlimited"; go.disabled=false; return; }
+    if(m==="unl"){ body.append(el("p","hint","The stock library stops counting this item and the website takes any amount (backorder). Use this for items you order in when they sell; the "+r.qty+" in stock now won't be counted any more.")); msg.textContent="Store stock: "+ivNum(r.qty)+" → Unlimited"; go.textContent="Make Unlimited"; go.disabled=false; return; }
     const qlab=m==="add"?"How many to add":m==="rem"?"How many to remove":m==="set"||m==="track"?"Counted on the shelf now":"";
     const qi=el("input","txt"); qi.type="number"; qi.min="0"; qi.step=r.kind==="sup"?"any":"1"; qi.inputMode="decimal"; qi.id="ivQty"; qi.value=m==="add"||m==="rem"?"1":"";
     const rs=el("select","bt-sel"); rs.id="ivWhy";
@@ -175,7 +177,7 @@ function ivAdjust(r, start){
     list.forEach(k=>{ const o=el("option",null,ivReasonTxt(k)); o.value=k; rs.append(o); });
     const nt=el("input","txt"); nt.id="ivNote"; nt.placeholder="Note (optional; PO #, who, why)"; nt.maxLength=200;
     body.append(lblEl(qlab), qi, lblEl("Reason"), rs, lblEl("Note"), nt);
-    if(m==="track" && !r.back) body.append(el("p","hint","Squarespace will count this item from now on and it sells out at 0. Leave it Unlimited if you order it in after each sale."));
+    if(m==="track" && !r.back) body.append(el("p","hint","The stock library counts this item from now on and the website sells out at 0. Leave it Unlimited if you order it in after each sale."));
     const prev=()=>{
       const n=+qi.value; const ok=qi.value!=="" && n>=0 && (r.kind==="sup"||Number.isInteger(n)) && (m==="set"||m==="track"||n>0);
       go.disabled=!ok; go.textContent="Save";
