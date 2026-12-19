@@ -3,7 +3,7 @@ import { createRequire } from "module"; const { chromium } = createRequire(impor
 const mod=await import("../dist/_worker.js"); const worker=mod.default;
 const kv=new Map(); const PACK_KV={ async get(k,t){ const v=kv.get(k); return v==null?null:(t==="json"?JSON.parse(v):v); }, async put(k,v){ kv.set(k,v); }, async delete(k){kv.delete(k);}, async list(o){ return {keys:[...kv.keys()].filter(k=>k.startsWith(o.prefix||"")).map(name=>({name}))}; } };
 const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",PACK_KV};
-const CV=process.argv[2];
+const CV=process.argv[2]||2;
 kv.set("cust:meta",JSON.stringify({v:+CV||CV,months:["2026-11","2026-12"],ss:{done:true},sq:{done:true}}));
 kv.set("cust:m:2026-12",'ss:se-9\t{"src":"ss","n":"4321"}\nsq:abc123\t{"src":"web","n":"4321","d":"2026-12-10"}');
 const SS={shipment_id:"se-1",shipment_number:"4321",shipment_status:"pending",order_date:"2026-12-10T15:00:00Z",amount_paid:{amount:212.4,currency:"usd"},shipping_paid:{amount:15,currency:"usd"},tax_paid:{amount:12.4,currency:"usd"},

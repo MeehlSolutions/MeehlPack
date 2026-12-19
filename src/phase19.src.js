@@ -32,6 +32,7 @@ function payCard(){
   if(!d){ box.append(el("div","hint","Loading what they paid…")); return box; }
   if(d.err){ box.append(el("div","err sm","Couldn't load the payment details: "+d.err)); const b=el("button","btn ghost sm","Try again"); b.type="button"; b.onclick=()=>{ delete PAY[sid]; renderOrder(); }; box.append(b); return box; }
   const sq=d.sq, ss=d.ss;
+  if(d.ssErr){ box.append(el("div","err sm","ShipStation didn't answer: "+d.ssErr)); const b=el("button","btn ghost sm","Try again"); b.type="button"; b.onclick=()=>{ delete PAY[sid]; renderOrder(); }; box.append(b); if(!sq) return box; }
   // line items
   const lines=sq?sq.lines:(ss?ss.items:[]);
   if(lines.length){
@@ -48,10 +49,10 @@ function payCard(){
     sq.discounts.forEach(x=>row(tt,"Discount"+(x.code?" (code "+x.code+")":"")+(x.name&&x.name!==x.code?": "+x.name:""),"-"+$m(x.amount).replace("-",""),"pyneg"));
     if(sq.discount && !sq.discounts.length) row(tt,"Discount","-"+$m(sq.discount).replace("-",""),"pyneg");
     if(sq.shipLines.length) sq.shipLines.forEach(x=>row(tt,"Shipping"+(x.method?": "+x.method:""),$m(x.amount))); else row(tt,"Shipping",$m(sq.shipping));
-    row(tt,"Tax"+(sq.taxMode==="INCLUDED"?" (included in prices)":""),$m(sq.tax));
+    row(tt,"Tax"+(/^INCLU/i.test(sq.taxMode||"")?" (included in prices)":""),$m(sq.tax));
     row(tt,"Order total",$m(sq.total),"big");
     if(sq.refunded) { row(tt,"Refunded","-"+$m(sq.refunded).replace("-",""),"warnr"); row(tt,"Kept after refunds",$m(sq.total-sq.refunded),"big"); }
-    if(ss && Math.abs((ss.amount_paid||0)-sq.total)>0.009 && ss.amount_paid) row(tt,"ShipStation shows paid",$m(ss.amount_paid),"warnr");
+    if(ss && Math.abs((ss.amount_paid||0)-sq.total)>0.009) row(tt,"ShipStation shows paid",$m(ss.amount_paid),"warnr");
   } else if(ss){
     row(tt,"Items",$m(ss.items_total));
     row(tt,"Shipping paid"+(ss.requested?" ("+ss.requested+")":""),$m(ss.shipping_paid));
