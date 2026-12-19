@@ -23,7 +23,7 @@ function catAddAll(list){
 window.catAddAll=catAddAll;
 loadStock=async function(){
   if(!PIN) return;
-  try{ const r=await apiJ("/api/stock/all"); catAddAll(r.inventory||[]); STK.clear();
+  try{ const r=await apiJ("/api/stock/all"); if(catAddAll(r.inventory||[]) && typeof loadTaught==="function") loadTaught(); STK.clear();
     for(const x of r.inventory||[]){ const v={qty:x.qty, unlimited:!!x.unlimited, vid:x.variantId, name:x.descriptor||"", sku:x.sku||""}; const a=CAT.v[x.variantId]; if(a){ STK.set(a[0],v); if(a[1]) STK.set(norm(a[1]),v); } if(x.sku) STK.set(norm(x.sku),v); }
     stkAt=Date.now(); renderQueue(); if(order) renderOrder(); if(typeof BT!=="undefined" && mode==="batch") renderBoard();
   }catch(e){}
@@ -36,9 +36,11 @@ function kitStatus(d, need){
   const pp=(d.also||[]).find(s=>typeof ppDef==="function" && ppDef(s)); const have=pp?(PP.counts[pp]||0):0;
   if(have>=need) return {k:"ready", txt:"Pre-packed kit on the shelf ("+have+")"};
   const parts=(CAT.k[d.from]||[]).filter(p=>p.sku!=="MS-TRK");
-  const short=[];
-  for(const p of parts){ const skus=p.any||[p.sku]; const ok=skus.some(s=>{ const st=STK.get(s)||STK.get(norm(s)); return st && !st.unlimited && st.qty>=need*(p.q||1); }); if(!ok) short.push(p.label||itemName(skus[0])); }
-  if(parts.length && !short.length) return {k:"ready", txt:"No pre-packed kit, but every part is on the shelf: build one"};
+  const build=need-have, short=[]; // only the kits not already pre-packed have to be built from parts
+  for(const p of parts){ const skus=p.any||[p.sku]; let tot=0, tracked=false, seen=new Set();
+    for(const s of skus){ const st=STK.get(s)||STK.get(norm(s)); if(!st || st.unlimited || seen.has(st)) continue; seen.add(st); tracked=true; tot+=Math.max(0, st.qty||0); }
+    if(!tracked || tot<build*(p.q||1)) short.push(p.label||itemName(skus[0])); }
+  if(parts.length && !short.length) return {k:"ready", txt:(have?have+" pre-packed, build "+build+" more: every part is on the shelf":"No pre-packed kit, but every part is on the shelf: build one")};
   return {k:"back", txt:"Out of stock: "+(have?"only "+have+" pre-packed kit"+(have===1?"":"s"):"no pre-packed kit on the shelf"), why:short.length?"Parts not counted in stock: "+short.join(", "):""};
 }
 window.kitStatus=kitStatus;
@@ -56,10 +58,22 @@ function orderStock21(x){
   if(back) return "back"; if(any&&all) return "ready"; return "untracked";
 }
 orderStock=function(x){ return (typeof boMarked==="function" && boMarked(x)) ? "back" : orderStock21(x); };
+function rowBack21(r){ const kd=kitOfRow(r); return kd ? kitStatus(kd, r.need).k==="back" : (r.any||[]).some(k=>stockKind(k)==="back"); }
+if(typeof boItems==="function") boItems=function(x){
+  let rows=[]; try{ rows=applyPrepacks(buildRows((x.items||[]).map(i=>({sku:i.sku, qty:i.qty, name:i.name})))); }catch(e){}
+  const bk=rows.filter(r=>!r.np && !r.pack && rowBack21(r)); return (bk.length||!boMarked(x)?bk:rows.filter(r=>!r.np)).map(r=>({key:r.any[0]||r.key, name:rowName(r)+(r.need>1?" (× "+r.need+")":"")}));
+};
+if(typeof openBackorder==="function"){ const _ob21=openBackorder; openBackorder=function(){
+  // the dialog ticks rows with any "back" label: answer for kit rows by the kit as a whole
+  const prev=stockKind, m=new Map();
+  (order&&order.rows||[]).forEach(r=>{ const kd=kitOfRow(r); if(kd){ const k=kitStatus(kd, r.need).k; (r.any||[]).forEach(s=>m.set(s,k)); } });
+  stockKind=s=>m.has(s)?m.get(s):prev(s);
+  try{ return _ob21.apply(this,arguments); } finally{ stockKind=prev; }
+}; }
 const _stockBadge21=stockBadge;
-stockBadge=function(skus){
+stockBadge=function(skus, row){
   const kd=kitOfRow({any:skus});
-  if(kd && STK.size){ const need=(order&&order.rows||[]).filter(r=>r.any&&r.any[0]===kd.sku).reduce((a,r)=>a+(r.need||0),0)||1; const s=kitStatus(kd, need); const t=el("span","tag stk "+(s.k==="ready"?"ok":"warn"), s.txt); if(s.why) t.title=s.why; return t; }
+  if(kd && STK.size){ const need=(row&&row.need) || (order&&order.rows||[]).filter(r=>r.any&&r.any[0]===kd.sku).reduce((a,r)=>a+(r.need||0),0)||1; const s=kitStatus(kd, need); const t=el("span","tag stk "+(s.k==="ready"?"ok":"warn"), s.txt); if(s.why) t.title=s.why; return t; }
   const s=skus && skus.length && stockOf(skus.find(k=>stockOf(k))); if(s && s.pack && !(s.qty>0)) return el("span","tag warn stk","No pre-packed kit on the shelf");
   return _stockBadge21(skus);
 };
@@ -84,14 +98,16 @@ function oiFromOrder(){
     if(x.matches(".note-box") && OI_KEEP.test(x.textContent||"")) return;
     if(x.matches(".bo-btn,.note-box,.py-box,.row,.hist,.photos,.cn-box,.kv") || x.querySelector("button")) c.append(x);
   });
-  const bc=card.querySelector(".boxcall"), pk=card.querySelector(".picks"); if(bc && pk && pk.nextElementSibling!==bc) pk.after(bc);
+  const pk=card.querySelector(":scope > .picks"); if(pk){ let at=pk; card.querySelectorAll(":scope > .boxcall").forEach(bc=>{ if(at.nextElementSibling!==bc) at.after(bc); at=bc; }); }
   oiFromShip();
 }
 function oiFromShip(){
   const w=oiWrap(); if(!w || w.hidden) return;
   const card=document.querySelector("#shipView .card.ship"); const c=oiCard(w);
   c.querySelectorAll(".cn-box").forEach(n=>n.remove());
-  const cn=card && card.querySelector(".cn-box"); if(cn) c.insertBefore(cn, c.children[1]||null);
+  let cn=card && card.querySelector(".cn-box");
+  if(!cn && typeof cnBox==="function" && SH && SH.info && SH.info.ship_to && order && !order.example) cn=cnBox(SH.info.ship_to);
+  if(cn) c.insertBefore(cn, c.children[1]||null);
   w.hidden=c.children.length<2;
 }
 const _renderOrder21=renderOrder;
@@ -99,13 +115,14 @@ renderOrder=function(){ const r=_renderOrder21.apply(this,arguments); try{ oiFro
 // ----- 4. rates: three picks -----
 function ratePicks(rates, auto){
   if(!rates || rates.length<=3) return null;
-  const by=(f)=>rates.slice().sort(f)[0];
-  const cheap=by((a,b)=>a.amount-b.amount);
+  const cheap=rates.slice().sort((a,b)=>a.amount-b.amount)[0];
   const withDays=rates.filter(r=>r.days>0);
-  const fast=withDays.length?withDays.slice().sort((a,b)=>a.days-b.days||a.amount-b.amount)[0]:rates[rates.length-1];
-  let val=auto && auto!==cheap && auto!==fast ? auto : null;
-  if(!val){ const mid=rates.filter(r=>r!==cheap && r!==fast); val=mid.filter(r=>r.days>0 && cheap.days>0 && r.days<cheap.days).sort((a,b)=>a.amount-b.amount)[0] || mid.sort((a,b)=>a.amount-b.amount)[0] || null; }
-  const out=new Map(); out.set(cheap,"Cheapest"); if(val && !out.has(val)) out.set(val, auto===val?"Best value":"Faster"); if(!out.has(fast)) out.set(fast,"Fastest"); else out.set(fast, out.get(fast)+" · fastest");
+  const fast=withDays.length?withDays.slice().sort((a,b)=>a.days-b.days||a.amount-b.amount)[0]:null;
+  const out=new Map(), add=(r,t)=>{ if(r) out.set(r, out.has(r)?out.get(r)+" · "+t:t); };
+  add(cheap,"Cheapest"); if(auto) add(auto,"Best value"); add(fast,"Fastest");
+  // fill to 3 different rates: cheapest ones that beat the cheapest rate's days first, then the next cheapest
+  const rest=rates.filter(r=>!out.has(r)).sort((a,b)=>{ const fa=a.days>0&&cheap.days>0&&a.days<cheap.days?0:1, fb=b.days>0&&cheap.days>0&&b.days<cheap.days?0:1; return fa-fb||a.amount-b.amount; });
+  for(const r of rest){ if(out.size>=3) break; out.set(r, r.days>0&&cheap.days>0&&r.days<cheap.days?"Faster":"Also good"); }
   return out;
 }
 const _renderShip21=renderShip;

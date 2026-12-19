@@ -61,6 +61,14 @@ await pg.evaluate(()=>openDrawer(Q.list.find(x=>x.shipment_id==="se-1001"))); aw
 const kb=await pg.locator("#orderView .picks").innerText(); ok(/no pre-packed kit/i.test(kb),"kit line says no pre-packed kit: "+kb.replace(/\n/g," | ").slice(0,160));
 await pg.screenshot({path:D+"kit.png"});
 await pg.evaluate(()=>{ PP.counts["MS-PK-ULT"]=3; renderQueue(); }); ok(await pg.evaluate(()=>orderStock(Q.list.find(x=>x.shipment_id==="se-1001")))==="ready","with pre-packed kits on the shelf it's in stock");
+
+// review fixes: partial kits, interchangeable parts, distinct picks
+ok(await pg.evaluate(()=>{ const kd=Object.assign({sku:"MS-KIT-ULT"},KIT16["MS-KIT-ULT"]); PP.counts["MS-PK-ULT"]=1;
+  const parts=(CAT.k[kd.from]||[]).filter(p=>p.sku!=="MS-TRK"); const saved=new Map(STK);
+  parts.forEach(p=>{ const sk=p.any||[p.sku]; sk.forEach((s,i)=>STK.set(s,{qty:i===0?(p.q||1):0, unlimited:false})); if(sk.length>1) STK.set(sk[0],{qty:Math.ceil((p.q||1)/2),unlimited:false}), STK.set(sk[1],{qty:Math.ceil((p.q||1)/2),unlimited:false}); });
+  const r=kitStatus(kd,2).k; STK.clear(); saved.forEach((v,k)=>STK.set(k,v)); PP.counts["MS-PK-ULT"]=0; return r==="ready"; }),"1 pre-packed + parts for 1 more covers 2 kits (alternate parts summed)");
+ok(await pg.evaluate(()=>{ const R=[{amount:5,days:5},{amount:6,days:5},{amount:7,days:4},{amount:20,days:1}]; const a=ratePicks(R,R[0]); const b=ratePicks([{amount:5,days:1},{amount:6,days:3},{amount:7,days:2},{amount:8,days:4}],null); return a.size===3 && b.size===3 && /Cheapest · Best value/.test(a.get(R[0])); }),"always 3 different picks, shared labels kept");
+ok(await pg.evaluate(()=>boItems(Q.list.find(x=>x.shipment_id==="se-1001")).length===1),"backorder list uses the kit status");
 await pg.evaluate(()=>closeDrawer()); await pg.waitForTimeout(200); ok(await pg.evaluate(()=>$("orderInfo").hidden),"info hidden when the panel closes");
 await pg.evaluate(()=>{ setMode("pick"); }); await pg.waitForTimeout(200);
 fs.writeFileSync(D+"state.json",JSON.stringify({st,order}));
