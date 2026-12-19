@@ -82,8 +82,8 @@ function combineRows(host, guest){
 }
 function splitRow(r){
   const parts=[r.x, ...r.also]; const at=BT.rows.indexOf(r); const fresh=[];
-  for(const x of parts){ const i=batchInfo(x); if(!i.pk) continue; fresh.push({x, pk:i.pk, also:[], st:"new", rate:null, rates:null, err:"", on:true}); }
-  BT.rows.splice(at,1,...fresh); renderBoard(); fresh.forEach(f=>rateRow(f));
+  for(const x of parts){ const i=btRowInfo(x); if(!i.pk){ BT.skip.push({x, why:i.why, bo:i.bo}); continue; } fresh.push(btNewRow(x,i)); }
+  BT.rows.splice(at,1,...fresh); renderBoard(); fresh.forEach(f=>{ if(f.st==="new") rateRow(f); });
 }
 
 // ----- carrier pickups -----
