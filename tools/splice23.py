@@ -23,7 +23,7 @@ if ret_new not in s:
     assert s.count(ret_old) == 1, "buy return missing"; s = s.replace(ret_old, ret_new)
 cron_old = "ctx.waitUntil(backorderSweep(env, false)"
 cron_new = 'ctx.waitUntil(shipCron23(env).then(r => console.log("shipstock", JSON.stringify(r))).catch(e => console.log("shipstock err", e && e.message))); ' + cron_old
-if cron_new not in s:
+if "ctx.waitUntil(shipCron23(env)" not in s and "=> shipCron23(env))" not in s:
     assert s.count(cron_old) == 1, "cron anchor missing"; s = s.replace(cron_old, cron_new)
 aud = '"/api/x/inv/shipfix": "Took shipped stock out",'
 if aud not in s:

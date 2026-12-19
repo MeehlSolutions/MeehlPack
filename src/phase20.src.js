@@ -17,6 +17,8 @@ async function ivLoad(force){
 }
 // units sold and not shipped yet, by station SKU (ShipStation SKUs can be old SQ codes)
 // pick and pack listings: made of parts that also sell alone (Trickler options, Henderson tray + bracket, bridge packs)
+// with the stock library a count may go below 0: orders waiting with nothing on the shelf (backorders count against stock)
+const ivNeg=()=>!!(IV.data&&IV.data.lib), ivFloor=v=>ivNeg()?v:Math.max(0,v);
 const ivPick=sku=>{ const k=norm(sku); return !/^MS-TRK-PRE/.test(k) && CAT.k && (CAT.k[sku]||CAT.k[k]) || null; };
 function ivPendBy(){ const m=new Map(); const add=(k,q)=>m.set(k,(m.get(k)||0)+q);
   for(const [raw,q] of Object.entries((IV.data&&IV.data.pending)||{})){ const k=resolve(raw)||norm(raw);
@@ -211,9 +213,9 @@ function ivAdjust(r, start){
       go.disabled=!ok; go.textContent="Save";
       if(!ok){ msg.textContent=qi.value===""?"":"Type a whole number."; return; }
       if(r.kind!=="store"){ const nv=m==="add"?r.qty+n:m==="rem"?Math.max(0,r.qty-n):n; msg.textContent=(r.kind==="pp"?"Kits":"On hand")+": "+ivNum(r.qty)+" → "+ivNum(nv); return; }
-      if(m==="add"||m==="rem"){ const nv=r.qty+(m==="add"?n:-n); msg.textContent="Store stock: "+ivNum(r.qty)+" → "+ivNum(Math.max(0,nv))+(nv<0?" (can't go below 0)":""); go.disabled=nv<0; return; }
-      const st=Math.max(0,n-(r.pend||0));
-      msg.textContent="Store stock: "+(r.tracked?ivNum(r.qty):"Unlimited")+" → "+st+(r.pend?" ("+n+" on the shelf minus "+r.pend+" waiting to ship)":"");
+      if(m==="add"||m==="rem"){ const nv=r.qty+(m==="add"?n:-n); msg.textContent="Store stock: "+ivNum(r.qty)+" → "+ivNum(ivFloor(nv))+(nv<0?(ivNeg()?" (below 0: orders owed)":" (can't go below 0)"):""); go.disabled=nv<0 && !ivNeg(); return; }
+      const st=ivFloor(n-(r.pend||0));
+      msg.textContent="Store stock: "+(r.tracked?ivNum(r.qty):"Unlimited")+" → "+st+(r.pend?" ("+n+" on the shelf minus "+r.pend+" waiting to ship"+(st<0?", backorders included":"")+")":"");
     };
     qi.oninput=prev; qi.onkeydown=e=>{ if(e.key==="Enter" && !go.disabled){ e.preventDefault(); go.click(); } }; prev();
     setTimeout(()=>{ qi.focus(); qi.select(); },30);
@@ -223,7 +225,7 @@ function ivAdjust(r, start){
     if(m==="unl"){ line={op:"unlimited"}; reason="unlimited"; }
     else { const n=+$("ivQty").value; reason=$("ivWhy").value;
       if(m==="add") line={op:"inc",qty:n}; else if(m==="rem") line={op:"dec",qty:n};
-      else line={op:"set",qty:r.kind==="store"?Math.max(0,n-(r.pend||0)):n}; }
+      else line={op:"set",qty:r.kind==="store"?ivFloor(n-(r.pend||0)):n}; }
     const note=m==="unl"?"":$("ivNote").value.trim();
     if(reason==="other" && !note){ MC.toast("Add a short note when the reason is Other","bad"); $("ivNote").focus(); return; }
     Object.assign(line,{kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), before:r.tracked?r.qty:null});
@@ -243,7 +245,7 @@ function ivApplied(entries){
   for(const e of entries){
     d.last=d.last||{}; d.last[e.vid||e.id]={t:e.t, who:e.who, op:e.op, qty:e.qty, reason:e.reason};
     if(e.kind==="store"){ const x=(d.inventory||[]).find(i=>i.variantId===e.vid); if(!x) continue;
-      if(e.op==="unlimited"){ x.unlimited=true; x.qty=null; } else { const cur=x.unlimited?0:(x.qty||0); x.unlimited=false; x.qty=e.op==="set"?e.qty:Math.max(0,cur+(e.op==="inc"?e.qty:-e.qty)); }
+      if(e.op==="unlimited"){ x.unlimited=true; x.qty=null; } else { const cur=x.unlimited?0:(x.qty||0); x.unlimited=false; x.qty=e.op==="set"?e.qty:ivFloor(cur+(e.op==="inc"?e.qty:-e.qty)); }
       const s=CAT.v[e.vid]; const st=(s&&STK.get(s[0]))||[...STK.values()].find(v=>v.vid===e.vid); if(st){ st.unlimited=x.unlimited; st.qty=x.qty; }
     } else if(e.kind==="pp"){ d.prepack.counts[e.id]=e.after; if(typeof PP!=="undefined") PP.counts[e.id]=e.after; }
     else { const s=(d.supplies||[]).find(i=>i.id===e.id); if(s) s.count=e.after; if(typeof SUP!=="undefined" && SUP.items){ const t=SUP.items.find(i=>i.id===e.id); if(t) t.count=e.after; } }
@@ -256,7 +258,7 @@ async function ivSaveCounts(){
   const lines=[];
   for(const [k,v] of Object.entries(IV.counted)){ const r=rows.get(k); if(!r||!r.tracked||v==="") continue; const n=+v;
     if(!(n>=0) || (r.kind!=="sup" && !Number.isInteger(n))){ MC.toast("“"+r.name+"”: type a whole number","bad"); return; }
-    const want=r.kind==="store"?Math.max(0,n-(r.pend||0)):n; if(want===r.qty) continue;
+    const want=r.kind==="store"?ivFloor(n-(r.pend||0)):n; if(want===r.qty) continue;
     lines.push({kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), op:"set", qty:want, before:r.qty, _r:r, _n:n}); }
   if(!lines.length){ IV.counted={}; MC.toast("All counts match, nothing to change","ok"); renderBoard(); return; }
   const {box,close}=modal("Save "+lines.length+" count"+(lines.length===1?"":"s"), 640);

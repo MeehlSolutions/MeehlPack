@@ -237,7 +237,7 @@ function search(q){
 }
 
 /* ---------- server ---------- */
-let liveOn=null, connErr="", kvOn=false, shared=null;
+let liveOn=null, connErr="", kvOn=false, shared=null, libOn=false; // libOn: the stock library keeps stock, counts may go below 0 (orders owed)
 const live = new Map(); // vid -> {unlimited, qty}
 function askPin(msg){
   return new Promise(res=>{
@@ -272,7 +272,7 @@ function applyInventory(list){
 }
 async function boot(){
   try{
-    const p=await call("/api/ping"); liveOn=!!p.stock; kvOn=!!p.kv; connErr=""; renderMode();
+    const p=await call("/api/ping"); liveOn=!!p.stock; kvOn=!!p.kv; libOn=!!p.lib; connErr=""; renderMode();
     if(kvOn) MC.loadBarcodes().then(()=>preview());
     if(kvOn){ MC.get("/api/codes").then(r=>{ for(const [c,v] of Object.entries(r.codes||{})) codeIndex.set(norm(c),v); }).catch(()=>{}); loadShared(); MC.renderStats("stats"); }
     if(liveOn){ const all=await call("/api/stock/all"); applyInventory(all.inventory); renderBatch(); renderLow(); }
@@ -382,7 +382,7 @@ async function receiveAll(withLabels){
       for(const l of lines){
         const lv=live.get(l.vid);
         if(!lv){ status[l.vid]="saved"; continue; }
-        if(lv.unlimited){ if(l.track){ set.push({variantId:l.vid, quantity:Math.max(0, l.total-pendFor(l.vid))}); status[l.vid]="set"; } else status[l.vid]="unlimited"; }
+        if(lv.unlimited){ if(l.track){ set.push({variantId:l.vid, quantity:libOn ? l.total-pendFor(l.vid) : Math.max(0, l.total-pendFor(l.vid))}); status[l.vid]="set"; } else status[l.vid]="unlimited"; }
         else { inc.push({variantId:l.vid, quantity:l.qty}); status[l.vid]="store"; }
       }
       if(inc.length||set.length){
@@ -430,10 +430,17 @@ function setMode(m){
 function modeText(){
   const h=$("findHint"); if(h){ const t=h.firstChild; t.textContent = t.textContent.replace(/^.*?(Scan the maker)/, (MODE==="count" ? "Counting a shelf: each scan counts 1. " : "Each scan adds 1. ")+"$1"); }
 }
-function pendFor(vid){ if(!PEND) return 0; let n=0; for(const [raw,q] of Object.entries(PEND)){ const it=resolve(raw); if(it && it.vid===vid) n+=q; } return n; }
+// units waiting to ship that hold this item: its own orders plus pick and pack listings made with it (a Trickler
+// listing holds the Trickler, FX-123 and cover; the Standard/Ultimate kit is pre-built)
+function pendFor(vid){ if(!PEND) return 0; const me=items.get(vid); const ms=me?norm(me.sku):""; let n=0;
+  for(const [raw,q] of Object.entries(PEND)){ const it=resolve(raw); if(!it) continue; if(it.vid===vid){ n+=q; continue; }
+    const k=norm(it.sku); const rec=ms && !/^MS-TRK-PRE/.test(k) && CAT.k && (CAT.k[it.sku]||CAT.k[k]); if(!rec) continue;
+    if(/^MS-TRK-/.test(k) && !/^(MS-TRK|AND-FX123|MS-TRK-COVER-BLK)$/.test(ms)) continue;
+    for(const p of rec) if(p.sku && norm(p.sku)===ms) n+=q*(p.q||1); }
+  return n; }
 function countPlan(l){
   const lv=live.get(l.vid); if(!cChecked || !lv) return null;
-  const pend=pendFor(l.vid), to=Math.max(0, l.qty-pend);
+  const pend=pendFor(l.vid), to=libOn ? l.qty-pend : Math.max(0, l.qty-pend);
   return {from: lv.unlimited ? "Unlimited" : lv.qty, to, pend, same: !lv.unlimited && lv.qty===to, unl: lv.unlimited};
 }
 function renderCount(c, flash){
