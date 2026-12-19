@@ -16,7 +16,7 @@ if line not in s:
     assert s.count(anchor) == 1, "route anchor missing"; s = s.replace(anchor, hook)
 cron_old = "ctx.waitUntil(backorderSweep(env, false)"
 cron_new = 'ctx.waitUntil(salStep(env, 4).then(r => console.log("sales", JSON.stringify(r))).catch(e => console.log("sales err", e && e.message))); ' + cron_old
-if cron_new not in s:
+if "ctx.waitUntil(salStep(env, 4)" not in s:
     assert s.count(cron_old) == 1, "cron anchor missing"; s = s.replace(cron_old, cron_new)
 for aud in ['"/api/x/pl/opex": "Changed overhead costs",', '"/api/x/pl/buys": "Changed dealer invoices",']:
   if aud not in s:

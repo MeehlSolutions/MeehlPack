@@ -17,6 +17,9 @@ async function ivLoad(force){
 }
 // units sold and not shipped yet, by station SKU (ShipStation SKUs can be old SQ codes)
 // pick and pack listings: made of parts that also sell alone (Trickler options, Henderson tray + bracket, bridge packs)
+// on-hand counts (Patrick, Dec 19): the count is what's on the shelf and the label takes it out, so a count is set as
+// counted; Available = on hand minus waiting to ship (below 0 = backordered). Shipping can take a count below 0.
+const ivOH=()=>!!(IV.data&&IV.data.onhand), ivFloor=v=>ivOH()?v:Math.max(0,v);
 const ivPick=sku=>{ const k=norm(sku); return !/^MS-TRK-PRE/.test(k) && CAT.k && (CAT.k[sku]||CAT.k[k]) || null; };
 function ivPendBy(){ const m=new Map(); const add=(k,q)=>m.set(k,(m.get(k)||0)+q);
   for(const [raw,q] of Object.entries((IV.data&&IV.data.pending)||{})){ const k=resolve(raw)||norm(raw);
@@ -40,7 +43,7 @@ function ivRows(){
     const p=(pend.get(sku)||0)+(x.sku && norm(x.sku)!==norm(sku)?(pend.get(norm(x.sku))||0):0);
     const tracked=!x.unlimited;
     rows.push({key:"s:"+x.variantId, kind:"store", vid:x.variantId, sku, sqSku:x.sku||"", name:nm, opt:a?itemOpt(sku):"", inCat:!!a, tracked, qty:tracked?(x.qty||0):null,
-      pend:p, shelf:tracked?(x.qty||0)+p:null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b)), combo:!!ivPick(sku)});
+      pend:p, shelf:tracked?(ivOH()?(x.qty||0):(x.qty||0)+p):null, avail:tracked?(x.qty||0)-(ivOH()?p:0):null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b)), combo:!!ivPick(sku)});
   }
   const defs=(d.prepack&&Array.isArray(d.prepack.defs))?d.prepack.defs:(typeof DEF_PACKS!=="undefined"?DEF_PACKS:[]);
   for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:0, shelf:q, cost:ivCanCost()?prCostOf(k.sku).c:null, last:last[k.sku]||null, inCat:true}); }
@@ -92,14 +95,14 @@ function renderInv(v){
   ivSecsNow();
   const c=el("div","card iv-card");
   const head=el("div","order-head"); const hl=el("div");
-  const SEC_TXT={stock:"Parts we keep on the shelf and count: stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Website listings made from parts (Trickler + kit + FX-123 + cover) aren't listed here: selling one takes its parts out. Counts live in the station's stock library; the website only gets a copy (Trickler items, kits and kit parts always show Unlimited there).",
+  const SEC_TXT={stock:ivOH()?"Parts we keep on the shelf and count: what's on hand, units waiting to ship (still on the shelf) and what's available to sell (on hand minus waiting; below 0 is backordered). Stock comes off when the label is bought.":"Parts we keep on the shelf and count: stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Website listings made from parts (Trickler + kit + FX-123 + cover) aren't listed here: selling one takes its parts out. Counts live in the station's stock library; the website only gets a copy (Trickler items, kits and kit parts always show Unlimited there).",
     custom:"Items we order in when they sell. They aren't counted, but you can still receive and ship them as usual. Use Start tracking to move one to Stocked parts.",
     price:"Every website listing with its price, cost and margin after the card fee. Costs came from your pricing sheet once; change them here from now on (tap a cost). Listings made from parts add up their parts unless you give them their own cost. Only Leads and Admins see this.",
     sup:"Boxes, tape, labels and other packing supplies. Boxes come off by one per label."};
   hl.append(el("div","order-no sm","Inventory · "+(IV_SECS.find(x=>x[0]===IV.sec)||IV_SECS[0])[1].toLowerCase()), el("div","who",SEC_TXT[IV.sec]||""));
   const acts=el("div","row"); acts.style.cssText="flex-wrap:wrap;gap:8px;align-items:center";
   acts.append(xBtn(IV.busy||(IV.sec==="price"&&PR.busy)?"Loading…":"Refresh",()=>{ ivLoad(true); if(IV.sec==="price") prLoad(true); })); if(IV.sec==="price") acts.append(xBtn("Download CSV",()=>prCsv())); else { if(IV.sec!=="custom") acts.append(xBtn(IV.count?"Done counting":"Count mode",()=>{ IV.count=!IV.count; if(!IV.count && Object.keys(IV.counted).length && !confirm("Leave Count mode without saving "+Object.keys(IV.counted).length+" count(s)?")){ IV.count=true; return; } if(!IV.count) IV.counted={}; renderBoard(); }, IV.count?"":"ghost"),
-); acts.append(xBtn("History",()=>ivHistory()), xBtn("Download CSV",()=>ivCsv())); }
+); acts.append(xBtn("History",()=>ivHistory()), xBtn("Download CSV",()=>ivCsv())); if(ivOH() && ivCanCost() && IV.sec!=="sup") acts.append(xBtn(IV.push?"Updating…":"Update Squarespace",()=>ivPush())); }
   head.append(hl, acts); c.append(head);
   { const sw=el("div","iv-secs"); const allR=IV.data?ivRows():[];
     IV_SECS.forEach(([k,t])=>{ const b=el("button","iv-sec"+(IV.sec===k?" on":""),t); b.type="button"; if(IV.data && k!=="price") b.append(el("i",null,String(allR.filter(r=>ivSecOf(r)===k).length)));
@@ -135,10 +138,10 @@ function renderInv(v){
   const chips=el("div","qchips iv-chips");
   IV_FILTERS.forEach(([k,t])=>{ const n=all.filter(r=>ivFilterOk(r,k)).length; if(k!=="all" && !n && IV.f!==k) return; const b=el("button","qchip"+(IV.f===k?" on":""),t); b.type="button"; b.append(el("i",null,String(n))); b.onclick=()=>{ IV.f=k; store.set("ivF",k); IV.lim=250; renderBoard(); }; chips.append(b); });
   c.append(chips);
-  if(IV.count) c.append(el("div","note-box","Count mode: type what's physically on the shelf (or scan items: each scan adds 1). Store stock becomes the count minus units waiting to ship, because those are sold but still on the shelf. Nothing changes until you press Save."));
+  if(IV.count) c.append(el("div","note-box",ivOH()?"Count mode: type what's physically on the shelf (or scan items: each scan adds 1). On hand becomes what you counted. Nothing changes until you press Save.":"Count mode: type what's physically on the shelf (or scan items: each scan adds 1). Store stock becomes the count minus units waiting to ship, because those are sold but still on the shelf. Nothing changes until you press Save."));
   const rows=ivSorted(all.filter(r=>ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
   const t=el("div","iv-t"); const h=el("div","iv-r iv-h");
-  (IV.sec==="sup"?["Item","","On hand","","","","Last change",IV.count?"Counted":""]:IV.sec==="custom"?["Item","SKU","Stock","Waiting","",ivCanCost()?"Cost":"","Last change",""]:["Item","SKU","Stock","Waiting","On shelf",ivCanCost()?"Cost · value":"","Last change",IV.count?"Counted":""]).forEach(x=>h.append(el("div",null,x))); t.append(h);
+  (IV.sec==="sup"?["Item","","On hand","","","","Last change",IV.count?"Counted":""]:IV.sec==="custom"?["Item","SKU",ivOH()?"On hand":"Stock","Waiting","",ivCanCost()?"Cost":"","Last change",""]:["Item","SKU",ivOH()?"On hand":"Stock","Waiting",ivOH()?"Available":"On shelf",ivCanCost()?"Cost · value":"","Last change",IV.count?"Counted":""]).forEach(x=>h.append(el("div",null,x))); t.append(h);
   rows.slice(0,IV.lim).forEach(r=>t.append(ivRow(r)));
   if(!rows.length) t.append(el("p","hint",IV.q?"Nothing matches “"+IV.q+"”.":"Nothing here."));
   c.append(t);
@@ -160,8 +163,8 @@ function ivRow(r){
   row.append(it, el("div","iv-sku mono",r.sku||(r.kind==="sup"?"—":"")));
   const stCell=el("div","iv-n");
   if(!r.tracked) stCell.append(el("span","tag"+(r.back?" warn":""),r.back?"Backorder":"Not counted")); else stCell.append(el("b",null,ivNum(r.qty)));
-  const nc=(t,l)=>{ const x=el("div","iv-n",t); x.dataset.l=l; return x; }; stCell.dataset.l="Store";
-  row.append(stCell, nc(r.pend?String(r.pend):"","Waiting"), nc(r.tracked?ivNum(r.shelf):"","On shelf"),
+  const nc=(t,l)=>{ const x=el("div","iv-n",t); x.dataset.l=l; return x; }; stCell.dataset.l=ivOH()?"On hand":"Store";
+  row.append(stCell, nc(r.pend?String(r.pend):"","Waiting"), (ivOH()&&r.kind==="store"?ivAvailCell(r):nc(r.tracked?ivNum(r.shelf):"","On shelf")),
     ivValCell(r), el("div","iv-last bt-sub",ivLastTxt(r.last)));
   const a=el("div","iv-act");
   if(r.combo){ a.append(el("span","bt-sub","Count its parts")); row.append(a); return row; }
@@ -185,7 +188,8 @@ function ivAdjust(r, start){
   const {box,close}=modal("Adjust: "+r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), 560);
   const info=el("div","iv-info");
   const stat=(t,v)=>{ const s=el("div"); s.append(el("span","bt-sub",t), el("b",null,v)); info.append(s); };
-  if(r.kind==="store"){ stat("Store stock", r.tracked?ivNum(r.qty):"Unlimited"); stat("Waiting to ship", String(r.pend||0)); if(r.tracked) stat("On shelf", ivNum(r.shelf)); }
+  if(r.kind==="store" && ivOH()){ stat("On hand", r.tracked?ivNum(r.qty):"Unlimited"); stat("Waiting to ship", String(r.pend||0)); if(r.tracked) stat("Available", ivNum(r.avail)); }
+  else if(r.kind==="store"){ stat("Store stock", r.tracked?ivNum(r.qty):"Unlimited"); stat("Waiting to ship", String(r.pend||0)); if(r.tracked) stat("On shelf", ivNum(r.shelf)); }
   else stat(r.kind==="pp"?"Kits on shelf":"On hand", ivNum(r.qty));
   if(r.sku) stat("SKU", r.sku);
   box.append(info);
@@ -211,7 +215,8 @@ function ivAdjust(r, start){
       go.disabled=!ok; go.textContent="Save";
       if(!ok){ msg.textContent=qi.value===""?"":"Type a whole number."; return; }
       if(r.kind!=="store"){ const nv=m==="add"?r.qty+n:m==="rem"?Math.max(0,r.qty-n):n; msg.textContent=(r.kind==="pp"?"Kits":"On hand")+": "+ivNum(r.qty)+" → "+ivNum(nv); return; }
-      if(m==="add"||m==="rem"){ const nv=r.qty+(m==="add"?n:-n); msg.textContent="Store stock: "+ivNum(r.qty)+" → "+ivNum(Math.max(0,nv))+(nv<0?" (can't go below 0)":""); go.disabled=nv<0; return; }
+      if(m==="add"||m==="rem"){ const nv=r.qty+(m==="add"?n:-n); msg.textContent=(ivOH()?"On hand: ":"Store stock: ")+ivNum(r.qty)+" → "+ivNum(ivFloor(nv))+(nv<0?(ivOH()?" (below 0)":" (can't go below 0)"):""); go.disabled=nv<0 && !ivOH(); return; }
+      if(ivOH()){ msg.textContent="On hand: "+(r.tracked?ivNum(r.qty):"Unlimited")+" → "+n+(r.pend?" · available "+(n-r.pend)+" after "+r.pend+" waiting to ship":""); return; }
       const st=Math.max(0,n-(r.pend||0));
       msg.textContent="Store stock: "+(r.tracked?ivNum(r.qty):"Unlimited")+" → "+st+(r.pend?" ("+n+" on the shelf minus "+r.pend+" waiting to ship)":"");
     };
@@ -223,7 +228,7 @@ function ivAdjust(r, start){
     if(m==="unl"){ line={op:"unlimited"}; reason="unlimited"; }
     else { const n=+$("ivQty").value; reason=$("ivWhy").value;
       if(m==="add") line={op:"inc",qty:n}; else if(m==="rem") line={op:"dec",qty:n};
-      else line={op:"set",qty:r.kind==="store"?Math.max(0,n-(r.pend||0)):n}; }
+      else line={op:"set",qty:r.kind==="store"&&!ivOH()?Math.max(0,n-(r.pend||0)):n}; }
     const note=m==="unl"?"":$("ivNote").value.trim();
     if(reason==="other" && !note){ MC.toast("Add a short note when the reason is Other","bad"); $("ivNote").focus(); return; }
     Object.assign(line,{kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), before:r.tracked?r.qty:null});
@@ -243,7 +248,7 @@ function ivApplied(entries){
   for(const e of entries){
     d.last=d.last||{}; d.last[e.vid||e.id]={t:e.t, who:e.who, op:e.op, qty:e.qty, reason:e.reason};
     if(e.kind==="store"){ const x=(d.inventory||[]).find(i=>i.variantId===e.vid); if(!x) continue;
-      if(e.op==="unlimited"){ x.unlimited=true; x.qty=null; } else { const cur=x.unlimited?0:(x.qty||0); x.unlimited=false; x.qty=e.op==="set"?e.qty:Math.max(0,cur+(e.op==="inc"?e.qty:-e.qty)); }
+      if(e.op==="unlimited"){ x.unlimited=true; x.qty=null; } else { const cur=x.unlimited?0:(x.qty||0); x.unlimited=false; x.qty=e.op==="set"?e.qty:ivFloor(cur+(e.op==="inc"?e.qty:-e.qty)); }
       const s=CAT.v[e.vid]; const st=(s&&STK.get(s[0]))||[...STK.values()].find(v=>v.vid===e.vid); if(st){ st.unlimited=x.unlimited; st.qty=x.qty; }
     } else if(e.kind==="pp"){ d.prepack.counts[e.id]=e.after; if(typeof PP!=="undefined") PP.counts[e.id]=e.after; }
     else { const s=(d.supplies||[]).find(i=>i.id===e.id); if(s) s.count=e.after; if(typeof SUP!=="undefined" && SUP.items){ const t=SUP.items.find(i=>i.id===e.id); if(t) t.count=e.after; } }
@@ -256,11 +261,11 @@ async function ivSaveCounts(){
   const lines=[];
   for(const [k,v] of Object.entries(IV.counted)){ const r=rows.get(k); if(!r||!r.tracked||v==="") continue; const n=+v;
     if(!(n>=0) || (r.kind!=="sup" && !Number.isInteger(n))){ MC.toast("“"+r.name+"”: type a whole number","bad"); return; }
-    const want=r.kind==="store"?Math.max(0,n-(r.pend||0)):n; if(want===r.qty) continue;
+    const want=r.kind==="store"&&!ivOH()?Math.max(0,n-(r.pend||0)):n; if(want===r.qty) continue;
     lines.push({kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), op:"set", qty:want, before:r.qty, _r:r, _n:n}); }
   if(!lines.length){ IV.counted={}; MC.toast("All counts match, nothing to change","ok"); renderBoard(); return; }
   const {box,close}=modal("Save "+lines.length+" count"+(lines.length===1?"":"s"), 640);
-  const l=el("div","iv-hist"); lines.forEach(x=>l.append(el("div",null,x.name+": "+ivNum(x.before)+" → "+ivNum(x.qty)+(x._r.pend?" (counted "+x._n+", "+x._r.pend+" waiting to ship)":""))));
+  const l=el("div","iv-hist"); lines.forEach(x=>l.append(el("div",null,x.name+": "+ivNum(x.before)+" → "+ivNum(x.qty)+(x._r.pend&&!ivOH()?" (counted "+x._n+", "+x._r.pend+" waiting to ship)":""))));
   const rs=el("select","bt-sel"); ["count","found","lost","damaged","other"].forEach(k=>{ const o=el("option",null,ivReasonTxt(k)); o.value=k; rs.append(o); });
   const nt=el("input","txt"); nt.placeholder="Note (optional, e.g. year-end count)"; nt.maxLength=200;
   const go=el("button","btn buy","Save "+lines.length); go.type="button";
@@ -485,3 +490,22 @@ window.addEventListener("beforeunload", e=>{ if(IV.count && Object.keys(IV.count
   ".iv-r>.iv-n:empty,.iv-r>.iv-last:empty{display:none}.iv-r>.iv-n::before{content:attr(data-l);display:block;font-size:11px;color:var(--muted);text-align:left}.iv-r>.iv-n{text-align:left}.iv-r>.iv-last,.iv-r>.iv-act{grid-column:1/-1}.iv-act{justify-content:flex-start}"+
   ".iv-hr{grid-template-columns:1fr 1fr}.iv-hr.iv-h{display:none}.iv-bar>*{flex:1 1 100%}.iv-save .btn{flex:0 0 auto}}";
   document.head.append(s); })();
+// Available cell (on-hand counts): on hand minus waiting to ship; below 0 is backordered
+function ivAvailCell(r){ const d=el("div","iv-n"); d.dataset.l="Available"; if(!r.tracked) return d;
+  const a=r.avail; const b=el("b",null,ivNum(a)); if(a<0) b.style.color="var(--bad)"; d.append(b); if(a<0) d.append(el("span","bt-sub"," backordered")); else if(a===0 && r.pend) d.append(el("span","bt-sub"," none spare")); return d; }
+// Update Squarespace (Lead/Admin): every listing gets Available (Trickler items, kits and kit parts stay Unlimited)
+async function ivPush(){
+  if(IV.push) return;
+  const {box,close}=modal("Update Squarespace", 560);
+  box.append(el("p",null,"The website gets what's available for each item: on hand minus orders waiting to ship. Listings made from parts get what the parts allow. Trickler items, kits and kit parts stay Unlimited. Squarespace keeps taking orders off its own copy until the next update."));
+  const out=el("div"); const go=el("button","btn buy","Update Squarespace now"); go.type="button";
+  box.append(out, rowOf(go, cancelBtn(close)));
+  go.onclick=async()=>{ IV.push=true; go.disabled=true; go.textContent="Updating…";
+    try{ const r=await apiJ("/api/x/inv/push",{}); out.textContent="";
+      out.append(el("div","note-box ok",r.pushed?"Updated "+r.pushed+" listing"+(r.pushed===1?"":"s")+" on Squarespace.":"Squarespace already matched, nothing to change."));
+      if(r.errs) out.append(el("div","err",r.errs+" part(s) of the update were refused. Try again in a minute."));
+      const l=el("div","iv-hist"); (r.changes||[]).slice(0,60).forEach(x=>l.append(el("div","bt-sub",(x.name||x.sku)+" ("+x.sku+"): "+(x.from==null?"Unlimited":x.from)+" → "+(x.to==null?"Unlimited":x.to)))); out.append(l);
+      go.remove(); MC.toast("Squarespace updated","ok");
+    }catch(e){ out.textContent=""; out.append(el("div","err",errMsg(e))); go.disabled=false; go.textContent="Try again"; }
+    IV.push=false; };
+}
