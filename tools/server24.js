@@ -1,0 +1,243 @@
+// ===== Phase 24: stock library =====
+// The station keeps the master stock count itself (Durable Object "StockLib"), not Squarespace (Patrick, Dec 19).
+// - Every stock read/write the station makes goes through sq(); while the library is on, sq() answers the inventory
+//   calls from the library, so Receive, Count, All items, Sell, kits and shipping all use the library unchanged.
+// - Same meaning as Squarespace's count: units on the shelf minus units sold and not shipped yet. New web orders come
+//   off when they come in (cron reads Squarespace orders, ledger KV "libord:<id>"); canceled ones go back.
+// - Trickler variants are combos: they hold no count of their own; their stock is the lowest of the shared parts
+//   (Trickler unit MS-TRK, FX-123, cover) and a sale of any combo takes those parts out. Counts may go negative
+//   (sold and owed).
+// - Squarespace only gets a copy: every Trickler variant, kit and kit part always shows Unlimited on the site;
+//   everything else gets its library count (backorder prefixes go Unlimited at 0, like the old sweep).
+// - First run copies today's Squarespace numbers in once (Trickler combos drop their own counts).
+// Kill switch: KV "lib:off" (Admin: POST /api/x/lib {action:"off"|"on"}) puts every call back on Squarespace.
+INV_REASONS.web = "Web order"; INV_REASONS.webback = "Web order canceled";
+const LIB_K = /*LIB_K*/{}/*END_LIB_K*/; // combo SKU -> [[part SKU, qty]] (shared parts only)
+const LIB_UNL = new Set(/*LIB_UNL*/[]/*END_LIB_UNL*/); // SKUs that always show Unlimited on the site
+const libAlwaysUnl = sku => { const u = String(sku || "").toUpperCase(); return LIB_UNL.has(u) || /^MS-TRK(-|$)/.test(u) || /^MS-(KIT|PK)-/.test(u); };
+const libBack = (env, sku) => String(env.BACKORDER_PREFIXES || "BOT-").split(",").map(s => s.trim().toUpperCase()).filter(Boolean).some(p => String(sku || "").toUpperCase().startsWith(p));
+
+function libView(m, ids) {
+  // Squarespace-shaped rows: { variantId, sku, descriptor, isUnlimited, quantity }
+  const bySku = {}; for (const [v, it] of Object.entries(m.items)) if (it.s) bySku[it.s.toUpperCase()] = v;
+  const one = v => {
+    const it = m.items[v]; if (!it) return null;
+    const k = LIB_K[String(it.s || "").toUpperCase()];
+    if (k) {
+      const tr = k.map(([s, q]) => ({ p: m.items[bySku[s]], q })).filter(x => x.p && x.p.t);
+      if (!tr.length) return { variantId: v, sku: it.s, descriptor: it.d || "", isUnlimited: true, quantity: 0, combo: true };
+      return { variantId: v, sku: it.s, descriptor: it.d || "", isUnlimited: false, quantity: Math.min(...tr.map(x => Math.floor(x.p.q / x.q))), combo: true };
+    }
+    return { variantId: v, sku: it.s, descriptor: it.d || "", isUnlimited: !it.t, quantity: it.t ? it.q : 0 };
+  };
+  return (ids || Object.keys(m.items)).map(one).filter(Boolean);
+}
+
+export class StockLib {
+  constructor(state) { this.st = state.storage; this.m = null; this.keys = null; }
+  async load() {
+    if (!this.m) this.m = (await this.st.get("m")) || { items: {}, importAt: 0 };
+    if (!this.keys) this.keys = (await this.st.get("keys")) || {};
+    return this.m;
+  }
+  async fetch(req) {
+    const op = new URL(req.url).pathname.slice(1);
+    const b = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+    const J = (o, s) => new Response(JSON.stringify(o), { status: s || 200, headers: { "content-type": "application/json" } });
+    const m = await this.load();
+    if (op === "state") return J({ importAt: m.importAt, n: Object.keys(m.items).length });
+    if (op === "get") return J({ importAt: m.importAt, inventory: libView(m, Array.isArray(b.ids) ? b.ids : null) });
+    if (op === "import") {
+      if (m.importAt) return J({ already: true, importAt: m.importAt });
+      const items = {}; let combos = 0;
+      for (const it of b.inv || []) {
+        if (!it || !it.variantId) continue;
+        const combo = !!LIB_K[String(it.sku || "").toUpperCase()]; if (combo) combos++;
+        items[it.variantId] = combo || it.isUnlimited ? { s: it.sku || "", d: it.descriptor || "", t: false, q: 0 } : { s: it.sku || "", d: it.descriptor || "", t: true, q: it.quantity || 0 };
+      }
+      m.items = items; m.importAt = Date.now(); await this.st.put("m", m);
+      return J({ ok: true, importAt: m.importAt, n: Object.keys(items).length, combos });
+    }
+    if (op === "meta") {
+      // catalog names from Squarespace; new variants join as not counted
+      let added = 0;
+      for (const it of b.inv || []) {
+        if (!it || !it.variantId) continue; const x = m.items[it.variantId];
+        if (!x) { m.items[it.variantId] = { s: it.sku || "", d: it.descriptor || "", t: false, q: 0 }; added++; }
+        else { x.s = it.sku || x.s; x.d = it.descriptor || x.d; }
+      }
+      await this.st.put("m", m); return J({ ok: true, added });
+    }
+    if (op === "adjust") {
+      const key = String(b.key || "");
+      if (key && this.keys[key]) return J({ ok: true, already: true });
+      const bySku = {}; for (const [v, it] of Object.entries(m.items)) if (it.s) bySku[it.s.toUpperCase()] = v;
+      const comboOf = v => m.items[v] && LIB_K[String(m.items[v].s || "").toUpperCase()];
+      const next = JSON.parse(JSON.stringify(m.items));
+      const bad = (subtype, v) => J({ error: "conflict", subtype, variantId: v, sku: (m.items[v] || {}).s || "" }, 409);
+      const parts = (v, n) => { const k = comboOf(v); return k ? k.map(([s, q]) => [bySku[s], q * n]).filter(x => x[0]) : [[v, n]]; };
+      for (const o of b.inc || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); for (const [v, n] of parts(o.variantId, o.quantity)) if (next[v] && next[v].t) next[v].q += n; }
+      for (const o of b.dec || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); for (const [v, n] of parts(o.variantId, o.quantity)) if (next[v] && next[v].t) next[v].q -= n; }
+      for (const o of b.set || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); if (comboOf(o.variantId)) return bad("STOCK_IS_COMBO", o.variantId); next[o.variantId].t = true; next[o.variantId].q = o.quantity; }
+      for (const v of b.unl || []) { if (!m.items[v]) return bad("NOT_FOUND", v); if (comboOf(v)) return bad("STOCK_IS_COMBO", v); next[v].t = false; next[v].q = 0; }
+      m.items = next; await this.st.put("m", m);
+      if (key) {
+        this.keys[key] = Date.now(); const ks = Object.entries(this.keys);
+        if (ks.length > 1500) this.keys = Object.fromEntries(ks.sort((a, c) => c[1] - a[1]).slice(0, 1000));
+        await this.st.put("keys", this.keys);
+      }
+      return J({ ok: true });
+    }
+    return J({ error: "not_found" }, 404);
+  }
+}
+
+let libCache = { at: 0, on: false };
+async function libCall(env, op, body) {
+  const stub = env.STOCKLIB.get(env.STOCKLIB.idFromName("main"));
+  const r = await stub.fetch("https://lib/" + op, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+async function libOn(env) {
+  if (!env.STOCKLIB) return false;
+  if (Date.now() - libCache.at < 20000) return libCache.on;
+  let on = false;
+  try { if (!(await kvGet(env, "lib:off", null))) { const st = await kvGet(env, "lib:state", null); on = !!(st && st.importAt); } } catch (e) { on = false; }
+  libCache = { at: Date.now(), on }; return on;
+}
+// Squarespace-shaped answers for the inventory calls (the rest of the station can't tell the difference)
+async function libSq(env, path, init) {
+  const R = (status, body) => ({ status, ok: status >= 200 && status < 300, body, text: body == null ? "" : JSON.stringify(body) });
+  const method = (init && init.method) || "GET";
+  if (method === "POST" && path === "/adjustments") {
+    let b = {}; try { b = JSON.parse(init.body || "{}"); } catch (e) { return R(400, { message: "bad body" }); }
+    const hdr = (init.headers || {}); const key = hdr["idempotency-key"] || hdr["Idempotency-Key"] || "";
+    const r = await libCall(env, "adjust", { key, inc: b.incrementOperations || [], dec: b.decrementOperations || [], set: b.setFiniteOperations || [], unl: b.setUnlimitedOperations || [] });
+    if (r.status === 200) return R(204, null);
+    return R(r.status, { subtype: r.body.subtype || null, message: r.body.subtype === "STOCK_IS_COMBO" ? (r.body.sku || "This item") + " is a Trickler combo: its stock comes from its parts (Trickler, FX-123, cover). Change the parts instead." : (r.body.error || "library error") });
+  }
+  if (method === "GET") {
+    const ids = path && path.startsWith("/") ? path.slice(1).split(",").filter(Boolean) : null;
+    const r = await libCall(env, "get", { ids });
+    if (r.status !== 200) return R(500, { message: "library error" });
+    return R(200, { inventory: r.body.inventory, pagination: { hasNextPage: false, nextPageCursor: null } });
+  }
+  return R(400, { message: "not supported by the stock library" });
+}
+async function sq(env, path, init = {}) {
+  if (await libOn(env)) return libSq(env, path, init);
+  return sqReal(env, path, init);
+}
+
+async function libRealAll(env) {
+  const out = []; let cursor = "";
+  for (let page = 0; page < 40; page++) {
+    const r = await sqReal(env, cursor ? "?cursor=" + encodeURIComponent(cursor) : "");
+    if (!r.ok) throw new Error("Squarespace inventory " + r.status);
+    out.push(...((r.body && r.body.inventory) || []));
+    const p = r.body && r.body.pagination; if (!p || !p.hasNextPage || !p.nextPageCursor) break; cursor = p.nextPageCursor;
+  }
+  return out;
+}
+async function libOrders(env, from, to) {
+  const out = []; let url = SQ_ORD + "?modifiedAfter=" + encodeURIComponent(new Date(from).toISOString()) + "&modifiedBefore=" + encodeURIComponent(new Date(to).toISOString());
+  for (let page = 0; page < 20; page++) {
+    const r = await fetch(url, { headers: { authorization: "Bearer " + env.SQUARESPACE_API_KEY, "user-agent": "MeehlPackStation/1.0" } });
+    if (!r.ok) throw new Error("Squarespace orders " + r.status);
+    const j = await r.json(); out.push(...(j.result || []));
+    const p = j.pagination; if (!p || !p.hasNextPage || !p.nextPageCursor) break;
+    url = SQ_ORD + "?cursor=" + encodeURIComponent(p.nextPageCursor);
+  }
+  return out;
+}
+// new web orders come off the library once; canceled ones go back once
+async function libIntake(env, importAt) {
+  const now = Date.now(); const cur = (await kvGet(env, "lib:ordcur", null)) || importAt - 10 * 60e3;
+  const orders = await libOrders(env, Math.min(cur, now - 60e3), now);
+  let took = 0, back = 0; const entries = [];
+  for (const o of orders) {
+    const created = Date.parse(o.createdOn || "") || 0; if (created < importAt) continue;
+    const led = await kvGet(env, "libord:" + o.id, null);
+    const byNum = !led && o.orderNumber ? await kvGet(env, "libordn:" + o.orderNumber, null) : null;
+    const lines = (o.lineItems || []).filter(l => l.variantId && (+l.quantity || 0) > 0);
+    const agg = {}; for (const l of lines) agg[l.variantId] = (agg[l.variantId] || 0) + (+l.quantity || 0);
+    const ops = Object.entries(agg).map(([variantId, quantity]) => ({ variantId, quantity }));
+    const log = (op, key, reason) => lines.forEach(l => entries.push({ t: now, key, who: "Website", kind: "store", op, qty: +l.quantity || 0, reason, note: "#" + o.orderNumber, vid: l.variantId, sku: l.sku || "", name: l.productName || "", src: "web" }));
+    if (o.fulfillmentStatus === "CANCELED") {
+      if (led && led.took && !led.back) {
+        const r = await libCall(env, "adjust", { key: "webback-" + o.id, inc: ops.slice(0, 50) });
+        if (r.status === 200) { led.back = now; await kvPut(env, "libord:" + o.id, led, 120); log("inc", "webback-" + o.id, "webback"); back++; }
+      } else if (!led) await kvPut(env, "libord:" + o.id, { t: now, n: o.orderNumber, took: false, cancel: true }, 120);
+      continue;
+    }
+    if (led) continue;
+    if (byNum) { await kvPut(env, "libord:" + o.id, { t: now, n: o.orderNumber, took: false, ship: true }, 120); continue; } // shipping already took it out
+    if (ops.length) {
+      const r = await libCall(env, "adjust", { key: "web-" + o.id, dec: ops.slice(0, 50) });
+      if (r.status !== 200) { console.log("lib intake refused", o.orderNumber, JSON.stringify(r.body)); continue; }
+      log("dec", "web-" + o.id, "web");
+    }
+    await kvPut(env, "libord:" + o.id, { t: now, n: o.orderNumber, took: true }, 120);
+    if (o.orderNumber) await kvPut(env, "libordn:" + o.orderNumber, { id: o.id, t: now }, 120);
+    took++;
+  }
+  if (entries.length) { const all = await kvGet(env, "invlog", []); all.push(...entries); await kvPut(env, "invlog", all.slice(-5000)); }
+  await kvPut(env, "lib:ordcur", now - 3 * 60e3);
+  return { orders: orders.length, took, back };
+}
+// what the website should show for each variant
+async function libMirror(env, real) {
+  const view = {}; for (const x of (await libCall(env, "get", {})).body.inventory || []) view[x.variantId] = x;
+  const fin = [], unl = [];
+  for (const it of real) {
+    const v = view[it.variantId]; if (!v) continue;
+    let want;
+    if (libAlwaysUnl(it.sku) || v.isUnlimited) want = null;
+    else if (v.quantity <= 0 && libBack(env, it.sku)) want = null;
+    else want = Math.max(0, v.quantity);
+    const have = it.isUnlimited ? null : (it.quantity ?? 0);
+    if (want === have) continue;
+    if (want === null) unl.push(it.variantId); else fin.push({ variantId: it.variantId, quantity: want });
+  }
+  let pushed = 0, errs = 0;
+  for (let i = 0; i < fin.length + unl.length; i += 50) {
+    const all = [...fin.map(x => ["f", x]), ...unl.map(x => ["u", x])].slice(i, i + 50); const body = {};
+    const f = all.filter(x => x[0] === "f").map(x => x[1]), u = all.filter(x => x[0] === "u").map(x => x[1]);
+    if (f.length) body.setFiniteOperations = f; if (u.length) body.setUnlimitedOperations = u;
+    const r = await sqReal(env, "/adjustments", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify(body) });
+    if (r.status === 204 || r.ok) pushed += all.length; else { errs++; console.log("lib mirror refused", r.status, r.text.slice(0, 200)); }
+  }
+  return { pushed, errs };
+}
+async function libCron(env) {
+  if (!env.STOCKLIB || !env.SQUARESPACE_API_KEY || !env.PACK_KV) return { skip: "not configured" };
+  if (await kvGet(env, "lib:off", null)) return { skip: "off" };
+  const real = await libRealAll(env);
+  let st = (await libCall(env, "state", {})).body; const out = {};
+  if (!st.importAt) {
+    const r = (await libCall(env, "import", { inv: real })).body; st = { importAt: r.importAt };
+    out.imported = r.n; await invLogAdd(env, [{ t: Date.now(), key: "lib-import", who: "Station", kind: "note", op: "note", qty: null, reason: "other", note: "Stock library started: copied " + r.n + " store items from Squarespace (Trickler combos now come from their parts)", src: "lib" }]);
+  } else await libCall(env, "meta", { inv: real.map(x => ({ variantId: x.variantId, sku: x.sku, descriptor: x.descriptor })) });
+  const ls = await kvGet(env, "lib:state", null);
+  if (!ls || ls.importAt !== st.importAt) { await kvPut(env, "lib:state", { importAt: st.importAt }); libCache.at = 0; }
+  try { out.intake = await libIntake(env, st.importAt); } catch (e) { out.intakeErr = String(e.message || e); }
+  try { out.mirror = await libMirror(env, real); } catch (e) { out.mirrorErr = String(e.message || e); }
+  await kvPut(env, "lib:cron", { at: Date.now(), ...out });
+  return out;
+}
+// shipping a web order the library hasn't seen yet: shipping takes it out and the intake skips it later
+async function libWebOwed(env, s) {
+  if (!(await libOn(env))) return false;
+  const st = await kvGet(env, "lib:state", null); const created = Date.parse(s.created_at || s.order_date || "") || 0;
+  if (!st || !st.importAt || created < st.importAt) return false;
+  return !(await kvGet(env, "libordn:" + String(s.shipment_number || ""), null));
+}
+async function libApi(req, env, w, b) {
+  if (req.method === "GET") return json({ on: await libOn(env), bound: !!env.STOCKLIB, off: !!(await kvGet(env, "lib:off", null)), state: await kvGet(env, "lib:state", null), cron: await kvGet(env, "lib:cron", null) });
+  if ((ROLE_N[w.role] || 0) < 3) return json({ error: "role", message: "Only an Admin can switch the stock library." }, 403);
+  if (b.action === "off") await kvPut(env, "lib:off", { t: Date.now(), who: w.name });
+  else if (b.action === "on") { if (env.PACK_KV) await env.PACK_KV.delete("lib:off"); }
+  else return json({ error: "bad_action" }, 400);
+  libCache.at = 0; return json({ ok: true });
+}
+// ===== Phase 24 end =====

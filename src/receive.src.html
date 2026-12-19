@@ -376,17 +376,20 @@ async function receiveAll(withLabels){
       const ids=lines.map(l=>l.vid);
       for(let i=0;i<ids.length;i+=50){ const r=await call("/api/stock?ids="+ids.slice(i,i+50).join(",")); applyInventory(r.inventory); }
       const inc=[], set=[];
+      // Start tracking: the shelf count still holds units for orders sold but not shipped yet, so leave room for them
+      // (same rule as Count). Shipping takes nothing out for these orders later.
+      if(lines.some(l=>{ const lv=live.get(l.vid); return lv && lv.unlimited && l.track; })){ const p=await call("/api/pending"); PEND=p.qty||{}; }
       for(const l of lines){
         const lv=live.get(l.vid);
         if(!lv){ status[l.vid]="saved"; continue; }
-        if(lv.unlimited){ if(l.track){ set.push({variantId:l.vid, quantity:l.total}); status[l.vid]="set"; } else status[l.vid]="unlimited"; }
+        if(lv.unlimited){ if(l.track){ set.push({variantId:l.vid, quantity:Math.max(0, l.total-pendFor(l.vid))}); status[l.vid]="set"; } else status[l.vid]="unlimited"; }
         else { inc.push({variantId:l.vid, quantity:l.qty}); status[l.vid]="store"; }
       }
       if(inc.length||set.length){
         say("busy","Updating Squarespace…");
         B.key = B.key || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+Math.random().toString(16).slice(2)); saveB();
         for(let i=0;i<Math.max(inc.length,set.length);i+=25){
-          await call("/api/stock/adjust", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({key:B.key+"-"+i, inc:inc.slice(i,i+25), set:set.slice(i,i+25)})});
+          await call("/api/stock/adjust", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({key:B.key+"-"+i, src:"recv", inc:inc.slice(i,i+25), set:set.slice(i,i+25)})});
         }
         for(const o of inc){ const lv=live.get(o.variantId); lv.qty=(lv.qty||0)+o.quantity; }
         for(const o of set){ live.set(o.variantId,{unlimited:false, qty:o.quantity}); }
@@ -500,7 +503,7 @@ async function countPush(){
   B.key = B.key || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+Math.random().toString(16).slice(2)); saveB();
   const set=rows.map(x=>({variantId:x.l.vid, quantity:x.p.to}));
   try{
-    for(let i=0;i<set.length;i+=25) await call("/api/stock/adjust", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({key:B.key+"-c"+i, inc:[], set:set.slice(i,i+25)})});
+    for(let i=0;i<set.length;i+=25) await call("/api/stock/adjust", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({key:B.key+"-c"+i, src:"count", inc:[], set:set.slice(i,i+25)})});
   }catch(e){ busy=false; countConfirm=false; renderBatch(); say("bad", (e.userMsg||String(e.message||e))+" The count is still here."); beep(false); return; }
   busy=false; countFinish(rows.map(x=>x.l.vid));
 }
