@@ -74,7 +74,7 @@ ok(await pg.locator('#nav15sub button[data-for="tabInv"]').count()===1,"All item
 await pg.click('#nav15sub button[data-for="tabInv"]'); await pg.waitForTimeout(1200);
 const rows=await pg.locator(".iv-r:not(.iv-h)").count(); ok(rows===5+3+2,"rows: store 5 + kits 3 + supplies 2 = "+rows);
 const trk=pg.locator('.iv-r[data-k="s:'+V.trk+'"]'); const txt=await trk.innerText(); ok(/17/.test(txt) && /19/.test(txt),"Trickler: store 17, waiting 2, on shelf 19");
-{ const t=await pg.locator('.iv-r[data-k="s:'+V.odd+'"]').innerText(); ok(/Not in station catalog/i.test(t),"unknown variant flagged: "+t.replace(/\n/g," | ")); }
+{ const t=await pg.locator('.iv-r[data-k="s:'+V.odd+'"]').innerText(); ok(!/Not in station catalog/i.test(t) && /Old hidden product/.test(t),"store item outside CAT joins the catalog: "+t.replace(/\n/g," | ")); }
 await pg.screenshot({path:D+"desktop.png", fullPage:true});
 await pg.click('.iv-chips button:has-text("Out")'); await pg.waitForTimeout(200); ok(await pg.locator(".iv-r:not(.iv-h)").count()===1,"Out filter");
 await pg.click('.iv-chips button:has-text("All")'); await pg.fill("#ivQ","trickler cover"); await pg.waitForTimeout(500); ok(await pg.locator(".iv-r:not(.iv-h)").count()>=1 && await pg.locator('.iv-r[data-k="s:'+V.cvr+'"]').count()===1,"search");

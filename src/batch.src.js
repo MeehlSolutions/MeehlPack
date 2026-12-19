@@ -234,7 +234,7 @@ function renderPick(v){
     if(r.np) mid.append(el("div","op","Built to order: ships from the vendor"));
     if(r.unknown) mid.append(el("div","op","Not in the catalog: check by eye"));
     if(r.pack) mid.append(el("div","op","Pre-packed kit"+(r.contains?": "+r.contains:"")));
-    const sb2=stockBadge(r.any); if(sb2) mid.append(sb2);
+    const sb2=stockBadge(r.any, r); if(sb2) mid.append(sb2);
     const right=el("div","bt-pk");
     if(!r.np){ right.append(el("div","prog",Math.min(r.got,r.need)+" / "+r.need));
       const plus=el("button","btn ghost sm","+1"); plus.type="button"; plus.onclick=()=>{ if(r.got<r.need){ r.got++; renderBoard(); } };

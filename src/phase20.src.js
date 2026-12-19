@@ -19,6 +19,7 @@ async function ivLoad(force){
 function ivPendBy(){ const m=new Map(); for(const [raw,q] of Object.entries((IV.data&&IV.data.pending)||{})){ const k=resolve(raw)||norm(raw); m.set(k,(m.get(k)||0)+q); } return m; }
 function ivRows(){
   const d=IV.data; if(!d) return [];
+  if(typeof catAddAll==="function") catAddAll(d.inventory);
   const pend=ivPendBy(), last=d.last||{}, costs=d.costs||{}, rows=[];
   const cost=(...k)=>{ for(const x of k){ if(x && costs[norm(x)]!=null) return +costs[norm(x)]; } return null; };
   for(const x of d.inventory||[]){
