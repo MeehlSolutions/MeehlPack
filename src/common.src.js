@@ -181,26 +181,43 @@ MC.qzConnect = function(){
 
 /* ---------- USB scale (WebHID, HID POS scale) ---------- */
 const UNITS={1:["mg",1/28349.5],2:["g",1/28.3495],3:["kg",35.274],11:["oz",1],12:["lb",16],10:["ozt",1.09714]};
-MC.scale = { dev:null, oz:null, stable:false, listeners:new Set(),
+const SCALE_VIDS=[0x0922,0x1446,0x2474,0x0eb8];
+const isScaleDev=d=>!!d && ((d.collections||[]).some(c=>c.usagePage===0x8d) || SCALE_VIDS.includes(d.vendorId));
+MC.scale = { dev:null, oz:null, stable:false, listeners:new Set(), paired:store.get("scalePaired")==="1", hooked:false,
   supported(){ return !!navigator.hid; },
   on(fn){ this.listeners.add(fn); return ()=>this.listeners.delete(fn); },
-  emit(){ for(const f of this.listeners) try{ f(this.oz, this.stable, !!this.dev); }catch(e){} },
+  emit(){ for(const f of this.listeners) try{ f(this.oz, this.stable, !!this.dev); }catch(e){}
+    // A scale this browser was paired with but that is switched off (DYMO M10/M25 turn themselves off after a few idle minutes)
+    const ind=document.getElementById("scaleInd");
+    if(ind && !this.dev && this.paired){ ind.hidden=false; ind.textContent="⚖ Scale off"; ind.title="The USB scale is off or unplugged. Turn it on and it reconnects by itself."; }
+    else if(ind) ind.title=this.dev?(this.dev.productName||"USB scale"):""; },
+  hook(){
+    if(this.hooked || !this.supported()) return; this.hooked=true;
+    // the scale switching back on (or being plugged in again) shows up as a new HID connection: take it right away
+    navigator.hid.addEventListener("connect", e=>{ if(!this.dev && isScaleDev(e.device)) setTimeout(()=>{ if(!this.dev) this.attach(e.device).catch(()=>{}); }, 400); });
+    navigator.hid.addEventListener("disconnect", e=>{ if(e.device===this.dev){ this.dev=null; this.oz=null; this.paired=true; this.emit(); } });
+  },
   async attach(dev){
     if(!dev) return false;
+    this.hook();
     if(!dev.opened) await dev.open();
-    this.dev=dev;
-    dev.addEventListener("inputreport", e=>{
-      const d=e.data; if(d.byteLength<5) return;
-      const status=d.getUint8(0), unit=d.getUint8(1), exp=d.getInt8(2), raw=d.getUint8(3)+(d.getUint8(4)<<8);
-      const u=UNITS[unit]; if(!u) return;
-      let v=raw*Math.pow(10,exp)*u[1]; if(status===5) v=-v; if(status===2) v=0;
-      this.oz=Math.round(v*10)/10; this.stable=(status===4||status===2); this.emit();
-    });
-    navigator.hid.addEventListener("disconnect", e=>{ if(e.device===this.dev){ this.dev=null; this.oz=null; this.emit(); } });
+    this.dev=dev; this.paired=true; store.set("scalePaired","1");
+    if(!dev._mcScale){ dev._mcScale=true;
+      // HID POS scale data report (report 3 on DYMO/Stamps.com): status, unit, exponent, weight lo, weight hi
+      const has3=(dev.collections||[]).some(c=>(c.inputReports||[]).some(r=>r.reportId===3));
+      dev.addEventListener("inputreport", e=>{
+        if(has3 && e.reportId!==3) return;
+        const d=e.data; if(d.byteLength<5) return;
+        const status=d.getUint8(0), unit=d.getUint8(1), exp=d.getInt8(2), raw=d.getUint8(3)+(d.getUint8(4)<<8);
+        const u=UNITS[unit]; if(!u || status>8) return;
+        let v=raw*Math.pow(10,exp)*u[1]; if(status===5) v=-v; if(status===2) v=0;
+        this.oz=Math.round(v*10)/10; this.stable=(status===4||status===2); this.emit();
+      });
+    }
     this.emit(); return true;
   },
-  async auto(){ if(!this.supported()) return false; const ds=await navigator.hid.getDevices(); const d=ds.find(x=>x.collections.some(c=>c.usagePage===0x8d))||ds[0]; return d?this.attach(d):false; },
-  async pick(){ if(!this.supported()) throw new Error("This browser can't read USB scales. Use Chrome or Edge."); const ds=await navigator.hid.requestDevice({filters:[{usagePage:0x8d},{vendorId:0x0922},{vendorId:0x1446},{vendorId:0x2474},{vendorId:0x0eb8}]}); if(!ds.length){ const all=await navigator.hid.requestDevice({filters:[]}); return this.attach(all[0]); } return this.attach(ds[0]); }
+  async auto(){ if(!this.supported()) return false; this.hook(); const ds=(await navigator.hid.getDevices()).filter(isScaleDev); const d=ds.find(x=>x.collections.some(c=>c.usagePage===0x8d))||ds[0]; if(d) return this.attach(d); this.emit(); return false; },
+  async pick(){ if(!this.supported()) throw new Error("This browser can't read USB scales. Use Chrome or Edge on the computer the scale is plugged into."); const ds=await navigator.hid.requestDevice({filters:[{usagePage:0x8d},{vendorId:0x0922},{vendorId:0x1446},{vendorId:0x2474},{vendorId:0x0eb8}]}); if(!ds.length) throw new Error("No scale chosen. If the list was empty, turn the scale on (it switches itself off after a few minutes) and try again."); return this.attach(ds[0]); }
 };
 MC.fmtOz = oz => { if(oz==null) return "–"; const lb=Math.floor(oz/16), o=Math.round((oz-lb*16)*10)/10; return (lb? lb+" lb ":"")+o+" oz"; };
 
