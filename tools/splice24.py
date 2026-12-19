@@ -57,6 +57,10 @@ use_old = '      const order = clip(b.order, 20); if (!order) return json({ erro
 use_new = use_old + '      if (await libKitTaken(env, order)) { st.used[order] = st.used[order] || Date.now(); await kvPut(env, "prepack", st); return json({ ok: true, counts: st.counts, already: true, lib: true }); }\n'
 if use_new not in s:
     assert s.count(use_old) == 1, "prepack use anchor missing"; s = s.replace(use_old, use_new)
+msg_old = 'const msg = r.status === 409 ? "Squarespace refused the change'
+msg_new = 'const msg = r.body && /^(PART_ALWAYS_COUNTED|STOCK_IS_COMBO)$/.test(r.body.subtype || "") ? r.body.message : r.status === 409 ? "Squarespace refused the change'
+if msg_new not in s:
+    assert s.count(msg_old) == 1, "inv msg anchor missing"; s = s.replace(msg_old, msg_new)
 aud = '"/api/x/lib": "Switched the stock library",'
 if aud not in s:
     k = s.index("const AUDIT_PATHS = {") + len("const AUDIT_PATHS = {"); s = s[:k] + "\n  " + aud + s[k:]

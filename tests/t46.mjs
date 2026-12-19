@@ -116,6 +116,19 @@ const pp0=JSON.parse(kv.get("prepack")); pp0.counts["MS-PK-TRK-CVR"]=2; pp0.defs
 now+=3*60e3; await cron(); g=await get([TRK]); let pp1=JSON.parse(kv.get("prepack"));
 ok(g[TRK].qty===trk0+2 && !("MS-PK-TRK-CVR" in pp1.counts) && pp1.defs.length===1 && pp1.defs[0].sku==="MS-PK-STD", "bundle removed: 2 bundles back as Tricklers ("+trk0+" -> "+g[TRK].qty+"), kit list keeps Standard only");
 kv.delete("lib:bundlefix1"); now+=3*60e3; await cron(); g=await get([TRK]); ok(g[TRK].qty===trk0+2, "bundle put-back never runs twice");
+// 7e. Trickler parts are always counted: a cover left "not counted" (pre-order at import) gets counted from history
+{ lib.m.items[CVR].t=false; lib.m.items[CVR].q=0; kv.delete("lib:trackfix1");
+  const lg=JSON.parse(kv.get("invlog")); const tt=now;
+  lg.push({t:tt,key:"recv-cvr-1",kind:"store",vid:CVR,sku:"MS-TRK-COVER-BLK",op:"inc",qty:10,reason:"received"});
+  lg.push({t:tt,key:"web-cvr-1",kind:"store",vid:CVR,sku:"MS-TRK-COVER-BLK",op:"dec",qty:1,reason:"web"});
+  lg.push({t:tt,key:"web-cvr-2",kind:"store",vid:"e9b8fc74-2fa1-4f10-80e8-6d532448a82f",sku:"MS-TRK-CVR",op:"dec",qty:2,reason:"web"});
+  kv.set("invlog",JSON.stringify(lg)); }
+g=await get([CVR]); ok(g[CVR].unlimited, "before the fix the cover shows not counted (what #4260 showed)");
+now+=3*60e3; await cron(); g=await get([CVR]);
+ok(!g[CVR].unlimited && g[CVR].qty===10-1-2+2, "cover now counted: 10 received - 1 sold alone - 2 in Trickler+cover listings + 2 from the bundles = "+g[CVR].qty);
+ok(JSON.parse(kv.get("invlog")).some(e=>e.key==="trackfix1" && /always counted/.test(e.note)), "history explains the cover's starting count");
+[st,r]=await W("/api/x/inv/adjust",{reason:"count",lines:[{kind:"store",vid:CVR,op:"unlimited"}]}); ok(st===502 && /always stays counted/.test(r.message||""), "a Trickler part can't be made Unlimited ("+st+" "+(r&&r.message)+")");
+now+=3*60e3; await cron(); g=await get([CVR]); ok(g[CVR].qty===9, "fix runs once");
 // 8. kill switch: Admin only; off puts reads back on Squarespace
 [st,r]=await W("/api/x/lib"); ok(st===200 && r.on===true, "status shows the library on");
 kv.set("lib:off", JSON.stringify({t:1})); await new Promise(r=>setTimeout(r,10)); now+=60e3;

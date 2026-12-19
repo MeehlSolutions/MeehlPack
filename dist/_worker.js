@@ -17,7 +17,7 @@ const COMMON_JS = "/* Meehl pack & receive station: shared code (served at /comm
 
 const APP = {
   // Cron trigger (Settings > Trigger events): put sold-out backorder variants back to Unlimited.
-  async scheduled(event, env, ctx) { ctx.waitUntil(custStep(env).then(() => poBuild(env)).catch(e => console.log("po err", e && e.message))); ctx.waitUntil(salStep(env, 4).then(r => console.log("sales", JSON.stringify(r))).catch(e => console.log("sales err", e && e.message))); ctx.waitUntil(libCron(env).catch(e => ({ err: String(e && e.message) })).then(r => console.log("stocklib", JSON.stringify(r))).then(() => shipCron23(env)).then(r => console.log("shipstock", JSON.stringify(r))).catch(e => console.log("shipstock err", e && e.message))); ctx.waitUntil(shipCron23(env).then(r => console.log("shipstock", JSON.stringify(r))).catch(e => console.log("shipstock err", e && e.message))); ctx.waitUntil(salStep(env, 4).then(r => console.log("sales", JSON.stringify(r))).catch(e => console.log("sales err", e && e.message))); ctx.waitUntil(shipCron23(env).then(r => console.log("shipstock", JSON.stringify(r))).catch(e => console.log("shipstock err", e && e.message))); ctx.waitUntil(salStep(env, 4).then(r => console.log("sales", JSON.stringify(r))).catch(e => console.log("sales err", e && e.message))); ctx.waitUntil(shipCron23(env).then(r => console.log("shipstock", JSON.stringify(r))).catch(e => console.log("shipstock err", e && e.message))); ctx.waitUntil(backorderSweep(env, false).then(r => console.log("backorder sweep", JSON.stringify(r)))); ctx.waitUntil(anaStep(env, 12).then(r => console.log("analytics", JSON.stringify(r))).catch(e => console.log("analytics err", e && e.message))); },
+  async scheduled(event, env, ctx) { ctx.waitUntil(custStep(env).then(() => poBuild(env)).catch(e => console.log("po err", e && e.message))); ctx.waitUntil(salStep(env, 4).then(r => console.log("sales", JSON.stringify(r))).catch(e => console.log("sales err", e && e.message))); ctx.waitUntil(libCron(env).catch(e => ({ err: String(e && e.message) })).then(r => console.log("stocklib", JSON.stringify(r))).then(() => shipCron23(env)).then(r => console.log("shipstock", JSON.stringify(r))).catch(e => console.log("shipstock err", e && e.message))); ctx.waitUntil(shipCron23(env).then(r => console.log("shipstock", JSON.stringify(r))).catch(e => console.log("shipstock err", e && e.message))); ctx.waitUntil(salStep(env, 4).then(r => console.log("sales", JSON.stringify(r))).catch(e => console.log("sales err", e && e.message))); ctx.waitUntil(shipCron23(env).then(r => console.log("shipstock", JSON.stringify(r))).catch(e => console.log("shipstock err", e && e.message))); ctx.waitUntil(salStep(env, 4).then(r => console.log("sales", JSON.stringify(r))).catch(e => console.log("sales err", e && e.message))); ctx.waitUntil(shipCron23(env).then(r => console.log("shipstock", JSON.stringify(r))).catch(e => console.log("shipstock err", e && e.message))); ctx.waitUntil(salStep(env, 4).then(r => console.log("sales", JSON.stringify(r))).catch(e => console.log("sales err", e && e.message))); ctx.waitUntil(shipCron23(env).then(r => console.log("shipstock", JSON.stringify(r))).catch(e => console.log("shipstock err", e && e.message))); ctx.waitUntil(backorderSweep(env, false).then(r => console.log("backorder sweep", JSON.stringify(r)))); ctx.waitUntil(anaStep(env, 12).then(r => console.log("analytics", JSON.stringify(r))).catch(e => console.log("analytics err", e && e.message))); },
   async fetch(req, env, ctx) { return mainFetch(req, env, ctx); },
   async route(req, env) {
     const url = new URL(req.url);
@@ -214,7 +214,7 @@ async function inv20(req, env, url, body) {
         if (!env.SQUARESPACE_API_KEY) return json({ error: "stock_not_configured", message: "Store stock isn't connected (SQUARESPACE_API_KEY is missing)." }, 501);
         const r = await sq(env, "/adjustments", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify(ops) });
         if (!(r.status === 204 || r.ok)) {
-          const msg = r.status === 409 ? "Squarespace refused the change (usually a removal bigger than what's in stock, or the item changed meanwhile). Refresh and try again." : r.status === 401 || r.status === 403 ? "The Squarespace key was refused." : "Squarespace error " + r.status + ": " + r.text.slice(0, 200);
+          const msg = r.body && /^(PART_ALWAYS_COUNTED|STOCK_IS_COMBO)$/.test(r.body.subtype || "") ? r.body.message : r.status === 409 ? "Squarespace refused the change (usually a removal bigger than what's in stock, or the item changed meanwhile). Refresh and try again." : r.status === 401 || r.status === 403 ? "The Squarespace key was refused." : "Squarespace error " + r.status + ": " + r.text.slice(0, 200);
           return json({ error: r.status === 409 ? "conflict" : "squarespace_error", status: r.status, message: msg }, 502);
         }
       }
@@ -699,7 +699,8 @@ export class StockLib {
       for (const it of b.inv || []) {
         if (!it || !it.variantId) continue;
         const combo = !!LIB_K[String(it.sku || "").toUpperCase()]; if (combo) combos++;
-        items[it.variantId] = combo || it.isUnlimited ? { s: it.sku || "", d: it.descriptor || "", t: false, q: 0 } : { s: it.sku || "", d: it.descriptor || "", t: true, q: it.quantity || 0 };
+        const part = LIB_UNL.has(String(it.sku || "").toUpperCase()); // Trickler, FX-123, cover, kit parts: always counted
+        items[it.variantId] = combo || (it.isUnlimited && !part) ? { s: it.sku || "", d: it.descriptor || "", t: false, q: 0 } : { s: it.sku || "", d: it.descriptor || "", t: true, q: it.isUnlimited ? 0 : (it.quantity || 0) };
       }
       m.items = items; m.importAt = Date.now(); await this.st.put("m", m);
       return J({ ok: true, importAt: m.importAt, n: Object.keys(items).length, combos });
@@ -725,7 +726,7 @@ export class StockLib {
       for (const o of b.inc || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); for (const [v, n] of parts(o.variantId, o.quantity)) if (next[v] && next[v].t) next[v].q += n; }
       for (const o of b.dec || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); for (const [v, n] of parts(o.variantId, o.quantity)) if (next[v] && next[v].t) next[v].q -= n; }
       for (const o of b.set || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); if (comboOf(o.variantId)) return bad("STOCK_IS_COMBO", o.variantId); next[o.variantId].t = true; next[o.variantId].q = o.quantity; }
-      for (const v of b.unl || []) { if (!m.items[v]) return bad("NOT_FOUND", v); if (comboOf(v)) return bad("STOCK_IS_COMBO", v); next[v].t = false; next[v].q = 0; }
+      for (const v of b.unl || []) { if (!m.items[v]) return bad("NOT_FOUND", v); if (comboOf(v)) return bad("STOCK_IS_COMBO", v); if (LIB_UNL.has(String(m.items[v].s || "").toUpperCase())) return bad("PART_ALWAYS_COUNTED", v); next[v].t = false; next[v].q = 0; }
       // pre-packed kits the combos use (kits are kept by the station in KV "prepack"; the Worker applies them)
       const kits = {}; const kitOf = v => { const u = String((m.items[v] || {}).s || "").toUpperCase(); return comboOf(v) && /^MS-TRK-STD/.test(u) ? "MS-PK-STD" : comboOf(v) && /^MS-TRK-ULT/.test(u) ? "MS-PK-ULT" : ""; };
       for (const o of b.dec || []) { const k = kitOf(o.variantId); if (k) kits[k] = (kits[k] || 0) + o.quantity; }
@@ -778,6 +779,7 @@ async function libSq(env, path, init) {
     const hdr = (init.headers || {}); const key = hdr["idempotency-key"] || hdr["Idempotency-Key"] || "";
     const r = await libCall(env, "adjust", { key, inc: b.incrementOperations || [], dec: b.decrementOperations || [], set: b.setFiniteOperations || [], unl: b.setUnlimitedOperations || [] });
     if (r.status === 200) { if (!r.body.already) await libKitApply(env, r.body.kits, key || crypto.randomUUID(), String(hdr["x-order"] || ""), ""); return R(204, null); }
+    if (r.body.subtype === "PART_ALWAYS_COUNTED") return R(409, { subtype: "PART_ALWAYS_COUNTED", message: (r.body.sku || "This item") + " is a Trickler part the shop counts (Trickler, FX-123, cover, kit parts). It always stays counted; set its shelf count instead." });
     return R(r.status, { subtype: r.body.subtype || null, message: r.body.subtype === "STOCK_IS_COMBO" ? (r.body.sku || "This item") + " is a pick and pack listing: its stock comes from its parts (" + ((LIB_K[String(r.body.sku || "").toUpperCase()] || []).map(x => x[0]).join(", ") || "its parts") + "). Change the parts instead." : (r.body.error || "library error") });
   }
   if (method === "GET") {
@@ -912,6 +914,43 @@ async function libBundleFix(env) {
   await kvPut(env, "lib:bundlefix1", st.bundlefix1);
   return st.bundlefix1;
 }
+// one-time (Patrick, Dec 19: order #4260 showed the cover as "Stock not tracked"): the cover was a pre-order on
+// Squarespace (Unlimited) when the library started, so it came in not counted and every receive / sale of it was
+// dropped. Trickler parts (Trickler, FX-123, cover, kit parts) are always counted now. Each one that isn't gets counted
+// from what the history shows since the library started: received and counted in, minus sold (its own listing and its
+// share of Trickler listings), plus the cover half of any "Trickler + cover bundle" kits taken apart.
+async function libTrackFix(env, importAt) {
+  if (await kvGet(env, "lib:trackfix1", null)) return null;
+  const all = (await libCall(env, "get", {})).body.inventory || [];
+  const bySku = {}; for (const x of all) if (x.sku) bySku[String(x.sku).toUpperCase()] = x;
+  const vidSku = {}; for (const x of all) vidSku[x.variantId] = String(x.sku || "").toUpperCase();
+  const todo = [...LIB_UNL].map(s => bySku[s]).filter(x => x && x.isUnlimited);
+  const out = {};
+  if (todo.length) {
+    const log = (await kvGet(env, "invlog", [])).filter(e => e.kind === "store" && e.t >= importAt && e.vid).sort((a, b) => a.t - b.t);
+    const pp = await kvGet(env, "prepack", {}); const bundle = (pp.bundlefix1 && pp.bundlefix1.n) || 0;
+    const set = [];
+    for (const x of todo) {
+      const sku = String(x.sku).toUpperCase(); let q = 0, rin = 0, sold = 0;
+      for (const e of log) {
+        const es = String(e.sku || vidSku[e.vid] || "").toUpperCase();
+        const mult = e.vid === x.variantId ? 1 : ((LIB_K[es] || []).find(p => p[0] === sku) || [0, 0])[1];
+        if (!mult) continue;
+        const n = (+e.qty || 0) * mult;
+        if (e.op === "inc") { q += n; rin += n; } else if (e.op === "dec") { q -= n; sold += n; } else if (e.op === "set" && mult === 1) { q = +e.qty || 0; rin = q; sold = 0; }
+      }
+      const b = sku === "MS-TRK-COVER-BLK" ? bundle : 0; q += b;
+      set.push({ variantId: x.variantId, quantity: q }); out[sku] = { q, in: rin, sold, bundle: b };
+    }
+    const r = await libCall(env, "adjust", { key: "trackfix1", set });
+    if (r.status !== 200) throw new Error("library refused the track fix " + JSON.stringify(r.body));
+    const t = Date.now();
+    await invLogAdd(env, Object.entries(out).map(([sku, o]) => ({ t, key: "trackfix1", who: "Station", kind: "store", vid: bySku[sku].variantId, sku, op: "set", qty: o.q, after: o.q, before: null, reason: "track",
+      note: "Now always counted (was not counted since the library started). From history: " + o.in + " in" + (o.bundle ? " + " + o.bundle + " from bundles" : "") + ", " + o.sold + " sold = " + o.q + ". Count the shelf to confirm.", src: "lib" })));
+  }
+  const mark = { t: Date.now(), parts: out }; await kvPut(env, "lib:trackfix1", mark); libCache.at = 0;
+  return mark;
+}
 async function libCron(env) {
   if (!env.STOCKLIB || !env.SQUARESPACE_API_KEY || !env.PACK_KV) return { skip: "not configured" };
   if (await kvGet(env, "lib:off", null)) return { skip: "off" };
@@ -925,6 +964,7 @@ async function libCron(env) {
   if (!ls || ls.importAt !== st.importAt) { await kvPut(env, "lib:state", { importAt: st.importAt }); libCache.at = 0; }
   try { const kf = await libKitFix(env); if (kf) out.kitfix = kf; } catch (e) { out.kitfixErr = String(e.message || e); }
   try { const bf = await libBundleFix(env); if (bf) out.bundlefix = bf; } catch (e) { out.bundlefixErr = String(e.message || e); }
+  try { const tf = await libTrackFix(env, st.importAt); if (tf) out.trackfix = tf; } catch (e) { out.trackfixErr = String(e.message || e); }
   try { out.intake = await libIntake(env, st.importAt); } catch (e) { out.intakeErr = String(e.message || e); }
   try { out.mirror = await libMirror(env, real); } catch (e) { out.mirrorErr = String(e.message || e); }
   await kvPut(env, "lib:cron", { at: Date.now(), ...out });
@@ -948,7 +988,7 @@ async function libKitTaken(env, order) {
   return t >= st.importAt;
 }
 async function libApi(req, env, w, b) {
-  if (req.method === "GET") return json({ on: await libOn(env), bound: !!env.STOCKLIB, off: !!(await kvGet(env, "lib:off", null)), state: await kvGet(env, "lib:state", null), cron: await kvGet(env, "lib:cron", null) });
+  if (req.method === "GET") return json({ on: await libOn(env), bound: !!env.STOCKLIB, off: !!(await kvGet(env, "lib:off", null)), state: await kvGet(env, "lib:state", null), cron: await kvGet(env, "lib:cron", null), trackfix: await kvGet(env, "lib:trackfix1", null) });
   if ((ROLE_N[w.role] || 0) < 3) return json({ error: "role", message: "Only an Admin can switch the stock library." }, 403);
   if (b.action === "off") await kvPut(env, "lib:off", { t: Date.now(), who: w.name });
   else if (b.action === "on") { if (env.PACK_KV) await env.PACK_KV.delete("lib:off"); }
