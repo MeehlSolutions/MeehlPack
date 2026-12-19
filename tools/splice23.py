@@ -14,13 +14,11 @@ hook = '    if (p === "/api/x/inv/shipfix") return await shipfix23(req, env, url
 if hook + anchor not in s:
     assert s.count(anchor) == 1, "route anchor missing"; s = s.replace(anchor, hook + anchor)
 buy_anchor = "      const su = await useSupplies(env, Array.isArray(b.boxes)"
-buy_hook = ('      let stock23 = null; try { const who23 = (whoOf(req) || {}).name || ""; stock23 = await shipStock23(env, s, { apply: true, who: who23 }); '
-            'for (const m of merged) if (m.ok) { try { await shipStock23(env, await ssSend(env, "GET", "/shipments/" + m.sid), { apply: true, who: who23 }); } catch (e) {} } } '
-            'catch (e) { console.log("stock23", e && e.message); }\n')
+buy_hook = '      const stock23 = await shipBuy23(env, s, merged, (whoOf(req) || {}).name || "").catch(e => ({ stock: [], stock_error: String(e.message || e) }));\n'
 if buy_hook not in s:
     assert s.count(buy_anchor) == 1, "buy anchor missing"; s = s.replace(buy_anchor, buy_hook + buy_anchor)
 ret_old = "return json({ ok: true, label_id: lab.label_id, tracking: lab.tracking_number, cost, service: lab.service_code, carrier: lab.carrier_code, merged,"
-ret_new = "return json({ ok: true, stock: stock23 && stock23.lines ? stock23.lines.filter(l => l.take > 0).map(l => ({ sku: l.sku, qty: l.take })) : [], label_id: lab.label_id, tracking: lab.tracking_number, cost, service: lab.service_code, carrier: lab.carrier_code, merged,"
+ret_new = "return json({ ok: true, stock: stock23.stock, stock_error: stock23.stock_error, label_id: lab.label_id, tracking: lab.tracking_number, cost, service: lab.service_code, carrier: lab.carrier_code, merged,"
 if ret_new not in s:
     assert s.count(ret_old) == 1, "buy return missing"; s = s.replace(ret_old, ret_new)
 cron_old = "ctx.waitUntil(backorderSweep(env, false)"

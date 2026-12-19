@@ -19,7 +19,7 @@ async function invMap23(env) {
   let cursor = "";
   for (let page = 0; page < 40; page++) {
     const r = await sq(env, cursor ? "?cursor=" + encodeURIComponent(cursor) : "");
-    if (!r.ok) break;
+    if (!r.ok) throw new Error("Couldn't read store items from Squarespace (" + r.status + "). Try again.");
     for (const it of (r.body && r.body.inventory) || []) if (it.sku) m[n23(it.sku)] = it.variantId;
     const p = r.body && r.body.pagination; if (!p || !p.hasNextPage || !p.nextPageCursor) break; cursor = p.nextPageCursor;
   }
@@ -57,22 +57,31 @@ async function shipStock23(env, s, opts = {}) {
   if (prev) { res.done = true; res.lines = prev.lines || []; res.at = prev.t; return res; }
   const at = opts.at || Date.now(), created = Date.parse(s.created_at || "") || 0;
   const map = await invMap23(env);
-  const items = (s.items || []).filter(i => i && i.sku && (+i.quantity || 0) > 0 && !(i.bundle_sku && n23(i.bundle_sku) !== n23(i.sku)));
+  // a part of a bundle is skipped only when its bundle item is on the same shipment (ShipStation's split parts ship alone)
+  const all = (s.items || []).filter(i => i && i.sku && (+i.quantity || 0) > 0), skus = new Set(all.map(i => n23(i.sku)));
+  const items = all.filter(i => !(i.bundle_sku && n23(i.bundle_sku) !== n23(i.sku) && skus.has(n23(i.bundle_sku))));
   const isSq = s.store_id === SQ_STORE23(env);
   const log = await kvGet(env, "invlog", []);
-  const reshipDone = !isSq && log.some(e => e.key === "reship-" + s.shipment_number);
-  const pre = isSq || reshipDone ? {} : await preDone23(env, s);
+  // stock the station already took out for this order: Sell records by SKU, reship log entries by variant
+  const pre = isSq ? {} : await preDone23(env, s), reship = {};
+  if (!isSq) for (const e of log) if (e.key === "reship-" + s.shipment_number && e.op === "dec" && e.vid) reship[e.vid] = (reship[e.vid] || 0) + (+e.qty || 0);
   const want = [];
   for (const i of items) {
     const vid = map[n23(i.sku)]; const qty = +i.quantity || 0;
     if (!vid) { res.lines.push({ sku: i.sku, name: i.name || "", qty, take: 0, why: "Not a store item" }); continue; }
+    // a count after the label already saw the box gone; otherwise the last count between the order and the label decides
+    const after = log.some(e => e.vid === vid && e.op === "set" && e.t >= at);
     const sets = log.filter(e => e.vid === vid && e.op === "set" && e.t > created && e.t < at);
     const last = sets[sets.length - 1];
     let owe = 0, why = "";
-    if (last) { owe = gross23(last) ? qty : 0; why = owe ? "Shelf count on " + dayKey(new Date(last.t)) + " included this order" : "Counted since the order came in"; }
+    if (after) why = "Counted after it shipped";
+    else if (last) { owe = gross23(last) ? qty : 0; why = owe ? "Shelf count on " + dayKey(new Date(last.t)) + " included this order" : "Counted since the order came in"; }
     else if (isSq) why = "Taken out by Squarespace at checkout";
-    else if (reshipDone) why = "Taken out when the reship was made";
-    else { const d = Math.min(qty, pre[n23(i.sku)] || 0); if (d) pre[n23(i.sku)] -= d; owe = qty - d; why = owe ? "Not taken out when the order was made" : "Taken out when the order was made"; }
+    else {
+      const d1 = Math.min(qty, reship[vid] || 0); if (d1) reship[vid] -= d1;
+      const d2 = Math.min(qty - d1, pre[n23(i.sku)] || 0); if (d2) pre[n23(i.sku)] -= d2;
+      owe = qty - d1 - d2; why = owe ? "Not taken out when the order was made" : d1 ? "Taken out when the reship was made" : "Taken out when the order was made";
+    }
     res.lines.push({ sku: i.sku, name: i.name || "", vid, qty, take: owe, why });
     if (owe) want.push({ vid, qty: owe });
   }
@@ -81,7 +90,7 @@ async function shipStock23(env, s, opts = {}) {
     const by = new Map();
     for (const l of res.lines) {
       if (!l.take) continue; const s2 = st[l.vid];
-      if (!s2) { l.take = 0; l.why = "Couldn't read store stock"; continue; }
+      if (!s2) { res.error = "Couldn't read store stock for " + l.sku + ". Nothing was changed; try again."; return res; }
       if (s2.unlimited) { l.take = 0; l.why = "Unlimited in the store (not counted)"; continue; }
       const left = s2.qty - (by.get(l.vid) || 0); const t = Math.max(0, Math.min(l.take, left));
       if (t < l.take) l.why += t ? " (only " + t + " left in the store)" : " (store already at 0)";
@@ -98,6 +107,24 @@ async function shipStock23(env, s, opts = {}) {
   }
   if (opts.apply) { await kvPut(env, "shipdec:" + sid, { t: Date.now(), number: res.number, lines: res.lines }); res.done = !!res.applied; }
   return res;
+}
+// orders merged into another order's box have no label of their own: keep them for the cron if their stock step failed
+async function retryAdd23(env, sids) {
+  if (!env.PACK_KV || !sids.length) return;
+  const cur = await kvGet(env, "shipdec:retry", []); for (const x of sids) if (!cur.includes(x)) cur.push(x); await kvPut(env, "shipdec:retry", cur.slice(-200));
+}
+async function shipBuy23(env, s, merged, who) {
+  // called after a label is bought: this shipment plus any merged into its box
+  let main = null;
+  try { main = await shipStock23(env, s, { apply: true, who }); } catch (e) { main = { error: String(e.message || e), lines: [] }; }
+  const retry = [];
+  if (main.error) retry.push(s.shipment_id);
+  for (const m of merged || []) if (m.ok) {
+    try { const r = await shipStock23(env, await ssSend(env, "GET", "/shipments/" + m.sid), { apply: true, who }); if (r.error) retry.push(m.sid); }
+    catch (e) { retry.push(m.sid); }
+  }
+  await retryAdd23(env, retry).catch(() => {});
+  return { stock: main.applied ? main.lines.filter(l => l.take > 0).map(l => ({ sku: l.sku, qty: l.take })) : [], stock_error: main.error || null };
 }
 // labels bought on one Pacific day, newest first, not voided
 async function dayLabels23(env, day) {
@@ -141,6 +168,14 @@ async function shipCron23(env) {
   const st = await kvGet(env, "shipdec:cron", { at: 0, idle: false });
   if (st.idle && Date.now() - st.at < 20 * 60e3) return { skip: true };
   let left = 8, applied = 0;
+  const retry = await kvGet(env, "shipdec:retry", []), keep = [];
+  for (const sid of retry) {
+    if (left <= 0) { keep.push(sid); continue; }
+    left--;
+    try { const r = await shipStock23(env, await ssSend(env, "GET", "/shipments/" + sid), { apply: true, who: "Station (auto)" }); if (r.error) keep.push(sid); else if (r.applied) applied++; }
+    catch (e) { keep.push(sid); }
+  }
+  if (retry.length) await kvPut(env, "shipdec:retry", keep);
   for (const day of [dayKey(new Date(Date.now() - 864e5)), dayKey()]) {
     if (left <= 0) break;
     const r = await shipScan23(env, day, { apply: true, from: 0, limit: left, who: "Station (auto)" });

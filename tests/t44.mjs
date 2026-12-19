@@ -57,6 +57,20 @@ delete ships["se-3"].x; kv.delete("shipdec:se-3");
 const lg=JSON.parse(kv.get("invlog")); lg.push({t:T0+600e3, key:"cnt-c0", kind:"store", vid:BOT, op:"set", qty:3, src:"count"}); kv.set("invlog", JSON.stringify(lg.filter(e=>!(e.key==="ship-se-3"))));
 [st,r]=await W("/api/x/inv/shipfix?day=2026-12-18");
 const r3=(r.rows||[]).find(x=>x.number==="4301"); ok(r3 && r3.lines[0].take===0 && /Counted since/.test(r3.lines[0].why), "counted after the order: nothing owed");
+// 3b. a count after the label already saw the box gone; a bundle part shipped alone is still checked; a failed stock read records nothing
+kv.delete("shipdec:se-1"); ships["se-1"].shipment_status="label_purchased";
+labels.push({label_id:"se-L1",shipment_id:"se-1",created_at:new Date(T0+3600e3).toISOString(),status:"completed"});
+const lg2=JSON.parse(kv.get("invlog")).filter(e=>e.key!=="ship-se-1"); lg2.push({t:T0+7200e3, key:"cnt2-c0", kind:"store", vid:CUP, op:"set", qty:3, src:"count"}); kv.set("invlog", JSON.stringify(lg2));
+[st,r]=await W("/api/x/inv/shipfix?day=2026-12-18");
+const r1=(r.rows||[]).find(x=>x.number==="M1218100000"); ok(r1 && r1.lines[0].take===0 && /after it shipped/.test(r1.lines[0].why), "a count after the label means nothing is owed");
+ships["se-5"]={shipment_id:"se-5",shipment_number:"M1218120000",store_id:"se-3992296",created_at:new Date(T0).toISOString(),ship_to:{name:"Part"},items:[{sku:"26714",bundle_sku:"MS-SOME-BUNDLE",name:"Berger",quantity:1}]};
+labels.push({label_id:"se-L5",shipment_id:"se-5",created_at:new Date(T0+9000e3).toISOString(),status:"completed"});
+[st,r]=await W("/api/x/inv/shipfix?day=2026-12-18");
+const r5=(r.rows||[]).find(x=>x.number==="M1218120000"); ok(r5 && r5.lines.length===1 && r5.lines[0].take===1, "a bundle part shipped on its own is checked");
+const keepStock=stock[BER]; delete stock[BER];
+[st,r]=await W("/api/x/inv/shipfix",{day:"2026-12-18"});
+const r5b=(r.rows||[]).find(x=>x.number==="M1218120000"); ok(r5b && r5b.error && !kv.has("shipdec:se-5"), "a failed stock read changes and records nothing");
+stock[BER]=keepStock;
 // 4. the cron picks up labels bought outside the station (yesterday and today), a few per run
 for(const k of [...kv.keys()]) if(k.startsWith("shipdec:")) kv.delete(k);
 const before4=stock[BOT].q; Date.now=(n=>()=>T0+20*3600e3)(Date.now);
