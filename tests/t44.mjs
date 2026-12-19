@@ -57,5 +57,10 @@ delete ships["se-3"].x; kv.delete("shipdec:se-3");
 const lg=JSON.parse(kv.get("invlog")); lg.push({t:T0+600e3, key:"cnt-c0", kind:"store", vid:BOT, op:"set", qty:3, src:"count"}); kv.set("invlog", JSON.stringify(lg.filter(e=>!(e.key==="ship-se-3"))));
 [st,r]=await W("/api/x/inv/shipfix?day=2026-12-18");
 const r3=(r.rows||[]).find(x=>x.number==="4301"); ok(r3 && r3.lines[0].take===0 && /Counted since/.test(r3.lines[0].why), "counted after the order: nothing owed");
+// 4. the cron picks up labels bought outside the station (yesterday and today), a few per run
+for(const k of [...kv.keys()]) if(k.startsWith("shipdec:")) kv.delete(k);
+const before4=stock[BOT].q; Date.now=(n=>()=>T0+20*3600e3)(Date.now);
+await worker.scheduled({}, env, {waitUntil(p){ return p; }}); await new Promise(r=>setTimeout(r,300));
+ok(kv.has("shipdec:se-2") && kv.has("shipdec:se-3") && kv.has("shipdec:se-4"), "cron checked every label from that day");
 // 4. packers can look but not apply
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

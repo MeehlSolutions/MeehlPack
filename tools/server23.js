@@ -123,7 +123,7 @@ async function shipScan23(env, day, opts) {
     try { const s = await ssSend(env, "GET", "/shipments/" + l.shipment_id); rows.push(await shipStock23(env, s, { apply: opts.apply, at: Date.parse(l.created_at) || Date.now(), who: opts.who })); }
     catch (e) { rows.push({ sid: l.shipment_id, error: String(e.message || e) }); }
   }
-  return { day, total: list.length, next: i < list.length ? i : null, rows };
+  return { day, total: list.length, next: i < list.length ? i : null, rows, fetched };
 }
 async function shipfix23(req, env, url, w, b) {
   if (!w) return json({ error: "bad_pin" }, 401);
@@ -134,14 +134,19 @@ async function shipfix23(req, env, url, w, b) {
   }
   return json(await shipScan23(env, day, { apply: false, from: url.searchParams.get("from") }));
 }
-// cron: every 20 minutes, labels bought today outside the station (ShipStation itself) get the same treatment
+// cron: labels bought yesterday and today outside the station (ShipStation itself) get the same treatment.
+// A few new shipments per run (Worker subrequest limits); when nothing is new it rests for 20 minutes.
 async function shipCron23(env) {
   if (!env.PACK_KV || !env.SQUARESPACE_API_KEY || !env.SHIPSTATION_API_KEY) return { skip: true };
-  const st = await kvGet(env, "shipdec:cron", { at: 0 });
-  if (Date.now() - st.at < 20 * 60e3) return { skip: true };
-  await kvPut(env, "shipdec:cron", { at: Date.now() });
-  let from = 0, n = 0;
-  for (let k = 0; k < 4 && from != null; k++) { const r = await shipScan23(env, dayKey(), { apply: true, from, who: "Station (auto)" }); n += r.rows.filter(x => x.applied).length; from = r.next; }
-  return { applied: n };
+  const st = await kvGet(env, "shipdec:cron", { at: 0, idle: false });
+  if (st.idle && Date.now() - st.at < 20 * 60e3) return { skip: true };
+  let left = 8, applied = 0;
+  for (const day of [dayKey(new Date(Date.now() - 864e5)), dayKey()]) {
+    if (left <= 0) break;
+    const r = await shipScan23(env, day, { apply: true, from: 0, limit: left, who: "Station (auto)" });
+    left -= r.fetched; applied += r.rows.filter(x => x.applied).length;
+  }
+  await kvPut(env, "shipdec:cron", { at: Date.now(), idle: left === 8 });
+  return { applied, checked: 8 - left };
 }
 // ===== Phase 23 end =====
