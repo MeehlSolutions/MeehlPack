@@ -7,7 +7,9 @@ const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",PACK_
 let fails=0; const ok=(c,m)=>{ if(!c) fails++; console.log((c?"PASS ":"FAIL ")+m); };
 const TRK="fcf42a62-c896-4e03-a0d3-6cccc95c9756", STD="0de173b4-8219-4b45-abe5-bad277c02e1a", UFX="9474b0af-34aa-435f-ab2b-68e886e61b2a", FX="c4198c10-1162-48af-a9d7-4a47ca1651a1", CVR="71c40c99-6788-44b2-9fe0-86a0aaa456dc";
 const BER="d14cbd73-e249-497f-933c-6bdd5c5eee99", BOT="5d73a63d-442c-4104-8287-2fd978c15c20";
-const sqs={[TRK]:{sku:"MS-TRK",q:37,u:false},[STD]:{sku:"MS-TRK-STD",q:23,u:false},[UFX]:{sku:"MS-TRK-ULT-FX123",q:0,u:true},[FX]:{sku:"AND-FX123",q:5,u:false},[CVR]:{sku:"MS-TRK-COVER-BLK",q:0,u:true},[BER]:{sku:"26714",q:10,u:false},[BOT]:{sku:"SQ0781617",q:0,u:false}};
+const HK="76751a7b-83e3-4f2e-9f22-38c2e9bfb4f2", HT="da005a51-e896-47b3-affa-9f0ba1ad59f6", HB="3a1b9cf5-3d50-40ad-83e0-c032948c05e0", BR="3f007289-24b5-47cd-b13f-eb0175fdce18", BR2="4ff2d6b9-ef00-41f9-aae1-6acc3f753d4a";
+const sqs={[TRK]:{sku:"MS-TRK",q:37,u:false},[STD]:{sku:"MS-TRK-STD",q:23,u:false},[UFX]:{sku:"MS-TRK-ULT-FX123",q:0,u:true},[FX]:{sku:"AND-FX123",q:5,u:false},[CVR]:{sku:"MS-TRK-COVER-BLK",q:0,u:true},[BER]:{sku:"26714",q:10,u:false},[BOT]:{sku:"SQ0781617",q:0,u:false},
+  [HK]:{sku:"MS-CATCH-HEND-KIT",q:50,u:false},[HT]:{sku:"MS-CATCH-HEND",q:25,u:false},[HB]:{sku:"MS-BRKT-HEND-BIN",q:0,u:true},[BR]:{sku:"MS-BRIDGE-ACCE-BRASS-RAW",q:5,u:false},[BR2]:{sku:"MS-BRIDGE-ACCE-BRASS-RAW-2PK",q:0,u:true}};
 const sqAdj=[]; let orders=[]; const ships={};
 const T0=Date.parse("2026-12-19T10:00:00Z"); let now=T0; Date.now=()=>now;
 globalThis.fetch=async(u,init={})=>{ u=String(u); const J=(o,s=200)=>new Response(JSON.stringify(o),{status:s});
@@ -98,6 +100,22 @@ orders[0].fulfillmentStatus="CANCELED"; now+=3*60e3; await cron();
 ok(JSON.parse(kv.get("prepack")).counts["MS-PK-STD"]===21, "canceled kit order puts its 2 kits back");
 [st,r]=await W("/api/prepack",{action:"use",order:"4100",uses:{"MS-PK-STD":1}});
 ok(!r.already && JSON.parse(kv.get("prepack")).counts["MS-PK-STD"]===20, "an order from before the library still uses its kit at the label");
+// 7c. pick and pack listings: Henderson tray with bracket and bridge 2-packs come from their parts and show the real count
+g=await get([HK,HT,BR,BR2]);
+ok(g[HK].qty===25 && !g[HK].unlimited && sqs[HK].q===25 && !sqs[HK].u, "Henderson with bracket = the 25 trays on hand (own 50 dropped); site shows 25");
+ok(g[BR2].qty===2 && !sqs[BR2].u && sqs[BR2].q===2, "bridge 2-pack = 5 singles / 2 = 2, and the site shows 2 (was Unlimited)");
+orders=[{id:"o9",orderNumber:"4280",createdOn:new Date(now).toISOString(),fulfillmentStatus:"PENDING",lineItems:[{variantId:HK,sku:"MS-CATCH-HEND-KIT",quantity:1},{variantId:BR2,sku:"MS-BRIDGE-ACCE-BRASS-RAW-2PK",quantity:1}]}];
+now+=3*60e3; await cron(); g=await get([HK,HT,BR,BR2]);
+ok(g[HT].qty===24 && g[HK].qty===24 && g[BR].qty===3 && g[BR2].qty===1, "order: 1 tray (bracket not counted) and 2 single bridges out; listings follow (tray "+g[HT].qty+", bridges "+g[BR].qty+")");
+ok(sqs[HT].q===24 && sqs[HK].q===24 && sqs[BR2].q===1 && sqs[HB].u, "site: tray 24, tray+bracket 24, 2-pack 1, bracket still Unlimited (not counted)");
+[st,r]=await W("/api/stock/adjust",{key:"set-hk-0001",set:[{variantId:HK,quantity:9}]});
+ok(st===502 && /pick and pack/.test(r.message||"") && /MS-CATCH-HEND/.test(r.message||""), "setting the tray+bracket listing is refused and names its parts");
+// 7d. no Trickler + cover bundle: the pre-packed kit goes away and counted bundles go back as Tricklers (covers if counted)
+g=await get([TRK]); const trk0=g[TRK].qty; kv.delete("lib:bundlefix1");
+const pp0=JSON.parse(kv.get("prepack")); pp0.counts["MS-PK-TRK-CVR"]=2; pp0.defs=[{sku:"MS-PK-STD",name:"Std",parts:[]},{sku:"MS-PK-TRK-CVR",name:"Trickler + dust cover bundle",parts:[]}]; delete pp0.bundlefix1; kv.set("prepack",JSON.stringify(pp0));
+now+=3*60e3; await cron(); g=await get([TRK]); let pp1=JSON.parse(kv.get("prepack"));
+ok(g[TRK].qty===trk0+2 && !("MS-PK-TRK-CVR" in pp1.counts) && pp1.defs.length===1 && pp1.defs[0].sku==="MS-PK-STD", "bundle removed: 2 bundles back as Tricklers ("+trk0+" -> "+g[TRK].qty+"), kit list keeps Standard only");
+kv.delete("lib:bundlefix1"); now+=3*60e3; await cron(); g=await get([TRK]); ok(g[TRK].qty===trk0+2, "bundle put-back never runs twice");
 // 8. kill switch: Admin only; off puts reads back on Squarespace
 [st,r]=await W("/api/x/lib"); ok(st===200 && r.on===true, "status shows the library on");
 kv.set("lib:off", JSON.stringify({t:1})); await new Promise(r=>setTimeout(r,10)); now+=60e3;
