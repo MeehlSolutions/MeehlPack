@@ -209,6 +209,21 @@ async function libMirror(env, real) {
   }
   return { pushed, errs };
 }
+// one-time (Patrick, Dec 19): the kit boxes counted on the Standard/Ultimate Trickler listings (22 / 8 in Squarespace
+// right before the library started) go back as pre-packed kits, since those listings are now made from parts
+async function libKitFix(env) {
+  if (await kvGet(env, "lib:kitfix1", null)) return null;
+  const st = await kvGet(env, "prepack", { defs: null, counts: {}, log: [], used: {} });
+  st.counts = st.counts || {}; st.log = st.log || []; const t = Date.now(), add = { "MS-PK-STD": 22, "MS-PK-ULT": 8 }, entries = [];
+  for (const [k, n] of Object.entries(add)) {
+    const before = st.counts[k] || 0; st.counts[k] = before + n;
+    st.log.push({ t, sku: k, d: n, what: "Kit boxes moved from the Trickler kit listing", who: "Station" });
+    entries.push({ t, key: "kitfix1-" + k, who: "Station", kind: "pp", id: k, op: "inc", qty: n, before, after: before + n, reason: "found", note: "Kit boxes counted on the Trickler kit listing before the stock library", src: "lib" });
+  }
+  await kvPut(env, "prepack", st); await invLogAdd(env, entries);
+  await kvPut(env, "lib:kitfix1", { t, add });
+  return add;
+}
 async function libCron(env) {
   if (!env.STOCKLIB || !env.SQUARESPACE_API_KEY || !env.PACK_KV) return { skip: "not configured" };
   if (await kvGet(env, "lib:off", null)) return { skip: "off" };
@@ -220,6 +235,7 @@ async function libCron(env) {
   } else await libCall(env, "meta", { inv: real.map(x => ({ variantId: x.variantId, sku: x.sku, descriptor: x.descriptor })) });
   const ls = await kvGet(env, "lib:state", null);
   if (!ls || ls.importAt !== st.importAt) { await kvPut(env, "lib:state", { importAt: st.importAt }); libCache.at = 0; }
+  try { const kf = await libKitFix(env); if (kf) out.kitfix = kf; } catch (e) { out.kitfixErr = String(e.message || e); }
   try { out.intake = await libIntake(env, st.importAt); } catch (e) { out.intakeErr = String(e.message || e); }
   try { out.mirror = await libMirror(env, real); } catch (e) { out.mirrorErr = String(e.message || e); }
   await kvPut(env, "lib:cron", { at: Date.now(), ...out });

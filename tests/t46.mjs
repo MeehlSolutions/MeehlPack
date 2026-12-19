@@ -81,6 +81,8 @@ g=await get([TRK]); ok(g[TRK].qty===12 && kv.has("libordn:4260"), "shipping took
 orders=[{id:"o7",orderNumber:"4260",createdOn:new Date(now-60e3).toISOString(),fulfillmentStatus:"PENDING",lineItems:[{variantId:TRK,sku:"MS-TRK",quantity:1}]}];
 now+=3*60e3; await cron(); g=await get([TRK]); ok(g[TRK].qty===12, "intake skips the order shipping already took out");
 globalThis.fetch=of;
+const pp=JSON.parse(kv.get("prepack")||"{}"); ok(pp.counts && pp.counts["MS-PK-STD"]===22 && pp.counts["MS-PK-ULT"]===8 && kv.has("lib:kitfix1"), "kit boxes put back as pre-packed kits once (22 / 8)");
+await cron(); ok(JSON.parse(kv.get("prepack")).counts["MS-PK-STD"]===22, "kit boxes not added twice");
 // 8. kill switch: Admin only; off puts reads back on Squarespace
 [st,r]=await W("/api/x/lib"); ok(st===200 && r.on===true, "status shows the library on");
 kv.set("lib:off", JSON.stringify({t:1})); await new Promise(r=>setTimeout(r,10)); now+=60e3;
