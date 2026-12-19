@@ -48,6 +48,11 @@ s = rep(s, "  try { out.mirror = await libMirror(env, real); } catch (e) { out.m
 # the batch's "pre-packed kit used" call: the label already took the kit
 s = rep(s, "      if (await libKitTaken(env, order)) {",
         "      if (await onhand27(env)) return json({ ok: true, counts: st.counts, already: true, onhand: true });\n      if (await libKitTaken(env, order)) {", what="prepack use")
+# waiting to ship (Inventory's Waiting / Available, Receive): a part ShipStation split out of a listing on the same
+# shipment is counted once, through its listing
+s = rep(s, "        for (const i of s.items || []) { if (!i.sku || i.unit_price < 0) continue; qty[i.sku] = (qty[i.sku] || 0) + (i.quantity || 1); }",
+        "        const its27 = (s.items || []).filter(i => i && i.sku && !(i.unit_price < 0)), bs27 = new Set(its27.map(i => n23(i.sku)));\n"
+        "        for (const i of its27) { if (i.bundle_sku && n23(i.bundle_sku) !== n23(i.sku) && bs27.has(n23(i.bundle_sku))) continue; qty[i.sku] = (qty[i.sku] || 0) + (i.quantity || 1); }", what="pending split parts")
 # Update Squarespace button
 s = rep(s, "    if (p === \"/api/x/inv/price\") return await priceApi(req, env, b);",
         "    if (p === \"/api/x/inv/push\") return await push27Api(req, env, w);\n    if (p === \"/api/x/inv/price\") return await priceApi(req, env, b);", what="push route")
@@ -62,8 +67,10 @@ while s.count(sal) > 1:
 # station page: queue and board say Short; the pick list tag knows how many the line needs
 i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)
 h = json.loads(s[i:j].rstrip().rstrip(";"))
-h = rep(h, 'if(os==="ready") tags.append(el("span","tag ok","In stock"));',
-        'if(os==="short") tags.append(el("span","tag bad","Short")); else if(os==="ready") tags.append(el("span","tag ok","In stock"));', n=2, what="queue tags")
+# two queue renderers; one sits in the page's base script (already patched on a built worker), one is rebuilt from src
+qt_old, qt_new = 'if(os==="ready") tags.append(el("span","tag ok","In stock"));', 'if(os==="short") tags.append(el("span","tag bad","Short")); else if(os==="ready") tags.append(el("span","tag ok","In stock"));'
+h = h.replace(qt_new, "\x00QT\x00"); assert h.count(qt_old) + h.count("\x00QT\x00") == 2, "anchor missing: queue tags"
+h = h.replace(qt_old, qt_new).replace("\x00QT\x00", qt_new)
 h = rep(h, 'td.append(os==="ready"?el("span","tag ok","In stock"):',
         'td.append(os==="short"?el("span","tag bad","Short"):os==="ready"?el("span","tag ok","In stock"):', what="board stock column")
 h = rep(h, "stock:  {t:\"Stock\",        w:110, sort:x=>({ready:0,untracked:1,back:2}[orderStock(x)]??3)},",

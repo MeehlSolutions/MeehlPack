@@ -55,7 +55,7 @@ if sw_new not in s:
     assert s.count(sw_old) == 1, "sweep anchor missing"; s = s.replace(sw_old, sw_new)
 use_old = '      const order = clip(b.order, 20); if (!order) return json({ error: "bad_body" }, 400);\n'
 use_new = use_old + '      if (await libKitTaken(env, order)) { st.used[order] = st.used[order] || Date.now(); await kvPut(env, "prepack", st); return json({ ok: true, counts: st.counts, already: true, lib: true }); }\n'
-if use_new not in s:
+if "await libKitTaken(env, order)" not in s:  # phase 27 puts a line in between later
     assert s.count(use_old) == 1, "prepack use anchor missing"; s = s.replace(use_old, use_new)
 msg_old = 'const msg = r.status === 409 ? "Squarespace refused the change'
 msg_new = 'const msg = r.body && /^(PART_ALWAYS_COUNTED|STOCK_IS_COMBO)$/.test(r.body.subtype || "") ? r.body.message : r.status === 409 ? "Squarespace refused the change'
