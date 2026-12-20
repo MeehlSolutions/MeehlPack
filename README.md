@@ -22,6 +22,7 @@ The worker needs these secrets, which are set in Cloudflare and never in this re
 - `SHIPSTATION_API_KEY`
 - `SQUARESPACE_API_KEY`
 - optional: `QZ_CERT` and `QZ_PRIVATE_KEY`
+- optional: `SHIPSTATION_V1_KEY` and `SHIPSTATION_V1_SECRET` (ShipStation v1 API key and secret). With them, Refresh and F9 also ask ShipStation to pull new orders from the stores (at most once a minute).
 
 Binding: `PACK_KV`. Cron: `*/2 * * * *`, which runs the Botnia backorder sweep.
 
