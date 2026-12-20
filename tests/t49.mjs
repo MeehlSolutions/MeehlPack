@@ -201,6 +201,10 @@ ok(sg && sg.rp===15 && sg.days===12 && sg.upTo===45, "suggestion: 1 a day, 10 da
 await pg.evaluate(()=>{ IV.sec="stock"; renderBoard(); }); await pg.waitForTimeout(300);
 ok(await pg.locator('.iv-filt select option[value="noloc"]').count()===1 && await pg.locator('.iv-filt button:has-text("Shelf labels for")').count()===1, "No shelf location filter and shelf labels button");
 await pg.screenshot({path:D+"phase30.png"});
+// pre-built kits: a kit order waiting to ship comes off the kit's Available; below 0 is Backordered
+const kr=await pg.evaluate(()=>{ const save=IV.data.pending, c=IV.data.prepack.counts; const k=ivRows().find(r=>r.kind==="pp"); if(!k) return null; const old=c[k.id]; c[k.id]=1;
+  IV.data.pending=Object.assign({}, save, {[k.id.replace("PK","KIT")]:3}); const r=ivRows().find(x=>x.key===k.key); const cell=ivRow(r).textContent; const bo=(IV.fst="backordered", ivExtraOk(r)); IV.fst="any"; IV.data.pending=save; c[k.id]=old; return {pend:r.pend, avail:r.avail, cell, bo}; });
+ok(kr && kr.pend===3 && kr.avail===-2 && kr.bo && /backorder/i.test(kr.cell), "a kit with 1 on the shelf and 3 waiting shows 2 backordered ("+JSON.stringify(kr)+")");
 // receive page reads on-hand too
 await pg.goto("http://t.local/receive"); await pg.waitForTimeout(1500);
 ok(await pg.evaluate(()=>typeof onhand!=="undefined" && onhand===true), "Receive page knows counts are on hand");
