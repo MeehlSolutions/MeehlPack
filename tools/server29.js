@@ -89,7 +89,18 @@ invLogAdd = async function (env, entries) {
 };
 
 // ----- auto sync: ticked items go to Squarespace every 20 minutes (cron runs every 2) -----
+// Patrick, Dec 20: "FX123 boxes are the boxes they come in so we don't need to worry about them" when ordering boxes.
+// The scale ships in its maker's carton, so it isn't a supply to count or reorder. One time: take it off the list.
+// (The FX-123 box preset stays for rates: size and weight.)
+const OWNBOX30 = /^fx-?123 box$/i;
+async function supOwnBox30(env) {
+  if (!env.PACK_KV || (await kvGet(env, "sup:ownbox1", null))) return null;
+  const st = await kvGet(env, "supplies", null); let n = 0;
+  if (st && Array.isArray(st.items)) { const keep = st.items.filter(it => !(OWNBOX30.test(String(it.box || "")) || OWNBOX30.test(String(it.name || "")))); n = st.items.length - keep.length; if (n) { st.items = keep; await kvPut(env, "supplies", st); } }
+  await kvPut(env, "sup:ownbox1", { t: Date.now(), n }); return n;
+}
 async function autoPush29(env) {
+  try { await supOwnBox30(env); } catch (e) { console.log("supOwnBox30", e && e.message); }
   if (!env.PACK_KV || !env.SQUARESPACE_API_KEY || !(await onhand27(env))) return { skip: true };
   const last = await kvGet(env, "push29", null); if (last && Date.now() - last.at < 20 * 60e3) return { skip: true };
   const ov = await sqOv28(env); const vids = Object.keys(ov).filter(v => ov[v] === true);
