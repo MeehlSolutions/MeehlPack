@@ -1,30 +1,33 @@
-# Phase 28: "Squarespace tracks stock" box per item, order-in parts, Inventory filters (Patrick, Dec 20).
+# Phase 28: per-order signature + insurance on the Pack screen, and Split order (ShipStation shipment split).
 # Idempotent: replaces its own blocks each build. Run after splice27.
 import json, sys
 p = sys.argv[1]; s = open(p).read()
 srv = open("tools/server28.js").read().strip()
-a, b = "// ===== Phase 28: Squarespace tracking per item =====", "// ===== Phase 28 end ====="
+a, b = "// ===== Phase 28: per-order signature", "// ===== Phase 28 end ====="
 if a in s:
-    i = s.index(a); j = s.index(b, i) + len(b); s = s[:i] + srv + s[j:]
+    i = s.index(a); j = s.index(b) + len(b); s = s[:i] + srv + s[j:]
 else:
     k = s.index("export default APP;"); s = s[:k] + srv + "\n" + s[k:]
 
 def rep(src, old, new, n=1, what=""):
     if new in src: return src
-    assert src.count(old) == n, "anchor missing: " + (what or old[:60]) + " (found " + str(src.count(old)) + ")"
+    assert src.count(old) == n, "anchor missing: " + (what or old[:60])
     return src.replace(old, new)
 
-# (leaves splice27's own line as it is, so splice27 stays idempotent on a built worker)
-s = rep(s, "last, reasons: INV_REASONS, t: Date.now() });", "last, reasons: INV_REASONS, sqtrack: await sqMap28(env, inventory), t: Date.now() });", what="inv all")
-s = rep(s, '    if (p === "/api/x/inv/push") return await push27Api(req, env, w);',
-        '    if (p === "/api/x/inv/sqtrack") return await sqtrack28(req, env, w, b);\n    if (p === "/api/x/inv/orderin") return await orderin28(req, env, w, b);\n    if (p === "/api/x/inv/push") return await push27Api(req, env, w);', what="routes")
-s = rep(s, '  "/api/x/inv/push": "Updated Squarespace stock",',
-        '  "/api/x/inv/sqtrack": "Changed Squarespace tracking",\n  "/api/x/inv/orderin": "Marked order-in parts",\n  "/api/x/inv/push": "Updated Squarespace stock",', what="audit")
+# rates + batch rates: the order's own choice wins over the rules
+old = "const protect = await applyProtect(env, s, upd);"
+new = "const protect = await applyProtect28(env, s, upd, b.protect);"
+if old in s:
+    assert s.count(old) == 2, "anchor missing: applyProtect calls"
+    s = s.replace(old, new)
+assert s.count(new) == 2, "applyProtect28 calls"
+# audit log names the split
+s = rep(s, '"/api/ship/buy": "Bought label", ', '"/api/ship/buy": "Bought label", "/api/ship/split": "Split order", ', what="audit paths")
+# split endpoint
+s = rep(s, '    if (p === "/api/ship/rates" && req.method === "POST") {',
+        '    if (p === "/api/ship/split") return await split28(env, req, url);\n    if (p === "/api/ship/rates" && req.method === "POST") {', what="split route")
 
-# dayKey() read the wall clock while everything else uses Date.now(); one clock everywhere (tests fake Date.now)
-s = rep(s, "const dayKey = (d = new Date()) =>", "const dayKey = (d = new Date(Date.now())) =>", what="dayKey")
-
-# station page: phase 28 block goes after phase 27 (before the start block)
+# station page
 i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)
 h = json.loads(s[i:j].rstrip().rstrip(";"))
 blk = open("src/phase28.src.js").read().rstrip()
