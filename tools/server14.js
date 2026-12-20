@@ -13,7 +13,7 @@ const PO_DEF = {
   body: "Hi {first},\n\nGood news: your Meehl Solutions Trickler pre-order #{order} (placed {date}) is ready, and you can buy it now.\n\n{buy_link}\n\nYour pre-order saved your place in line, but no payment was taken, so this step is what gets your Trickler on its way. {qty_line}\n\nIf you've changed your mind, just reply to this email and let us know so we can offer your spot to the next person.\n\nThank you for your patience,\nMeehl Solutions",
   waves: [[1449, "2026-11-17"], [1547, "2026-11-25"], [1701, "2026-12-06"], [1823, "2026-12-11"], [1960, "2026-12-16"]],
   csubject: "Your Meehl Trickler pre-order #{order}: are you still interested?",
-  cbody: "Hi {first},\n\nOn {invited} we let you know that your Meehl Solutions Trickler pre-order #{order} (placed {date}) was ready to buy, and we haven't seen an order come through yet.\n\nIf you still want it, you can buy it here:\n\n{buy_link}\n\nIf you've changed your mind, that's no problem. Let us know here so we can offer your spot to the next person:\n\n{release_link}\n\nIf you already bought one under a different email, just reply and tell us.\n\nThank you,\nMeehl Solutions",
+  cbody: "Hi {first},\n\nWe tried to contact you to let you know that your Meehl Solutions Trickler pre-order #{order} (placed {date}) is ready to buy, and we haven't seen an order come through yet.\n\nIf you still want it, you can buy it here:\n\n{buy_link}\n\nIf you've changed your mind, that's no problem. Let us know here so we can offer your spot to the next person:\n\n{release_link}\n\nIf you already bought one under a different email, just reply and tell us.\n\nThank you,\nMeehl Solutions",
   rsubject: "Reminder: your Meehl Trickler pre-order #{order} is still waiting",
   rbody: "Hi {first},\n\nA quick reminder that your Meehl Solutions Trickler pre-order #{order} (placed {date}) is ready to buy.\n\n{buy_link}\n\nIf you've already bought it under another email, or you've changed your mind, just reply and let us know.\n\nThank you,\nMeehl Solutions",
 };
@@ -21,7 +21,8 @@ const PO_GIF = Uint8Array.from(atob("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAA
 const poNorm = s => String(s || "").toLowerCase().replace(/[^a-z]/g, "");
 const poNk = r => { const n = poNorm(r.nm); return n.length > 3 ? n + "|" + poNorm(r.ci) + "|" + poNorm(r.stt) : ""; };
 const poEsc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-async function poCfg(env) { const c = Object.assign({}, PO_DEF, (await kvGet(env, "po:cfg", null)) || {}); return c; }
+async function poCfg(env) { const c = Object.assign({}, PO_DEF, (await kvGet(env, "po:cfg", null)) || {}); if (typeof c.cbody === "string") c.cbody = c.cbody.replace(PO_OLD_CLINE, PO_DEF.cbody.split("\n\n")[1]); return c; }
+const PO_OLD_CLINE = "On {invited} we let you know that your Meehl Solutions Trickler pre-order #{order} (placed {date}) was ready to buy, and we haven't seen an order come through yet.";
 function poDateTxt(d) { const t = Date.parse(String(d || "").slice(0, 10) + "T20:00:00Z"); return isNaN(t) ? "" : new Date(t).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }); }
 
 // Build the pre-order line from the customer index (KV cust:idx: every ShipStation shipment + Squarespace order)

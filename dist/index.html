@@ -5283,7 +5283,7 @@ function poSettings(c){
   c.append(el("div","qhead","Reminder email"));
   f.rsubject=xIn(cfg.rsubject,""); f.rbody=el("textarea","bt-ta"); f.rbody.value=cfg.rbody; f.rbody.style.minHeight="180px";
   c.append(lblEl("Subject"), f.rsubject, lblEl("Message"), f.rbody);
-  c.append(el("div","qhead","Last-call email (Recover)"), el("p","hint","Also takes {invited} (the date we first emailed them) and {release_link} (put it on its own line)."));
+  c.append(el("div","qhead","Last-call email (Recover)"), el("p","hint","Also takes {invited} (the date we first emailed them, if we know it; most people got their first email before this system kept dates, so it's safer to leave it out) and {release_link} (put it on its own line)."));
   f.csubject=xIn(cfg.csubject,""); f.cbody=el("textarea","bt-ta"); f.cbody.value=cfg.cbody; f.cbody.style.minHeight="220px";
   c.append(lblEl("Subject"), f.csubject, lblEl("Message"), f.cbody);
   const save=xBtn("Save settings",async()=>{ save.disabled=true; const o={}; ["through","size","remind","daily"].forEach(k=>o[k]=+f[k].value); ["buyUrl","subject","body","rsubject","rbody","csubject","cbody","skip","legacy"].forEach(k=>o[k]=f[k].value);
