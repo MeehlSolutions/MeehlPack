@@ -130,6 +130,7 @@ ok(log().some(e=>e.key==="shipkit-se-10" && e.kind==="pp" && e.id==="MS-PK-STD")
 now+=25*60e3; J("shipdec:cron",{at:0,idle:false}); await cron();
 ok(q(TRK)===34 && q(BER)===9 && pk("MS-PK-STD")===9, "checking the same labels again takes nothing more");
 // 5. a count is what's on the shelf, and Squarespace gets Available for that item
+J("sqtrack1",{v:{[BER]:true,[HT]:true}}); // phase 28: Squarespace only tracks ticked items (default Unlimited)
 [st,r]=await W("/api/x/inv/adjust",{reason:"count", lines:[{kind:"store", vid:BER, op:"set", qty:7, sku:"26714", name:"Berger"}]});
 ok(st===200 && q(BER)===7, "Inventory count sets on hand to 7, no minus waiting ("+st+" "+q(BER)+")");
 ok(sqs[BER].q===6 && !sqs[BER].u, "Squarespace got Available 6 (7 on hand, #5004 waiting): "+sqs[BER].q);

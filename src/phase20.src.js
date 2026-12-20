@@ -55,12 +55,12 @@ const ivIsLow=r=>r.tracked && r.kind!=="pp" && (r.kind==="sup"?(r.low>0 && r.qty
 const ivToday=t=>t && new Date(t).toDateString()===new Date().toDateString();
 const IV_FILTERS=[["all","All"],["low","Low"],["out","Out"],["waiting","Waiting to ship"],["kits","Pre-packed kits"],["back","Backorder"],["changed","Changed today"],["nocat","Not in catalog"]];
 // three separate lists (Patrick, Dec 19): stocked parts, custom order (not counted, still received and shipped), shipping supplies
-const IV_SECS0=[["stock","Stocked parts"],["custom","Custom order"],["sup","Shipping supplies"]];
+const IV_SECS0=[["stock","Stocked parts"],["custom","Order-in parts"],["sup","Shipping supplies"]];
 // Pricing & margin is a fourth view for Leads and Admins (Patrick, Dec 19: "show margin ... for admin or lead users")
 const ivCanCost=()=>typeof isAtLeast==="function"?isAtLeast("lead"):true;
 let IV_SECS=IV_SECS0;
 const ivSecsNow=()=>{ IV_SECS=ivCanCost()?IV_SECS0.concat([["price","Pricing & margin"]]):IV_SECS0; if(!IV_SECS.some(x=>x[0]===IV.sec)) IV.sec="stock"; return IV_SECS; };
-const ivSecOf=r=>r.kind==="sup"?"sup":(r.kind==="pp"||r.tracked||r.combo)?"stock":"custom";
+const ivSecOf=r=>r.kind==="sup"?"sup":r.oi?"custom":(r.kind==="pp"||r.tracked||r.combo)?"stock":"custom"; // order-in parts (phase 28) list with Custom order
 function ivFilterOk(r,f){
   if(f==="kits") return r.kind==="pp";
   if(f==="back") return !!r.back;
@@ -95,8 +95,8 @@ function renderInv(v){
   ivSecsNow();
   const c=el("div","card iv-card");
   const head=el("div","order-head"); const hl=el("div");
-  const SEC_TXT={stock:ivOH()?"Parts we keep on the shelf and count: what's on hand, units waiting to ship (still on the shelf) and what's available to sell (on hand minus waiting; below 0 is backordered). Stock comes off when the label is bought.":"Parts we keep on the shelf and count: stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Website listings made from parts (Trickler + kit + FX-123 + cover) aren't listed here: selling one takes its parts out. Counts live in the station's stock library; the website only gets a copy (Trickler items, kits and kit parts always show Unlimited there).",
-    custom:"Items we order in when they sell. They aren't counted, but you can still receive and ship them as usual. Use Start tracking to move one to Stocked parts.",
+  const SEC_TXT={stock:ivOH()?"Parts we keep on the shelf and count: what's on hand, units waiting to ship (still on the shelf) and what's available to sell (on hand minus waiting; below 0 is backordered). Stock comes off when the label is bought. Squarespace shows Unlimited unless Squarespace tracks stock is ticked; a ticked item sells out at 0.":"Parts we keep on the shelf and count: stock, units sold but not shipped yet (still on the shelf), and what's on the shelf. Website listings made from parts (Trickler + kit + FX-123 + cover) aren't listed here: selling one takes its parts out. Counts live in the station's stock library; the website only gets a copy (Trickler items, kits and kit parts always show Unlimited there).",
+    custom:"Parts we order in for customers when they sell. Squarespace always shows them Unlimited. One marked Order-in part keeps a count when some are here; one that isn't counted can still be received and shipped as usual. Untick Order-in part or use Start tracking to make it a stocked part.",
     price:"Every website listing with its price, cost and margin after the card fee. Costs came from your pricing sheet once; change them here from now on (tap a cost). Listings made from parts add up their parts unless you give them their own cost. Only Leads and Admins see this.",
     sup:"Boxes, tape, labels and other packing supplies. Boxes come off by one per label."};
   hl.append(el("div","order-no sm","Inventory · "+(IV_SECS.find(x=>x[0]===IV.sec)||IV_SECS[0])[1].toLowerCase()), el("div","who",SEC_TXT[IV.sec]||""));
@@ -497,7 +497,7 @@ function ivAvailCell(r){ const d=el("div","iv-n"); d.dataset.l="Available"; if(!
 async function ivPush(){
   if(IV.push) return;
   const {box,close}=modal("Update Squarespace", 560);
-  box.append(el("p",null,"The website gets what's available for each item: on hand minus orders waiting to ship. Listings made from parts get what the parts allow. Trickler items, kits and kit parts stay Unlimited. Squarespace keeps taking orders off its own copy until the next update."));
+  box.append(el("p",null,"Every item with Squarespace tracks stock ticked gets what's available: on hand minus orders waiting to ship, never below 0. Listings made from parts get what their ticked parts allow. Unticked items and order-in parts show Unlimited. Squarespace keeps taking orders off its own copy until the next update."));
   const out=el("div"); const go=el("button","btn buy","Update Squarespace now"); go.type="button";
   box.append(out, rowOf(go, cancelBtn(close)));
   go.onclick=async()=>{ IV.push=true; go.disabled=true; go.textContent="Updating…";

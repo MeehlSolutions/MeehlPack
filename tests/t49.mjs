@@ -77,6 +77,9 @@ ok(/On hand: 0 → 3 · available 1 after 2 waiting to ship/.test(msg), "dialog:
 await pg.screenshot({path:D+"adjust.png"});
 await pg.locator(".mc-modal-open button:has-text('Save')").click(); await pg.waitForTimeout(800);
 ok(lib.m.items[CVR].q===3, "saved: cover on hand 3, not minus waiting ("+lib.m.items[CVR].q+")");
+// phase 28: Berger's "Squarespace tracks stock" box (default unticked = Unlimited)
+{ const bx=pg.locator('.iv-r[data-k="s:'+BER+'"] .iv-sq input').first(); ok(await bx.count()>0 && !(await bx.isChecked()), "Berger has a Squarespace box, unticked by default");
+  await bx.check(); await pg.waitForTimeout(1500); ok(JSON.parse(kv.get("sqtrack1")||"{}").v?.[BER]===true, "ticking it saves"); }
 // Update Squarespace
 const btn=pg.locator("button:has-text('Update Squarespace')").first(); ok(await btn.count()>0, "Update Squarespace button for an Admin");
 pushed.length=0; await btn.click(); await pg.waitForTimeout(300);
@@ -86,6 +89,31 @@ ok(/Updated \d+ listing/.test(pm) && /26714/.test(pm), "result lists what change
 const sent=pushed.flatMap(x=>x.setFiniteOperations||[]); ok(sent.some(o=>o.variantId===BER && o.quantity===0), "Berger: 1 on hand, 2 waiting -> 0 on the site");
 ok(pushed.some(x=>(x.setUnlimitedOperations||[]).includes(TRK)), "Trickler stays Unlimited on the site");
 await pg.screenshot({path:D+"push.png"});
+// phase 28 filters: Backordered shows Berger; Squarespace "tracks stock" shows only Berger
+await pg.locator(".mc-modal-open button:has-text('Close'), .mc-modal-open button:has-text('Cancel')").first().click().catch(()=>{}); await pg.waitForTimeout(300);
+await pg.evaluate(()=>{ IV.fst="backordered"; renderBoard(); }); await pg.waitForTimeout(300);
+let shown=await pg.locator(".iv-t .iv-r:not(.iv-h)").evaluateAll(a=>a.map(x=>x.dataset.k));
+ok(shown.includes("s:"+BER) && !shown.includes("s:"+TRK) && !shown.includes("s:"+CVR), "Backordered filter: Berger (1 on hand, 2 waiting) yes; Trickler and cover (3 on hand now) no ("+shown.length+")");
+ok(await pg.locator(".iv-filt select").count()>=2, "filter row has status and Squarespace selects");
+await pg.evaluate(()=>{ IV.fst="any"; IV.fsq="on"; renderBoard(); }); await pg.waitForTimeout(300);
+shown=await pg.locator(".iv-t .iv-r:not(.iv-h)").evaluateAll(a=>a.map(x=>x.dataset.k));
+ok(shown.length===1 && shown[0]==="s:"+BER, "Squarespace tracks stock filter: only Berger ("+shown.join(",")+")");
+await pg.evaluate(()=>{ IV.fsq="any"; renderBoard(); }); await pg.waitForTimeout(300);
+// order-in part: the cover moves to Order-in parts, Squarespace can't track it, its count stays
+await pg.locator('.iv-r[data-k="s:'+CVR+'"] .iv-sq:has-text("Order-in part") input').check(); await pg.waitForTimeout(2000);
+ok(JSON.parse(kv.get("orderin1")||"{}").v?.[CVR]===true, "Order-in part box saves");
+ok(await pg.locator('.iv-r[data-k="s:'+CVR+'"]').count()===0, "the cover left Stocked parts");
+await pg.evaluate(()=>{ IV.sec="custom"; renderBoard(); }); await pg.waitForTimeout(300);
+const oiRow=pg.locator('.iv-r[data-k="s:'+CVR+'"]'); ok(await oiRow.count()===1 && !(await oiRow.locator('.iv-sq:has-text("Squarespace")').count()), "it's under Order-in parts, with no Squarespace box");
+ok(lib.m.items[CVR].q===3 && lib.m.items[CVR].t, "its count stays (3)");
+const rf=await pg.evaluate(async(v)=>{ try{ await apiJ("/api/x/inv/sqtrack",{vids:[v],on:true}); return "ok"; }catch(e){ return String(e.status||e.message); } }, CVR);
+ok(/409|Order-in/.test(rf), "Squarespace tracking is refused for an order-in part ("+rf+")");
+await pg.evaluate(()=>{ IV.sec="stock"; renderBoard(); });
+// a backorder mark clears itself when the order is covered and a part was checked in after the mark
+{ const r1=await pg.evaluate(async(v)=>{ await apiJ("/api/bomark",{orders:["4303","4302"], on:true, who:"t"}); await loadBoMarks();
+    await apiJ("/api/x/inv/adjust",{reason:"received", lines:[{kind:"store", vid:v, op:"inc", qty:1, sku:"MS-TRK", name:"Trickler"}]});
+    boAuto28At=0; await boAuto28(); await new Promise(r=>setTimeout(r,800)); return Object.keys(BOM).sort().join(","); }, TRK);
+  ok(r1==="4302", "mark on #4303 (Trickler in stock, received after the mark) cleared; #4302 (Berger short) stays ("+r1+")"); }
 // receive page reads on-hand too
 await pg.goto("http://t.local/receive"); await pg.waitForTimeout(1500);
 ok(await pg.evaluate(()=>typeof onhand!=="undefined" && onhand===true), "Receive page knows counts are on hand");

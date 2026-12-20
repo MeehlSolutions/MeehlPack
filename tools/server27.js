@@ -49,10 +49,11 @@ async function pendAll27(env, fresh) {
 async function libPush27(env, vids) {
   const inv = (await libCall(env, "get", {})).body.inventory || [];
   const pend = (await pendAll27(env)).by;
+  const ov = typeof sqOv28 === "function" ? await sqOv28(env) : null, on28 = x => !ov || sqOn28(ov, x); // Squarespace tracking boxes (phase 28)
   const bySku = {}, byVid = {}; for (const x of inv) { byVid[x.variantId] = x; if (x.sku) bySku[n23(x.sku)] = x; }
   const avail = x => {
     const u = n23(x.sku), k = LIB_K[u];
-    if (k) { const tr = k.map(([p, m]) => [bySku[p], m]).filter(([p]) => p && !p.isUnlimited); return tr.length ? Math.min(...tr.map(([p, m]) => Math.floor((p.quantity - (pend[n23(p.sku)] || 0)) / m))) : null; }
+    if (k) { const tr = k.map(([p, m]) => [bySku[p], m]).filter(([p]) => p && !p.isUnlimited && on28(p)); return tr.length ? Math.min(...tr.map(([p, m]) => Math.floor((p.quantity - (pend[n23(p.sku)] || 0)) / m))) : null; }
     return x.isUnlimited ? null : x.quantity - (pend[u] || 0);
   };
   let real = [];
@@ -66,8 +67,8 @@ async function libPush27(env, vids) {
   for (const it of real) {
     const x = byVid[it.variantId]; if (!x) continue;
     const a = avail(x); let want;
-    if (libAlwaysUnl(it.sku) || a === null) want = null;
-    else if (a <= 0 && libBack(env, it.sku)) want = null;
+    if (a === null || (ov ? !LIB_K[n23(x.sku)] && !on28(x) : libAlwaysUnl(it.sku))) want = null; // a listing made from parts follows its ticked parts
+    else if (a <= 0 && libBack(env, it.sku) && !(ov && ov[x.variantId] === true)) want = null; // a ticked box sells out at 0
     else want = Math.max(0, a);
     const have = it.isUnlimited ? null : (it.quantity ?? 0);
     if (want === have) continue;
@@ -160,7 +161,8 @@ async function ship27(env, s, opts, res, oh) {
 // backorder listings (Botnia, BACKORDER_PREFIXES) that sold out on the site go back to Unlimited, as before: they're
 // ordered in when they sell. This is the only thing the cron still changes on Squarespace.
 async function backSweep27(env, real) {
-  const zero = real.filter(it => libBack(env, it.sku) && !it.isUnlimited && (it.quantity ?? 0) <= 0).map(it => it.variantId).slice(0, 50);
+  const ov = typeof sqOv28 === "function" ? await sqOv28(env) : {};
+  const zero = real.filter(it => libBack(env, it.sku) && !it.isUnlimited && (it.quantity ?? 0) <= 0 && ov[it.variantId] !== true).map(it => it.variantId).slice(0, 50);
   if (!zero.length) return null;
   const r = await sqReal(env, "/adjustments", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ setUnlimitedOperations: zero }) });
   return { setUnlimited: zero.length, ok: r.status === 204 || !!r.ok };
