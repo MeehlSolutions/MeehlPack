@@ -1,4 +1,4 @@
-// Phase 27 (page): on-hand counts. Tags say what's on the shelf (Short when not enough), Inventory shows On hand /
+// Phase 27 (page): on-hand counts. Tags say what's on the shelf (Backordered when not enough), Inventory shows On hand /
 // Waiting / Available, a count sets on hand as counted, Update Squarespace button.
 // node tests/t49.mjs [worker path]   (screens to /tmp/t49)
 import { createRequire } from "module"; const require=createRequire(import.meta.url);
@@ -51,14 +51,15 @@ ok(await pg.evaluate(()=>ONHAND27===true), "the station knows counts are on hand
 // tags
 const tags=await pg.evaluate(()=>{ const t=(s,n)=>{ const x=stockBadge([s],{need:n}); return x?x.className+" | "+x.textContent:""; }; return {cvr:t("MS-TRK-COVER-BLK",1), ber:t("26714",2), trk:t("MS-TRK",1)}; });
 console.log(JSON.stringify(tags));
-ok(/bad/.test(tags.cvr) && /None on the shelf/.test(tags.cvr), "on hand 0: None on the shelf ("+tags.cvr+")");
-ok(/bad/.test(tags.ber) && /Short · 1 on the shelf, needs 2/.test(tags.ber), "on hand 1, order needs 2: Short ("+tags.ber+")");
+ok(/warn/.test(tags.cvr) && /Backordered · none on the shelf/.test(tags.cvr), "on hand 0: Backordered · none on the shelf ("+tags.cvr+")");
+ok(/warn/.test(tags.ber) && /Backordered · 1 on the shelf, needs 2/.test(tags.ber) && !/Short/.test(tags.ber), "on hand 1, order needs 2: Backordered ("+tags.ber+")");
 ok(/ok/.test(tags.trk) && /On shelf · 4/.test(tags.trk) && !/spare/.test(tags.trk), "on hand 4: On shelf · 4 ("+tags.trk+")");
 const os=await pg.evaluate(()=>Q.list.map(x=>x.number+"="+orderStock(x)));
-ok(os.includes("4302=short") && os.includes("4300=short") && os.includes("4303=ready"), "queue: Berger x2 and cover Short, Trickler In stock ("+os.join(" ")+")");
+ok(os.includes("4302=back") && os.includes("4300=back") && os.includes("4303=ready") && !os.some(o=>/short/.test(o)), "queue: Berger x2 and cover Backorder, Trickler In stock ("+os.join(" ")+")");
 await pg.evaluate(()=>$("tabBatch").click()); await pg.waitForTimeout(800);
 const boardTxt=await pg.locator(".g-row").allInnerTexts().catch(()=>[]);
-ok(boardTxt.some(t=>/4302/.test(t) && /Short/i.test(t)), "board stock column says Short");
+ok(boardTxt.some(t=>/4302/.test(t) && /Backorder/i.test(t)) && !boardTxt.some(t=>/\bShort\b/.test(t)), "board stock column says Backorder, never Short");
+ok(await pg.evaluate(()=>!/"Short"|Short · /.test(document.documentElement.innerHTML)), "no Short tag anywhere on the page");
 await pg.screenshot({path:D+"board.png"});
 // Inventory: On hand / Waiting / Available
 await pg.click('#nav15 button[data-sec="inv"]'); await pg.waitForTimeout(300);

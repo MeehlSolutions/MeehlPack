@@ -64,17 +64,15 @@ if "=> shipCron23(env))" in s: s = s.replace(ship_alone, "")
 while s.count(sal) > 1:
     k = s.rindex(sal); s = s[:k] + s[k + len(sal):]
 
-# station page: queue and board say Short; the pick list tag knows how many the line needs
+# station page: an order without enough on the shelf is Backordered (Patrick, Dec 20: "Short should not be a option it
+# should just be back ordered"). Earlier builds added a separate "Short" tag to the queue and board; take it back out.
 i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)
 h = json.loads(s[i:j].rstrip().rstrip(";"))
-# two queue renderers; one sits in the page's base script (already patched on a built worker), one is rebuilt from src
-qt_old, qt_new = 'if(os==="ready") tags.append(el("span","tag ok","In stock"));', 'if(os==="short") tags.append(el("span","tag bad","Short")); else if(os==="ready") tags.append(el("span","tag ok","In stock"));'
-h = h.replace(qt_new, "\x00QT\x00"); assert h.count(qt_old) + h.count("\x00QT\x00") == 2, "anchor missing: queue tags"
-h = h.replace(qt_old, qt_new).replace("\x00QT\x00", qt_new)
-h = rep(h, 'td.append(os==="ready"?el("span","tag ok","In stock"):',
-        'td.append(os==="short"?el("span","tag bad","Short"):os==="ready"?el("span","tag ok","In stock"):', what="board stock column")
-h = rep(h, "stock:  {t:\"Stock\",        w:110, sort:x=>({ready:0,untracked:1,back:2}[orderStock(x)]??3)},",
-        "stock:  {t:\"Stock\",        w:110, sort:x=>({short:0,ready:1,untracked:2,back:3}[orderStock(x)]??4)},", what="board stock sort")
+h = h.replace('if(os==="short") tags.append(el("span","tag bad","Short")); else if(os==="ready")', 'if(os==="ready")')
+h = h.replace('td.append(os==="short"?el("span","tag bad","Short"):os==="ready"?', 'td.append(os==="ready"?')
+h = h.replace("sort:x=>({short:0,ready:1,untracked:2,back:3}[orderStock(x)]??4)}", "sort:x=>({ready:0,untracked:1,back:2}[orderStock(x)]??3)}")
+h = h.replace('else if(os==="back") tags.append(el("span","tag warn","Backorder?"));', 'else if(os==="back") tags.append(el("span","tag warn","Backorder"));')
+assert '"Short")' not in h, "Short tag still in page"
 h = rep(h, "const bd=stockBadge(r.any); if(bd)", "const bd=stockBadge(r.any, r); if(bd)", what="pick badge")
 blk = open("src/phase27.src.js").read().rstrip()
 ca, cb = "/* ---------- Phase 27 (Dec 19)", "/* ---------- Phase 27 end ---------- */"
