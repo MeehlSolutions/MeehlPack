@@ -3,6 +3,8 @@
 const mod=await import(process.argv[2]||new URL("../dist/_worker.js", import.meta.url).href); const worker=mod.default;
 const kv=new Map(); const PACK_KV={ async get(k,t){ const v=kv.get(k); return v==null?null:(t==="json"?JSON.parse(v):v); }, async put(k,v){ kv.set(k,v); }, async delete(k){kv.delete(k);}, async list(o){ return {keys:[...kv.keys()].filter(k=>k.startsWith(o.prefix||"")).map(name=>({name}))}; } };
 const store=new Map(); const lib=new mod.StockLib({storage:{ async get(k){ return store.has(k)?structuredClone(store.get(k)):undefined; }, async put(k,v){ store.set(k,structuredClone(v)); } }});
+// test seeds of shared docs replace the stock library copy too (phase 29 keeps them there)
+const tset=(k,v)=>{ store.delete("doc:"+k); kv.set(k,v); };
 const STOCKLIB={ idFromName(){ return "main"; }, get(){ return { fetch:(u,init)=>lib.fetch(new Request(u,init)) }; } };
 const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",PACK_KV,STOCKLIB};
 let fails=0; const ok=(c,m)=>{ if(!c) fails++; console.log((c?"PASS ":"FAIL ")+m); };
@@ -71,7 +73,7 @@ const cron=async()=>{ const ps=[]; await worker.scheduled({}, env, {waitUntil(p)
 const q=v=>{ const x=(lib.m||store.get("m")||{items:{}}).items[v]; return x ? (x.t ? x.q : "unl") : null; };
 const log=()=>JSON.parse(kv.get("invlog")||"[]");
 const pk=k=>(JSON.parse(kv.get("prepack")||"{}").counts||{})[k];
-const J=(k,v)=>kv.set(k,JSON.stringify(v));
+const J=(k,v)=>tset(k,JSON.stringify(v));
 
 // ----- the old way, as it stood on Dec 19 (library started 8 AM PT) -----
 store.set("m",{importAt:T0, items:{[TRK]:{s:"MS-TRK",d:"Trickler",t:true,q:37},[FX]:{s:"AND-FX123",d:"FX-123",t:true,q:5},[CVR]:{s:"MS-TRK-COVER-BLK",d:"Cover",t:true,q:-1},[BER]:{s:"26714",d:"Berger",t:true,q:10},
@@ -130,6 +132,7 @@ ok(log().some(e=>e.key==="shipkit-se-10" && e.kind==="pp" && e.id==="MS-PK-STD")
 now+=25*60e3; J("shipdec:cron",{at:0,idle:false}); await cron();
 ok(q(TRK)===34 && q(BER)===9 && pk("MS-PK-STD")===9, "checking the same labels again takes nothing more");
 // 5. a count is what's on the shelf, and Squarespace gets Available for that item
+J("sqtrack1",{v:{[BER]:true,[HT]:true}}); // phase 28: Squarespace only tracks ticked items (default Unlimited)
 [st,r]=await W("/api/x/inv/adjust",{reason:"count", lines:[{kind:"store", vid:BER, op:"set", qty:7, sku:"26714", name:"Berger"}]});
 ok(st===200 && q(BER)===7, "Inventory count sets on hand to 7, no minus waiting ("+st+" "+q(BER)+")");
 ok(sqs[BER].q===6 && !sqs[BER].u, "Squarespace got Available 6 (7 on hand, #5004 waiting): "+sqs[BER].q);
@@ -153,4 +156,68 @@ ok(st===200 && pk("MS-PK-STD")===9, "pre-packed kit use after the label: no seco
 // 9. waiting to ship counts a part ShipStation split out of its listing once
 pending.push(S("se-30","5030",WEB,"pending",now-60e3,[it("MS-TRK-STD-CVR",1),it("MS-TRK",1,{bundle_sku:"MS-TRK-STD-CVR",unit_price:0}),it("MS-TRK-COVER-BLK",1,{bundle_sku:"MS-TRK-STD-CVR",unit_price:0})]));
 [st,r]=await W("/api/pending"); ok(st===200 && r.qty["MS-TRK-STD-CVR"]===1 && r.qty["MS-TRK-COVER-BLK"]===1 && r.qty["MS-TRK"]===1, "split parts counted once, through the listing (cover and Trickler are the other orders ("+JSON.stringify(r&&r.qty)+")");
+// ===== phase 29 =====
+// 10. two kit saves at the same moment both count (the stock library merges them)
+J("prepack",{defs:null, counts:{"MS-PK-STD":9,"MS-PK-ULT":5}, log:[], used:{}});
+const adj=(k,n,key)=>W("/api/x/inv/adjust",{reason:"damaged", key, lines:[{kind:"pp", id:k, op:"dec", qty:n}]});
+await Promise.all([adj("MS-PK-STD",1,"race-aaaa-0001"), adj("MS-PK-STD",2,"race-aaaa-0002"), adj("MS-PK-ULT",1,"race-aaaa-0003")]);
+ok(pk("MS-PK-STD")===6 && pk("MS-PK-ULT")===4, "three kit saves at once all count (STD 9-1-2="+pk("MS-PK-STD")+", ULT 5-1="+pk("MS-PK-ULT")+")");
+ok(log().filter(e=>/^race-aaaa/.test(e.key)).length===3, "all three are in the history");
+[st,r]=await adj("MS-PK-ULT",6,"race-aaaa-0004"); ok(st===200 && pk("MS-PK-ULT")===-2, "a kit removal can go below 0 like parts ("+pk("MS-PK-ULT")+")");
+// 11. item settings + safety buffer
+[st,r]=await W("/api/x/inv2/cfg",{sku:"26714", name:"Berger", cfg:{rp:3, rq:10, vendor:"Berger", lead:14, loc:"B2", buf:2, every:30}});
+ok(st===200 && r.cfg["26714"].rp===3 && r.cfg["26714"].loc==="B2" && r.cfg["26714"].buf===2, "item settings saved");
+J("sqtrack1",{v:{[BER]:true}}); kv.delete("push29");
+const berQ=q(BER); const pend=1; // #5004 waits
+await cron(); ok(sqs[BER].q===Math.max(0,berQ-pend-2) && !sqs[BER].u, "auto sync: ticked Berger gets Available minus the buffer ("+berQ+"-1-2 -> "+sqs[BER].q+")");
+const p29=JSON.parse(kv.get("push29")); ok(p29 && p29.at, "auto sync remembers when it ran");
+sqs[BER].q=99; now+=4*60e3; await cron(); ok(sqs[BER].q===99, "auto sync rests 20 minutes");
+now+=21*60e3; await cron(); ok(sqs[BER].q!==99, "and runs again after ("+sqs[BER].q+")");
+// 12. purchase orders: on order, receive against the PO
+[st,r]=await W("/api/x/inv2/po",{action:"save", vendor:"Berger", eta:"2027-01-05", sent:true, lines:[{sku:"26714", vid:BER, name:"Berger", qty:5, cost:120}]});
+ok(st===200 && r.po.n===1, "PO 1 saved as sent"); const poId=r.po.id;
+[st,r]=await W("/api/x/inv2/po"); ok(r.po[0].st==="open", "status: on order ("+r.po[0].st+")");
+const b0=q(BER);
+[st,r]=await W("/api/x/inv2/po",{action:"receive", id:poId, key:"rcv-po-0001", lines:[{sku:"26714", qty:3}]});
+ok(st===200 && q(BER)===b0+3 && r.po.st==="partial", "received 3 of 5: stock +3, partly received ("+b0+" -> "+q(BER)+")");
+ok(log().some(e=>e.key==="rcv-po-0001" && e.reason==="received" && /PO 1/.test(e.note)), "history says Received · PO 1");
+[st,r]=await W("/api/x/inv2/po",{action:"receive", id:poId, key:"rcv-po-0001", lines:[{sku:"26714", qty:3}]}); ok(r.already && q(BER)===b0+3, "the same receipt sent twice counts once");
+[st,r]=await W("/api/x/inv2/po",{action:"receive", id:poId, key:"rcv-po-0002", lines:[{sku:"26714", qty:2}]}); ok(r.po.st==="received", "the rest arrives: received");
+[st,r]=await W("/api/x/inv2/po",{action:"delete", id:poId}); ok(st===409, "a received PO can't be deleted");
+// 13. snapshot and serials
+[st,r]=await W("/api/x/inv2/snap",{label:"Year-end 2026", rows:[{sku:"26714",name:"Berger",kind:"store",qty:4,cost:120},{sku:"MS-TRK",name:"Trickler",kind:"store",qty:-1,cost:200}]});
+ok(st===200 && r.snap.units===4 && r.snap.value===480, "snapshot: units and value at cost (negatives count 0)");
+[st,r]=await W("/api/x/inv2/snap"); ok(r.snaps.length===1 && r.snaps[0].label==="Year-end 2026", "snapshot listed");
+[st,r]=await W("/api/x/inv2/serial",{serial:"mt-1001", order:"5010"}); ok(st===200 && r.serial==="MT-1001", "serial saved");
+[st,r]=await W("/api/x/inv2/serial",{serial:"MT-1001", order:"5011"}); ok(st===409, "the same serial on another order is refused");
+[st,r]=await W("/api/x/inv2/serial?q=1001"); ok(r.serials.length===1 && r.serials[0].order==="5010", "serial lookup finds the order");
+// ===== phase 30 =====
+// 14. landed cost: freight and duty spread over the lines by value; receiving feeds Pricing & margin (moving average)
+const costOf=k=>((JSON.parse(kv.get("costs")||"{}").items)||{})[k];
+[st,r]=await W("/api/x/inv2/po",{action:"save", vendor:"Berger", sent:true, extra:{freight:60, duty:40, other:0}, lines:[{sku:"26714", vid:BER, name:"Berger", qty:10, cost:100},{sku:"MS-TRK-COVER-BLK", name:"Cover", qty:100, cost:10}]});
+const lp=r.po; ok(st===200 && lp.lines[0].landed===105 && lp.lines[1].landed===10.5, "landed cost by value: 100 -> "+lp.lines[0].landed+", 10 -> "+lp.lines[1].landed);
+[st,r]=await W("/api/x/inv2/po",{action:"save", id:lp.id, vendor:"Berger", sent:true, split:"qty", extra:{freight:110, duty:0, other:0}, lines:lp.lines});
+ok(r.po.lines[0].landed===101 && r.po.lines[1].landed===11, "landed cost by units: "+r.po.lines[0].landed+", "+r.po.lines[1].landed);
+[st,r]=await W("/api/x/inv2/po",{action:"save", id:lp.id, vendor:"Berger", sent:true, split:"value", extra:{freight:60, duty:40, other:0}, lines:lp.lines});
+{ const c=JSON.parse(kv.get("costs")||'{"items":{}}'); c.items=c.items||{}; c.items["26714"]=90; J("costs",c); }
+const haveB=Math.max(0,q(BER));
+[st,r]=await W("/api/x/inv2/po",{action:"receive", id:lp.id, key:"rcv-po-0030", lines:[{sku:"26714", qty:10}]});
+const wantC=Math.round((haveB>0?(haveB*90+10*105)/(haveB+10):105)*100)/100;
+ok(st===200 && r.costed.length===1 && costOf("26714")===wantC, "receiving sets the cost to the moving average ("+haveB+" at 90 + 10 at 105 -> "+costOf("26714")+", want "+wantC+")");
+ok(JSON.parse(kv.get("costmeta")||"{}")["26714"] && /PO \d+/.test(JSON.parse(kv.get("costmeta"))["26714"].note), "the cost note names the PO");
+[st,r]=await W("/api/x/inv2/po",{action:"save", vendor:"X", sent:true, extra:{freight:20}, lines:[{sku:"26714", vid:BER, name:"Berger", qty:2, cost:500}]});
+const c0=costOf("26714"); [st,r]=await W("/api/x/inv2/po",{action:"receive", id:r.po.id, key:"rcv-po-0031", cost:false, lines:[{sku:"26714", qty:2}]});
+ok(st===200 && costOf("26714")===c0 && !r.costed.length, "receiving with the cost box off leaves the cost alone");
+// 15. holds: off Available on Squarespace; an order already waiting only gets first place; release puts them back
+kv.delete("pend27"); kv.delete("push29"); now+=21*60e3; await cron(); const s0=sqs[BER].q;
+[st,r]=await W("/api/x/inv2/hold",{vid:BER, sku:"BER-HT", sq:"26714", name:"Berger", qty:2});
+ok(st===400, "a hold needs an order or a name");
+[st,r]=await W("/api/x/inv2/hold",{vid:BER, sku:"BER-HT", sq:"26714", name:"Berger", qty:2, who:"Dealer X"});
+ok(st===200 && r.holds.length===1 && r.holds[0].eff===2 && sqs[BER].q===Math.max(0,s0-2), "holding 2 for a dealer takes 2 off the website ("+s0+" -> "+sqs[BER].q+")"); const hid=r.hold.id;
+[st,r]=await W("/api/x/inv2/hold",{vid:BER, sku:"BER-HT", sq:"26714", name:"Berger", qty:1, order:"#5004"});
+const h4=r.holds.find(h=>h.order==="5004"); ok(st===200 && h4 && h4.queued && h4.eff===0 && sqs[BER].q===Math.max(0,s0-2), "a hold for an order already waiting to ship isn't taken off twice ("+JSON.stringify(h4&&{eff:h4.eff,q:h4.queued})+")");
+[st,r]=await W("/api/x/inv2/hold",{action:"release", id:hid}); ok(st===200 && r.holds.length===1 && sqs[BER].q===s0, "release puts them back ("+sqs[BER].q+")");
+[st,r]=await W("/api/x/inv2/hold",{vid:BER, sku:"BER-HT", sq:"26714", name:"Berger", qty:1, who:"Old", until:"2020-01-01"});
+[st,r]=await W("/api/x/inv2/hold"); ok(!r.holds.some(h=>h.who==="Old"), "a hold past its end date is gone");
+ok(log().some(e=>e.op==="hold" && /Held 2/.test(e.note)) && log().some(e=>e.op==="hold" && /Released/.test(e.note)), "holds are in the history");
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

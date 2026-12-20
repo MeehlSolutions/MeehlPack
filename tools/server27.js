@@ -41,19 +41,22 @@ async function ssList27(env, q, pages) {
 // units waiting to ship by part SKU (pick and pack listings count as their parts), cached 2 minutes
 async function pendAll27(env, fresh) {
   if (!fresh) { const c = await kvGet(env, "pend27", null); if (c && Date.now() - c.at < 120e3) return c; }
-  const by = {}; let n = 0;
-  for (const s of await ssList27(env, "shipment_status=pending", 20)) { n++; for (const l of lines27(s)) for (const [p, m] of parts27(l.u, l.q)) by[p] = (by[p] || 0) + m; }
-  const out = { at: Date.now(), by, n }; await kvPut(env, "pend27", out, 1); return out;
+  const by = {}, byNum = {}; let n = 0;
+  for (const s of await ssList27(env, "shipment_status=pending", 20)) { n++; const num = String(s.shipment_number || ""); for (const l of lines27(s)) for (const [p, m] of parts27(l.u, l.q)) { by[p] = (by[p] || 0) + m; if (num) { const o = byNum[num] || (byNum[num] = {}); o[p] = (o[p] || 0) + m; } } }
+  const out = { at: Date.now(), by, n, byNum }; /* byNum: per order, for holds */ await kvPut(env, "pend27", out, 1); return out;
 }
 // Squarespace gets Available (on hand minus waiting); vids = only these items and the listings made from them
 async function libPush27(env, vids) {
   const inv = (await libCall(env, "get", {})).body.inventory || [];
   const pend = (await pendAll27(env)).by;
+  const ov = typeof sqOv28 === "function" ? await sqOv28(env) : null, on28 = x => !ov || sqOn28(ov, x); // Squarespace tracking boxes (phase 28)
+  const cfg29 = {}; if (typeof x29 === "function") for (const [k, c] of Object.entries(await kvGet(env, "itemcfg", {}))) { cfg29[k] = c; if (c && c.sq) cfg29[n23(c.sq)] = c; } // by station SKU and Squarespace SKU
   const bySku = {}, byVid = {}; for (const x of inv) { byVid[x.variantId] = x; if (x.sku) bySku[n23(x.sku)] = x; }
+  const held = typeof held29 === "function" ? await held29(env) : {}; // units set aside for an order that isn't waiting to ship yet
   const avail = x => {
     const u = n23(x.sku), k = LIB_K[u];
-    if (k) { const tr = k.map(([p, m]) => [bySku[p], m]).filter(([p]) => p && !p.isUnlimited); return tr.length ? Math.min(...tr.map(([p, m]) => Math.floor((p.quantity - (pend[n23(p.sku)] || 0)) / m))) : null; }
-    return x.isUnlimited ? null : x.quantity - (pend[u] || 0);
+    if (k) { const tr = k.map(([p, m]) => [bySku[p], m]).filter(([p]) => p && !p.isUnlimited && on28(p)); return tr.length ? Math.min(...tr.map(([p, m]) => Math.floor((p.quantity - (pend[n23(p.sku)] || 0) - (held[p.variantId] || 0)) / m))) : null; }
+    return x.isUnlimited ? null : x.quantity - (pend[u] || 0) - (held[x.variantId] || 0);
   };
   let real = [];
   if (vids) {
@@ -66,9 +69,9 @@ async function libPush27(env, vids) {
   for (const it of real) {
     const x = byVid[it.variantId]; if (!x) continue;
     const a = avail(x); let want;
-    if (libAlwaysUnl(it.sku) || a === null) want = null;
-    else if (a <= 0 && libBack(env, it.sku)) want = null;
-    else want = Math.max(0, a);
+    if (a === null || (ov ? !LIB_K[n23(x.sku)] && !on28(x) : libAlwaysUnl(it.sku))) want = null; // a listing made from parts follows its ticked parts
+    else if (a <= 0 && libBack(env, it.sku) && !(ov && ov[x.variantId] === true)) want = null; // a ticked box sells out at 0
+    else want = Math.max(0, a - (+((cfg29[n23(it.sku)] || {}).buf) || 0)); // safety buffer held back from the site (phase 29)
     const have = it.isUnlimited ? null : (it.quantity ?? 0);
     if (want === have) continue;
     changes.push({ sku: it.sku || "", name: clip(it.descriptor || x.descriptor || "", 80), from: have, to: want });
@@ -154,13 +157,15 @@ async function ship27(env, s, opts, res, oh) {
   }
   if (Object.keys(kits).length) { await kitTake27(env, kits, "shipkit-" + sid, res.number, clip(opts.who || "", 40)); res.applied = true; }
   await kvPut(env, "shipdec:" + sid, { t: Date.now(), number: res.number, lines: res.lines, onhand: true });
+  if (typeof holdShip29 === "function") await holdShip29(env, num); // units held for this order have shipped
   res.done = !!res.applied;
   return res;
 }
 // backorder listings (Botnia, BACKORDER_PREFIXES) that sold out on the site go back to Unlimited, as before: they're
 // ordered in when they sell. This is the only thing the cron still changes on Squarespace.
 async function backSweep27(env, real) {
-  const zero = real.filter(it => libBack(env, it.sku) && !it.isUnlimited && (it.quantity ?? 0) <= 0).map(it => it.variantId).slice(0, 50);
+  const ov = typeof sqOv28 === "function" ? await sqOv28(env) : {};
+  const zero = real.filter(it => libBack(env, it.sku) && !it.isUnlimited && (it.quantity ?? 0) <= 0 && ov[it.variantId] !== true).map(it => it.variantId).slice(0, 50);
   if (!zero.length) return null;
   const r = await sqReal(env, "/adjustments", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ setUnlimitedOperations: zero }) });
   return { setUnlimited: zero.length, ok: r.status === 204 || !!r.ok };

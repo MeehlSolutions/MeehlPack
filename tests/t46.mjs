@@ -2,6 +2,8 @@
 const mod=await import(process.argv[2]||new URL("../dist/_worker.js", import.meta.url).href); const worker=mod.default;
 const kv=new Map(); const PACK_KV={ async get(k,t){ const v=kv.get(k); return v==null?null:(t==="json"?JSON.parse(v):v); }, async put(k,v){ kv.set(k,v); }, async delete(k){kv.delete(k);}, async list(o){ return {keys:[...kv.keys()].filter(k=>k.startsWith(o.prefix||"")).map(name=>({name}))}; } };
 const store=new Map(); const lib=new mod.StockLib({storage:{ async get(k){ return store.has(k)?structuredClone(store.get(k)):undefined; }, async put(k,v){ store.set(k,structuredClone(v)); } }});
+// test seeds of shared docs replace the stock library copy too (phase 29 keeps them there)
+const tset=(k,v)=>{ store.delete("doc:"+k); kv.set(k,v); };
 const STOCKLIB={ idFromName(){ return "main"; }, get(){ return { fetch:(u,init)=>lib.fetch(new Request(u,init)) }; } };
 const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",PACK_KV,STOCKLIB,STOCK_ONHAND:"off"}; // the library's first version (orders came off at intake); on-hand counts are tests/t48
 let fails=0; const ok=(c,m)=>{ if(!c) fails++; console.log((c?"PASS ":"FAIL ")+m); };
@@ -112,7 +114,7 @@ ok(sqs[HT].q===24 && sqs[HK].q===24 && sqs[BR2].q===1 && sqs[HB].u, "site: tray 
 ok(st===502 && /pick and pack/.test(r.message||"") && /MS-CATCH-HEND/.test(r.message||""), "setting the tray+bracket listing is refused and names its parts");
 // 7d. no Trickler + cover bundle: the pre-packed kit goes away and counted bundles go back as Tricklers (covers if counted)
 g=await get([TRK]); const trk0=g[TRK].qty; kv.delete("lib:bundlefix1");
-const pp0=JSON.parse(kv.get("prepack")); pp0.counts["MS-PK-TRK-CVR"]=2; pp0.defs=[{sku:"MS-PK-STD",name:"Std",parts:[]},{sku:"MS-PK-TRK-CVR",name:"Trickler + dust cover bundle",parts:[]}]; delete pp0.bundlefix1; kv.set("prepack",JSON.stringify(pp0));
+const pp0=JSON.parse(kv.get("prepack")); pp0.counts["MS-PK-TRK-CVR"]=2; pp0.defs=[{sku:"MS-PK-STD",name:"Std",parts:[]},{sku:"MS-PK-TRK-CVR",name:"Trickler + dust cover bundle",parts:[]}]; delete pp0.bundlefix1; tset("prepack",JSON.stringify(pp0));
 now+=3*60e3; await cron(); g=await get([TRK]); let pp1=JSON.parse(kv.get("prepack"));
 ok(g[TRK].qty===trk0+2 && !("MS-PK-TRK-CVR" in pp1.counts) && pp1.defs.length===1 && pp1.defs[0].sku==="MS-PK-STD", "bundle removed: 2 bundles back as Tricklers ("+trk0+" -> "+g[TRK].qty+"), kit list keeps Standard only");
 kv.delete("lib:bundlefix1"); now+=3*60e3; await cron(); g=await get([TRK]); ok(g[TRK].qty===trk0+2, "bundle put-back never runs twice");
@@ -122,7 +124,7 @@ kv.delete("lib:bundlefix1"); now+=3*60e3; await cron(); g=await get([TRK]); ok(g
   lg.push({t:tt,key:"recv-cvr-1",kind:"store",vid:CVR,sku:"MS-TRK-COVER-BLK",op:"inc",qty:10,reason:"received"});
   lg.push({t:tt,key:"web-cvr-1",kind:"store",vid:CVR,sku:"MS-TRK-COVER-BLK",op:"dec",qty:1,reason:"web"});
   lg.push({t:tt,key:"web-cvr-2",kind:"store",vid:"e9b8fc74-2fa1-4f10-80e8-6d532448a82f",sku:"MS-TRK-CVR",op:"dec",qty:2,reason:"web"});
-  kv.set("invlog",JSON.stringify(lg)); }
+  tset("invlog",JSON.stringify(lg)); }
 g=await get([CVR]); ok(g[CVR].unlimited, "before the fix the cover shows not counted (what #4260 showed)");
 now+=3*60e3; await cron(); g=await get([CVR]);
 ok(!g[CVR].unlimited && g[CVR].qty===10-1-2+2, "cover now counted: 10 received - 1 sold alone - 2 in Trickler+cover listings + 2 from the bundles = "+g[CVR].qty);
