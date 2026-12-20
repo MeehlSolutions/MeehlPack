@@ -13,7 +13,7 @@ const money0 = v => "$"+Math.round(+v||0).toLocaleString();
 // ----- 7. supplies (boxes, tape, labels) -----
 const SUP={items:null, log:[], err:""};
 function loadSupplies(){ return apiJ("/api/supplies").then(r=>{ SUP.items=r.items||[]; SUP.log=r.log||[]; if(mode==="stock") renderStock(); }).catch(e=>{ SUP.err=errMsg(e); SUP.items=[]; }); }
-function supDefaults(){ return BOXES.map(b=>({name:b.name, box:b.name, count:0, low:10, perLabel:0, lead:14, unit:"boxes"})).concat([{name:"Packing tape", box:"", count:0, low:6, perLabel:0.05, lead:7, unit:"rolls"},{name:"4×6 shipping labels", box:"", count:0, low:200, perLabel:1, lead:7, unit:"labels"}]); }
+function supDefaults(){ return BOXES.filter(b=>!/^fx-?123 box$/i.test(b.name)).map(b=>({name:b.name, box:b.name, count:0, low:10, perLabel:0, lead:14, unit:"boxes"})).concat([{name:"Packing tape", box:"", count:0, low:6, perLabel:0.05, lead:7, unit:"rolls"},{name:"4×6 shipping labels", box:"", count:0, low:200, perLabel:1, lead:7, unit:"labels"}]); }
 function suppliesCard(){
   const c=el("div","card"); const head=el("div","order-head"); const hl=el("div");
   hl.append(el("div","order-no sm","Shipping supplies"), el("div","who","Boxes come off when a label is bought with that box. Tape and labels come off a set amount per label."));

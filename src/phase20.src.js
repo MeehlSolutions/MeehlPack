@@ -46,7 +46,7 @@ function ivRows(){
       pend:p, shelf:tracked?(ivOH()?(x.qty||0):(x.qty||0)+p):null, avail:tracked?(x.qty||0)-(ivOH()?p:0):null, cost:cost(sku,x.sku), last:last[x.variantId]||null, back:BACK_PREFIX.some(b=>norm(sku).startsWith(b)), combo:!!ivPick(sku)});
   }
   const defs=(d.prepack&&Array.isArray(d.prepack.defs))?d.prepack.defs:(typeof DEF_PACKS!=="undefined"?DEF_PACKS:[]);
-  for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:0, shelf:q, cost:ivCanCost()?prCostOf(k.sku).c:null, last:last[k.sku]||null, inCat:true}); }
+  for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:ivOH()?(pend.get(norm(k.sku))||0):0, shelf:q, avail:ivOH()?q-(pend.get(norm(k.sku))||0):undefined, cost:ivCanCost()?prCostOf(k.sku).c:null, last:last[k.sku]||null, inCat:true}); }
   for(const s of d.supplies||[]){ rows.push({key:"u:"+s.id, kind:"sup", id:s.id, sku:"", name:s.name, opt:"Packing supply"+(s.low?" · low at "+s.low:""), tracked:true, qty:+s.count||0, pend:0, shelf:+s.count||0, low:+s.low||0, cost:null, last:last[s.id]||null, inCat:true}); }
   return rows;
 }
@@ -165,7 +165,7 @@ function ivRow(r){
   const stCell=el("div","iv-n");
   if(!r.tracked) stCell.append(el("span","tag"+(r.back?" warn":""),r.back?"Backorder":"Not counted")); else stCell.append(el("b",null,ivNum(r.qty)));
   const nc=(t,l)=>{ const x=el("div","iv-n",t); x.dataset.l=l; return x; }; stCell.dataset.l=ivOH()?"On hand":"Store";
-  row.append(stCell, nc(r.pend?String(r.pend):"","Waiting"), (ivOH()&&r.kind==="store"?ivAvailCell(r):nc(r.tracked?ivNum(r.shelf):"","On shelf")),
+  row.append(stCell, nc(r.pend?String(r.pend):"","Waiting"), (ivOH()&&(r.kind==="store"||r.kind==="pp")?ivAvailCell(r):nc(r.tracked?ivNum(r.shelf):"","On shelf")),
     ivValCell(r), el("div","iv-last bt-sub",ivLastTxt(r.last)));
   const a=el("div","iv-act");
   if(r.combo){ a.append(el("span","bt-sub","Count its parts")); row.append(a); return row; }
@@ -191,6 +191,7 @@ function ivAdjust(r, start){
   const stat=(t,v)=>{ const s=el("div"); s.append(el("span","bt-sub",t), el("b",null,v)); info.append(s); };
   if(r.kind==="store" && ivOH()){ stat("On hand", r.tracked?ivNum(r.qty):"Unlimited"); stat("Waiting to ship", String(r.pend||0)); if(r.tracked) stat("Available", ivNum(r.avail)); }
   else if(r.kind==="store"){ stat("Store stock", r.tracked?ivNum(r.qty):"Unlimited"); stat("Waiting to ship", String(r.pend||0)); if(r.tracked) stat("On shelf", ivNum(r.shelf)); }
+  else if(r.kind==="pp" && ivOH()){ stat("Kits on shelf", ivNum(r.qty)); stat("Waiting to ship", String(r.pend||0)); stat(r.avail<0?"Backordered":"Available", ivNum(r.avail<0?-r.avail:r.avail)); } // a kit order waiting to ship holds a pre-built kit
   else stat(r.kind==="pp"?"Kits on shelf":"On hand", ivNum(r.qty));
   if(r.sku) stat("SKU", r.sku);
   box.append(info);
