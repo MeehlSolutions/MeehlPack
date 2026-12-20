@@ -31,6 +31,7 @@ async function ssPull31(env) {
 async function ssPullRoute31(req, env) {
   if (!pinOk(req, env)) return json({ error: "bad_pin" }, 401);
   if (req.method === "GET") { const last = (await env.PACK_KV.get("sspull1", "json").catch(() => null)) || {}; return json({ last: last.t || 0, configured: !!(env.SHIPSTATION_V1_KEY && env.SHIPSTATION_V1_SECRET) }); }
+  if (req.method !== "POST") return json({ error: "method" }, 405);
   return json(await ssPull31(env));
 }
 // ===== Phase 31 end =====

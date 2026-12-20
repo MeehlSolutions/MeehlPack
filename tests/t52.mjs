@@ -22,6 +22,7 @@ ok(!JSON.parse(kv.get("sspull1")||"{}").t,"failed pull doesn't start the 1-minut
 PULLSTATUS=200; [st,r]=await W("/api/ss/pull",{}); ok(r.ok && r.started && PULLS.length===2,"pull started");
 ok(PULLS[1].method==="POST" && PULLS[1].auth==="Basic "+Buffer.from("kk:ss").toString("base64"),"v1 Basic auth with key:secret");
 [st,r]=await W("/api/ss/pull",{}); ok(r.ok && r.skipped && PULLS.length===2,"second press within a minute doesn't call ShipStation again");
+{ const rr=await worker.fetch(new Request("http://t.local/api/ss/pull",{method:"PUT",headers:{"x-pack-pin":"1234"}}),env,{waitUntil(){}}); ok(rr.status===405 && PULLS.length===2,"PUT refused, no pull"); }
 [st,r]=await W("/api/ss/pull"); ok(r.configured && r.last>0,"GET gives last pull time");
 // ----- page -----
 kv.delete("sspull1");
@@ -40,6 +41,8 @@ const q0=QUEUE; await pg.click("#batchView button:text-is('Refresh')"); await pg
 ok(PULLS.length===3 && QUEUE>q0,"Refresh pulls from the stores and reloads the list");
 ok(/Asked ShipStation for new Squarespace orders just now/.test(await pg.locator("#batchView").innerText()),"queue shows when it last asked");
 await pg.evaluate(()=>loadQueue()); await pg.waitForTimeout(600); ok(PULLS.length===3,"auto reload doesn't pull");
+await pg.evaluate(()=>{ const b=document.createElement("button"); b.textContent="Refresh"; b.id="otherRf"; document.body.append(b); }); kv.delete("sspull1");
+await pg.click("#otherRf"); await pg.evaluate(()=>loadQueue()); await pg.waitForTimeout(600); ok(PULLS.length===3,"another Refresh button followed by a timed reload doesn't pull");
 kv.delete("sspull1"); await pg.keyboard.press("F9"); await pg.waitForTimeout(1200); ok(PULLS.length===4,"F9 pulls too");
 await pg.screenshot({path:"/tmp/t52.png"});
 await b.close(); ok(!errs.length,"no page errors"); console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);
