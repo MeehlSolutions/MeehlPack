@@ -14,8 +14,9 @@ async function costPatchMdt1(env) {
   const c = (await kvGet(env, "costs", null)) || { items: {}, fee: { pct: 2.9, fixed: 0.3 } }; c.items = c.items || {};
   const meta = await kvGet(env, "costmeta", {}); const t = Date.now();
   for (const [sku, v] of Object.entries(COST_PATCH_MDT1)) { c.items[sku] = v; meta[sku] = Object.assign({}, meta[sku] || {}, { sup: "MDT", note: "30% off MDT retail", src: "Patrick Dec 20 2026", t, who: "Station" }); }
-  c.t = t; await kvPut(env, "costs", c); await kvPut(env, "costmeta", meta); await kvPut(env, "costs:mdt1", { t, n: Object.keys(COST_PATCH_MDT1).length });
+  c.t = t; await kvPut(env, "costs", c); await kvPut(env, "costmeta", meta);
   await invLogAdd(env, [{ t, key: "costmdt1", who: "Station", kind: "note", op: "note", qty: null, reason: "other", note: "Set costs for 7 new MDT items at 30% off MDT retail", src: "price" }]);
+  await kvPut(env, "costs:mdt1", { t, n: Object.keys(COST_PATCH_MDT1).length });
   return true;
 }
 async function priceSeedOnce(env, who) {
