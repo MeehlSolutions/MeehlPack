@@ -21,6 +21,9 @@ s = rep(s, '    if (p === "/api/x/inv/push") return await push27Api(req, env, w)
 s = rep(s, '  "/api/x/inv/push": "Updated Squarespace stock",',
         '  "/api/x/inv/sqtrack": "Changed Squarespace tracking",\n  "/api/x/inv/orderin": "Marked order-in parts",\n  "/api/x/inv/push": "Updated Squarespace stock",', what="audit")
 
+# dayKey() read the wall clock while everything else uses Date.now(); one clock everywhere (tests fake Date.now)
+s = rep(s, "const dayKey = (d = new Date()) =>", "const dayKey = (d = new Date(Date.now())) =>", what="dayKey")
+
 # station page: phase 28 block goes after phase 27 (before the start block)
 i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)
 h = json.loads(s[i:j].rstrip().rstrip(";"))

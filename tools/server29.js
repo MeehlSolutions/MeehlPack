@@ -1,0 +1,202 @@
+// ===== Phase 29: safe shared counts, auto sync, item settings, purchase orders, snapshots, serials =====
+// Patrick (Dec 20): "Add all of that in please can you figure out how to fix all the issues you found as well?"
+// 1. Pre-built kit counts, supplies and the inventory history lived in single KV values that every save read, changed
+//    and wrote back. KV reads can be up to a minute stale, so two saves close together could lose one. They now live in
+//    the stock library (one Durable Object: every change applies in order). A save merges what it changed (count
+//    deltas, new history lines) into the current value instead of overwriting it. KV keeps a copy.
+// 2. Ticked items (Squarespace tracks stock) are sent to Squarespace on a schedule, so shipping can't leave them stale.
+// 3. Item settings (KV "itemcfg"): reorder point, reorder qty, vendor, lead days, shelf location, safety buffer, count
+//    every N days. Purchase orders (doc "purch"): incoming units, receive against the PO, expected dates.
+// 4. Year-end snapshots (doc "snap"), Trickler serial numbers (doc "serials").
+const DOC29 = new Set(["prepack", "supplies", "invlog", "purch", "serials", "snap", "itemcfg"]);
+const BASE29 = new WeakMap();
+const jk29 = x => JSON.stringify(x);
+// merge "next" (a caller's edited copy of "base") into "cur" (what is stored now)
+function merge29(k, cur, base, next) {
+  if (cur == null || base == null) return next;
+  const addLog = (c, b, n, cap) => { const seen = new Set((b || []).map(jk29)); const have = new Set((c || []).map(jk29)); const out = (c || []).slice(); for (const e of n || []) { const j = jk29(e); if (!seen.has(j) && !have.has(j)) out.push(e); } return cap ? out.slice(-cap) : out; };
+  if (k === "invlog") return addLog(cur, base, next, 5000);
+  if (k === "prepack") {
+    const out = Object.assign({}, cur, { counts: Object.assign({}, cur.counts || {}) });
+    const nc = next.counts || {}, bc = base.counts || {};
+    for (const s of new Set([...Object.keys(nc), ...Object.keys(bc)])) {
+      if (!(s in nc)) { delete out.counts[s]; continue; } // a kit taken off the list
+      const d = (nc[s] || 0) - (bc[s] || 0); if (d) out.counts[s] = (out.counts[s] || 0) + d;
+    }
+    if (jk29(next.defs) !== jk29(base.defs)) out.defs = next.defs;
+    out.log = addLog(cur.log, base.log, next.log, 600);
+    out.used = Object.assign({}, cur.used || {}, next.used || {});
+    for (const f of Object.keys(next)) if (!["counts", "defs", "log", "used"].includes(f) && jk29(next[f]) !== jk29(base[f])) out[f] = next[f];
+    for (const f of Object.keys(base)) if (!(f in next)) delete out[f];
+    return out;
+  }
+  if (k === "supplies") {
+    const bi = {}, ci = {}; for (const x of base.items || []) bi[x.id] = x; for (const x of cur.items || []) ci[x.id] = x;
+    const items = (next.items || []).map(n => { const b = bi[n.id], c = ci[n.id]; const it = Object.assign({}, n); if (b && c) it.count = Math.round(((+c.count || 0) + (+n.count || 0) - (+b.count || 0)) * 100) / 100; return it; });
+    const out = Object.assign({}, cur, next, { items, log: addLog(cur.log, base.log, next.log, 600) });
+    if (next.items == null) out.items = cur.items;
+    return out;
+  }
+  if (k === "purch" || k === "serials" || k === "snap" || k === "itemcfg") {
+    // maps keyed by id: take the ids this save changed or added; keep everyone else's
+    const out = Object.assign({}, cur);
+    for (const id of Object.keys(next)) if (jk29(next[id]) !== jk29(base[id])) out[id] = next[id];
+    for (const id of Object.keys(base)) if (!(id in next)) delete out[id];
+    return out;
+  }
+  return next;
+}
+// Durable Object side (StockLib hands "doc*" ops here)
+async function docOp29(st, op, b, J) {
+  const key = "doc:" + String(b.k || "");
+  if (!DOC29.has(String(b.k || ""))) return J({ error: "bad_doc" }, 400);
+  if (op === "doc-get") { const v = await st.get(key); return J(v === undefined ? { has: false } : { has: true, v }); }
+  if (op === "doc-seed") { const v = await st.get(key); if (v !== undefined) return J({ has: true, v }); await st.put(key, b.v); return J({ has: true, v: b.v, seeded: true }); }
+  if (op === "doc-put") { const cur = await st.get(key); const v = b.base === undefined ? b.v : merge29(b.k, cur === undefined ? null : cur, b.base, b.v); await st.put(key, v); return J({ ok: true, v }); }
+  if (op === "doc-log") { // append history lines; a key already there is a retried save
+    const cur = (await st.get(key)) || []; const es = Array.isArray(b.entries) ? b.entries : [];
+    if (es.length && es[0].key && cur.some(e => e.key === es[0].key)) return J({ ok: true, already: true });
+    const v = cur.concat(es).slice(-5000); await st.put(key, v); return J({ ok: true, n: v.length, v });
+  }
+  return J({ error: "not_found" }, 404);
+}
+const _kvGet29 = kvGet, _kvPut29 = kvPut;
+kvGet = async function (env, key, def) {
+  if (!env.STOCKLIB || !DOC29.has(key)) return _kvGet29(env, key, def);
+  let r = await libCall(env, "doc-get", { k: key });
+  if (r.status !== 200) return _kvGet29(env, key, def);
+  if (!r.body.has) { const kv = await _kvGet29(env, key, null); if (kv == null) return def; r = await libCall(env, "doc-seed", { k: key, v: kv }); }
+  const v = r.body.v; if (v == null || typeof v !== "object") return v == null ? def : v;
+  if (key !== "invlog") BASE29.set(v, JSON.parse(JSON.stringify(v))); // history is only appended (doc-log)
+  return v;
+};
+kvPut = async function (env, key, val, ttlDays) {
+  if (!env.STOCKLIB || !DOC29.has(key)) return _kvPut29(env, key, val, ttlDays);
+  const base = val && typeof val === "object" ? BASE29.get(val) : undefined;
+  const r = await libCall(env, "doc-put", { k: key, v: val, base });
+  if (r.status !== 200) return _kvPut29(env, key, val, ttlDays);
+  const v = r.body.v; if (v && typeof v === "object" && key !== "invlog") BASE29.set(val, JSON.parse(JSON.stringify(v)));
+  try { await _kvPut29(env, key, v, ttlDays); } catch (e) {} // copy kept in KV
+};
+const _invLogAdd29 = invLogAdd;
+invLogAdd = async function (env, entries) {
+  if (!entries || !entries.length) return;
+  if (!env.STOCKLIB) return _invLogAdd29(env, entries);
+  await kvGet(env, "invlog", []); // seeds the library from KV the first time
+  const r = await libCall(env, "doc-log", { k: "invlog", entries });
+  if (r.status !== 200) return _invLogAdd29(env, entries);
+  if (Array.isArray(r.body.v)) try { await _kvPut29(env, "invlog", r.body.v); } catch (e) {} // copy kept in KV
+};
+
+// ----- auto sync: ticked items go to Squarespace every 20 minutes (cron runs every 2) -----
+async function autoPush29(env) {
+  if (!env.PACK_KV || !env.SQUARESPACE_API_KEY || !(await onhand27(env))) return { skip: true };
+  const last = await kvGet(env, "push29", null); if (last && Date.now() - last.at < 20 * 60e3) return { skip: true };
+  const ov = await sqOv28(env); const vids = Object.keys(ov).filter(v => ov[v] === true);
+  await kvPut(env, "push29", { at: Date.now() });
+  if (!vids.length) return { none: true };
+  const r = await libPush27(env, vids); await kvPut(env, "push29", { at: Date.now(), pushed: r.pushed, errs: r.errs, changes: (r.changes || []).slice(0, 50) });
+  return { pushed: r.pushed, errs: r.errs };
+}
+
+// ----- item settings -----
+const CFG29_F = { rp: [0, 100000], rq: [0, 100000], lead: [0, 365], buf: [0, 100000], every: [0, 365] };
+function cfgClean29(c) {
+  const o = {}; c = c || {};
+  for (const [f, [lo, hi]] of Object.entries(CFG29_F)) if (c[f] !== "" && c[f] != null && Number.isFinite(+c[f])) o[f] = Math.max(lo, Math.min(hi, Math.round(+c[f])));
+  if (c.vendor) o.vendor = clip(c.vendor, 60).trim(); if (c.loc) o.loc = clip(c.loc, 30).trim();
+  if (c.sq) o.sq = clip(String(c.sq).toUpperCase(), 60).trim(); // the Squarespace SKU when it differs (old SQ codes)
+  return o;
+}
+// ----- purchase orders: { id: {id, n, vendor, made, by, eta, note, status, lines:[{sku, vid, name, qty, got, cost}]} } -----
+function poStatus29(p) { const ls = p.lines || []; if (p.status === "cancelled") return "cancelled"; if (!ls.length) return "draft"; const got = ls.reduce((a, l) => a + Math.min(l.got || 0, l.qty), 0), all = ls.reduce((a, l) => a + l.qty, 0); return got >= all ? "received" : got > 0 ? "partial" : (p.sent ? "open" : "draft"); }
+async function x29(req, env, url, w, b) {
+  const op = url.pathname.slice("/api/x/inv2/".length); b = b || {};
+  const lead = (ROLE_N[w.role] || 0) >= 2, need = () => json({ error: "role", message: "A Lead or Admin has to do that." }, 403);
+  try {
+    if (op === "cfg") {
+      if (req.method === "GET") return json({ cfg: await kvGet(env, "itemcfg", {}) });
+      if (!lead) return need();
+      const sku = clip(String(b.sku || "").toUpperCase(), 60); if (!sku) return json({ error: "bad_sku" }, 400);
+      const all = await kvGet(env, "itemcfg", {}); const c = cfgClean29(Object.assign({}, b.cfg, { sq: b.sq && String(b.sq).toUpperCase() !== sku ? b.sq : "" }));
+      if (Object.keys(c).filter(k => k !== "sq").length) all[sku] = c; else delete all[sku];
+      await kvPut(env, "itemcfg", all);
+      await invLogAdd(env, [{ t: Date.now(), key: "cfg-" + crypto.randomUUID(), who: w.name, kind: "store", sku, name: clip(b.name, 120), op: "cfg", qty: null, reason: "cfg", note: Object.entries(c).map(([k, v]) => k + " " + v).join(", ") || "settings cleared", src: "inventory" }]);
+      return json({ ok: true, cfg: all });
+    }
+    if (op === "po") {
+      const all = await kvGet(env, "purch", {});
+      if (req.method === "GET") { const list = Object.values(all).sort((a, z) => (z.made || 0) - (a.made || 0)); list.forEach(p => p.st = poStatus29(p)); return json({ po: list }); }
+      if (!lead) return need();
+      const act = String(b.action || "");
+      if (act === "save") {
+        const id = /^po-[a-z0-9-]{4,40}$/.test(b.id || "") ? b.id : "po-" + Date.now().toString(36);
+        const old = all[id];
+        const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 100).map(l => ({ sku: clip(String(l.sku || "").toUpperCase(), 60), vid: UUID.test(l.vid || "") ? l.vid : "", name: clip(l.name, 120), qty: Math.max(0, Math.min(100000, Math.round(+l.qty || 0))), got: 0, cost: l.cost === "" || l.cost == null || !Number.isFinite(+l.cost) ? null : Math.round(+l.cost * 100) / 100 })).filter(l => l.sku && l.qty > 0);
+        if (old) for (const l of lines) { const o = (old.lines || []).find(x => x.sku === l.sku); if (o) l.got = Math.min(o.got || 0, l.qty); }
+        const n = old ? old.n : Object.keys(all).length + 1;
+        all[id] = { id, n, vendor: clip(b.vendor, 60).trim(), made: old ? old.made : Date.now(), by: old ? old.by : w.name, eta: /^\d{4}-\d{2}-\d{2}$/.test(b.eta || "") ? b.eta : "", note: clip(b.note, 300), sent: !!b.sent || !!(old && old.sent), status: "", lines, rec: old ? old.rec || [] : [] };
+        await kvPut(env, "purch", all); return json({ ok: true, po: all[id] });
+      }
+      const p = all[String(b.id || "")]; if (!p) return json({ error: "not_found", message: "That purchase order isn't there any more." }, 404);
+      if (act === "cancel") { p.status = "cancelled"; await kvPut(env, "purch", all); return json({ ok: true, po: p }); }
+      if (act === "delete") { if (poStatus29(p) !== "draft" && poStatus29(p) !== "cancelled") return json({ error: "has_receipts", message: "Only a draft or cancelled PO can be deleted." }, 409); delete all[p.id]; await kvPut(env, "purch", all); return json({ ok: true }); }
+      if (act === "receive") {
+        // lines: [{sku, qty}] -> stock goes up through the station's normal stock adjust (logged as Received, Squarespace updated)
+        const key = /^[A-Za-z0-9-]{8,64}$/.test(b.key || "") ? b.key : crypto.randomUUID();
+        if ((p.rec || []).some(r => r.key === key)) return json({ ok: true, already: true, po: p });
+        const got = []; const inc = [];
+        for (const r of (Array.isArray(b.lines) ? b.lines : []).slice(0, 100)) {
+          const l = (p.lines || []).find(x => x.sku === String(r.sku || "").toUpperCase()); const q = Math.round(+r.qty || 0);
+          if (!l || !(q > 0) || q > 100000) continue;
+          got.push({ sku: l.sku, qty: q }); if (l.vid) inc.push({ variantId: l.vid, quantity: q, sku: l.sku, name: l.name });
+        }
+        if (!got.length) return json({ error: "nothing", message: "Type how many arrived." }, 400);
+        const inv = inc.length ? (await libCall(env, "get", { ids: inc.map(x => x.variantId) })).body.inventory || [] : [];
+        const tracked = new Set(inv.filter(x => !x.isUnlimited && !x.combo).map(x => x.variantId));
+        const ops = inc.filter(x => tracked.has(x.variantId)).map(x => ({ variantId: x.variantId, quantity: x.quantity }));
+        if (ops.length) {
+          const r = await sq(env, "/adjustments", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ incrementOperations: ops }) });
+          if (!(r.status === 204 || r.ok)) return json({ error: "stock", message: "Stock didn't take the receipt (" + r.status + "). Nothing was saved." }, 502);
+          const before = {}; for (const x of inv) before[x.variantId] = x.quantity;
+          await invLogAdd(env, inc.filter(x => tracked.has(x.variantId)).map(x => ({ t: Date.now(), key, who: w.name, kind: "store", vid: x.variantId, sku: x.sku, name: clip(x.name, 120), op: "inc", qty: x.quantity, before: before[x.variantId], after: before[x.variantId] + x.quantity, reason: "received", note: "PO " + p.n + (p.vendor ? " · " + p.vendor : ""), src: "po" })));
+          await pushAfter27(env, ops.map(o => o.variantId));
+        }
+        for (const g of got) { const l = p.lines.find(x => x.sku === g.sku); l.got = (l.got || 0) + g.qty; }
+        p.rec = (p.rec || []).concat([{ key, t: Date.now(), who: w.name, lines: got }]).slice(-200);
+        await kvPut(env, "purch", all);
+        return json({ ok: true, po: Object.assign({ st: poStatus29(p) }, p), counted: ops.length, notCounted: got.length - ops.length });
+      }
+      return json({ error: "bad_action" }, 400);
+    }
+    if (op === "snap") {
+      const all = await kvGet(env, "snap", {});
+      if (req.method === "GET") { const id = url.searchParams.get("id"); if (id) return json({ snap: all[id] || null }); return json({ snaps: Object.values(all).map(s => ({ id: s.id, t: s.t, who: s.who, label: s.label, units: s.units, value: s.value, n: (s.rows || []).length })).sort((a, z) => z.t - a.t) }); }
+      if (!lead) return need();
+      if (b.action === "delete") { delete all[String(b.id || "")]; await kvPut(env, "snap", all); return json({ ok: true }); }
+      // the page sends the rows it shows (on hand, cost); the server stamps and keeps them
+      const rows = (Array.isArray(b.rows) ? b.rows : []).slice(0, 3000).map(r => ({ sku: clip(r.sku, 60), name: clip(r.name, 120), kind: clip(r.kind, 8), qty: +r.qty || 0, cost: r.cost == null || !Number.isFinite(+r.cost) ? null : +r.cost }));
+      const id = "snap-" + Date.now().toString(36);
+      const units = rows.reduce((a, r) => a + Math.max(0, r.qty), 0), value = Math.round(rows.reduce((a, r) => a + (r.cost != null && r.qty > 0 ? r.cost * r.qty : 0), 0) * 100) / 100;
+      all[id] = { id, t: Date.now(), who: w.name, label: clip(b.label, 80) || "Inventory snapshot", rows, units, value };
+      const ids = Object.values(all).sort((a, z) => z.t - a.t).map(s => s.id); for (const old of ids.slice(24)) delete all[old]; // keep 24
+      await kvPut(env, "snap", all); return json({ ok: true, snap: { id, t: all[id].t, units, value, n: rows.length } });
+    }
+    if (op === "serial") {
+      const all = await kvGet(env, "serials", {});
+      if (req.method === "GET") {
+        const q = clip(String(url.searchParams.get("q") || "").trim().toUpperCase(), 40), order = clip(url.searchParams.get("order") || "", 40);
+        const list = Object.entries(all).map(([s, v]) => Object.assign({ serial: s }, v));
+        return json({ serials: (q ? list.filter(x => x.serial.includes(q)) : order ? list.filter(x => String(x.order) === order) : list.sort((a, z) => z.t - a.t).slice(0, 200)) });
+      }
+      const serial = clip(String(b.serial || "").trim().toUpperCase(), 40); if (!/^[A-Z0-9-]{3,40}$/.test(serial)) return json({ error: "bad_serial", message: "Serials are 3 to 40 letters, digits or dashes." }, 400);
+      if (b.action === "remove") { if (!lead) return need(); delete all[serial]; await kvPut(env, "serials", all); return json({ ok: true }); }
+      const order = clip(String(b.order || ""), 40); if (!order) return json({ error: "bad_order" }, 400);
+      if (all[serial] && String(all[serial].order) !== order) return json({ error: "used", message: "Serial " + serial + " is already on order " + all[serial].order + "." }, 409);
+      all[serial] = { order, sku: clip(b.sku, 60), t: Date.now(), who: w.name, name: clip(b.name, 80) };
+      await kvPut(env, "serials", all); return json({ ok: true, serial, rec: all[serial] });
+    }
+    return json({ error: "not_found" }, 404);
+  } catch (e) { return json({ error: "server_error", message: String(e.message || e) }, 500); }
+}
+// ===== Phase 29 end =====

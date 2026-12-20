@@ -50,6 +50,7 @@ async function libPush27(env, vids) {
   const inv = (await libCall(env, "get", {})).body.inventory || [];
   const pend = (await pendAll27(env)).by;
   const ov = typeof sqOv28 === "function" ? await sqOv28(env) : null, on28 = x => !ov || sqOn28(ov, x); // Squarespace tracking boxes (phase 28)
+  const cfg29 = {}; if (typeof x29 === "function") for (const [k, c] of Object.entries(await kvGet(env, "itemcfg", {}))) { cfg29[k] = c; if (c && c.sq) cfg29[n23(c.sq)] = c; } // by station SKU and Squarespace SKU
   const bySku = {}, byVid = {}; for (const x of inv) { byVid[x.variantId] = x; if (x.sku) bySku[n23(x.sku)] = x; }
   const avail = x => {
     const u = n23(x.sku), k = LIB_K[u];
@@ -69,7 +70,7 @@ async function libPush27(env, vids) {
     const a = avail(x); let want;
     if (a === null || (ov ? !LIB_K[n23(x.sku)] && !on28(x) : libAlwaysUnl(it.sku))) want = null; // a listing made from parts follows its ticked parts
     else if (a <= 0 && libBack(env, it.sku) && !(ov && ov[x.variantId] === true)) want = null; // a ticked box sells out at 0
-    else want = Math.max(0, a);
+    else want = Math.max(0, a - (+((cfg29[n23(it.sku)] || {}).buf) || 0)); // safety buffer held back from the site (phase 29)
     const have = it.isUnlimited ? null : (it.quantity ?? 0);
     if (want === have) continue;
     changes.push({ sku: it.sku || "", name: clip(it.descriptor || x.descriptor || "", 80), from: have, to: want });

@@ -41,7 +41,7 @@ async function inv20(req, env, url, body) {
       return json({ inventory, invErr, pending: pend, pendErr, prepack: { defs: Array.isArray(pp.defs) ? pp.defs : null, counts: pp.counts || {} }, supplies: sup.items || [], costs: costs.items || {}, last, reasons: INV_REASONS, t: Date.now() });
     }
     if (op === "log" && req.method === "GET") {
-      const k = clip(url.searchParams.get("k") || "", 64); const n = Math.min(1000, Math.max(1, parseInt(url.searchParams.get("n"), 10) || 300));
+      const k = clip(url.searchParams.get("k") || "", 64); const n = Math.min(5000, Math.max(1, parseInt(url.searchParams.get("n"), 10) || 300));
       let log = await kvGet(env, "invlog", []);
       if (k) log = log.filter(e => e.vid === k || e.id === k || (e.sku && e.sku.toUpperCase() === k.toUpperCase()));
       return json({ log: log.slice(-n).reverse(), reasons: INV_REASONS });

@@ -114,6 +114,49 @@ await pg.evaluate(()=>{ IV.sec="stock"; renderBoard(); });
     await apiJ("/api/x/inv/adjust",{reason:"received", lines:[{kind:"store", vid:v, op:"inc", qty:1, sku:"MS-TRK", name:"Trickler"}]});
     boAuto28At=0; await boAuto28(); await new Promise(r=>setTimeout(r,800)); return Object.keys(BOM).sort().join(","); }, TRK);
   ok(r1==="4302", "mark on #4303 (Trickler in stock, received after the mark) cleared; #4302 (Berger short) stays ("+r1+")"); }
+// ===== phase 29 (page) =====
+// allocation: 1 cover on the shelf, #4300 and #4301 each need one: the older order gets it
+lib.m.items[CVR].q=1; await pg.evaluate(async()=>{ await loadStock(); A29.at=0; });
+await pg.waitForTimeout(500);
+const al=await pg.evaluate(()=>{ A29.at=0; return ["4300","4301"].map(n=>n+"="+orderStock(Q.list.find(x=>String(x.number)===n))).join(" "); });
+ok(/4300=(ready|untracked)/.test(al) && /4301=back/.test(al), "oldest order gets the 1 cover, the newer one is Backordered ("+al+")");
+const bi2=await pg.evaluate(()=>boItems(Q.list.find(x=>String(x.number)==="4301")).map(i=>i.key).join(","));
+ok(/COVER/.test(bi2), "Backorders tab lists the cover for #4301 ("+bi2+")");
+// sections
+await pg.evaluate(()=>{ IV.sec="stock"; IV.fsq="any"; IV.fst="any"; IV.fbr=""; IV.f="all"; IV.q=""; ivLoad(true); }); await pg.waitForTimeout(2500);
+ok(await pg.locator('.iv-sec:has-text("To order")').count()===1 && await pg.locator('.iv-sec:has-text("Purchase orders")').count()===1 && await pg.locator('.iv-sec:has-text("Reports")').count()===1, "Inventory has To order, Purchase orders and Reports");
+// item settings on Berger
+await pg.locator('.iv-r[data-k="s:'+BER+'"] button:has-text("Settings")').click(); await pg.waitForTimeout(300);
+const fz=pg.locator(".mc-modal-open .i29-f input"); await fz.nth(0).fill("3"); await fz.nth(1).fill("10"); await fz.nth(2).fill("Berger Bullets"); await fz.nth(4).fill("B2");
+await pg.locator(".mc-modal-open button:has-text('Save')").click(); await pg.waitForTimeout(1200);
+ok(await pg.evaluate(()=>I29.cfg["BER-HT-264-140-500"]&&I29.cfg["BER-HT-264-140-500"].rp===3&&I29.cfg["BER-HT-264-140-500"].loc==="B2"&&I29.cfg["BER-HT-264-140-500"].sq==="26714"), "Berger settings saved from the dialog");
+ok(await pg.locator('.iv-r[data-k="s:'+BER+'"] .tag:has-text("Shelf B2")').count()===1, "row shows its shelf");
+// To order: Berger (available -1 with reorder point 3) under its vendor, make a PO
+await pg.evaluate(()=>{ IV.sec="reorder"; renderBoard(); }); await pg.waitForTimeout(500);
+ok(await pg.locator('.i29-group:has-text("Berger Bullets")').count()===1, "To order groups Berger under its vendor");
+await pg.locator('.i29-group:has-text("Berger Bullets") button:has-text("Make purchase order")').click(); await pg.waitForTimeout(300);
+await pg.locator(".mc-modal-open button:has-text('Save as sent')").click(); await pg.waitForTimeout(2000);
+let pos=await pg.evaluate(()=>I29.po.map(p=>p.vendor+":"+p.st+":"+p.lines.map(l=>l.sku+"x"+l.qty).join("|")));
+ok(pos.some(x=>/^Berger Bullets:open:BER-HT-264-140-500x\d+/.test(x)), "PO made from To order and sent ("+pos.join(" ; ")+")");
+await pg.evaluate(()=>{ IV.sec="stock"; renderBoard(); }); await pg.waitForTimeout(300);
+ok(await pg.locator('.iv-r[data-k="s:'+BER+'"] .tag:has-text("on order")').count()===1, "Berger shows units on order");
+// receive part of it on the PO screen
+await pg.evaluate(()=>{ IV.sec="po"; renderBoard(); }); await pg.waitForTimeout(300);
+const ber0=lib.m.items[BER].q;
+await pg.locator('.i29-group button:has-text("Receive")').first().click(); await pg.waitForTimeout(300);
+await pg.locator(".mc-modal-open .qin").first().fill("2"); await pg.locator(".mc-modal-open button:has-text('Receive')").last().click(); await pg.waitForTimeout(2500);
+ok(lib.m.items[BER].q===ber0+2, "received 2 against the PO: Berger "+ber0+" -> "+lib.m.items[BER].q);
+pos=await pg.evaluate(()=>I29.po.map(p=>p.st)); ok(pos.includes("partial"), "PO partly received ("+pos.join(",")+")");
+// reports + snapshot
+await pg.evaluate(()=>{ IV.sec="rep"; renderBoard(); }); await pg.waitForTimeout(1500);
+ok(await pg.locator('.i29-group:has-text("Movement")').count()===1 && await pg.locator('.i29-group:has-text("Not selling")').count()===1, "Reports shows movement and not-selling lists");
+pg.once("dialog", d=>d.accept("Year-end 2026"));
+await pg.locator('button:has-text("Take snapshot now")').click(); await pg.waitForTimeout(2000);
+ok(await pg.locator('.i29-group:has-text("Year-end 2026")').count()===1, "snapshot taken and listed");
+// due to count filter exists
+await pg.evaluate(()=>{ IV.sec="stock"; renderBoard(); }); await pg.waitForTimeout(300);
+ok(await pg.locator('.iv-filt select option[value="due"]').count()===1, "Stock status has Due to count");
+await pg.screenshot({path:D+"phase29.png"});
 // receive page reads on-hand too
 await pg.goto("http://t.local/receive"); await pg.waitForTimeout(1500);
 ok(await pg.evaluate(()=>typeof onhand!=="undefined" && onhand===true), "Receive page knows counts are on hand");

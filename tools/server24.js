@@ -95,6 +95,8 @@ export class StockLib {
       }
       return J({ ok: true, kits });
     }
+    if (op.startsWith("doc-") && typeof docOp29 === "function") { // shared docs (phase 29): one change at a time
+      const run = (this.q29 || Promise.resolve()).then(() => docOp29(this.st, op, b, J)); this.q29 = run.catch(() => {}); return run; }
     return J({ error: "not_found" }, 404);
   }
 }

@@ -51,7 +51,8 @@ function ivRows(){
   return rows;
 }
 const ivLowAt=()=>typeof LOWSTOCK!=="undefined"?LOWSTOCK:2;
-const ivIsLow=r=>r.tracked && r.kind!=="pp" && (r.kind==="sup"?(r.low>0 && r.qty<=r.low):r.qty<=ivLowAt());
+// an item's own reorder point (phase 29 settings) replaces the shop-wide low level
+const ivIsLow=r=>r.tracked && (r.kind!=="pp" || (r.cfg&&r.cfg.rp!=null)) && (r.kind==="sup"?(r.low>0 && r.qty<=r.low):(r.avail!=null?r.avail:r.qty)<=(r.cfg&&r.cfg.rp!=null?r.cfg.rp:ivLowAt()));
 const ivToday=t=>t && new Date(t).toDateString()===new Date().toDateString();
 const IV_FILTERS=[["all","All"],["low","Low"],["out","Out"],["waiting","Waiting to ship"],["kits","Pre-packed kits"],["back","Backorder"],["changed","Changed today"],["nocat","Not in catalog"]];
 // three separate lists (Patrick, Dec 19): stocked parts, custom order (not counted, still received and shipped), shipping supplies
