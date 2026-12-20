@@ -56,6 +56,8 @@ ok(/warn/.test(tags.ber) && /Backordered · 1 on the shelf, needs 2/.test(tags.b
 ok(/ok/.test(tags.trk) && /On shelf · 4/.test(tags.trk) && !/spare/.test(tags.trk), "on hand 4: On shelf · 4 ("+tags.trk+")");
 const os=await pg.evaluate(()=>Q.list.map(x=>x.number+"="+orderStock(x)));
 ok(os.includes("4302=back") && os.includes("4300=back") && os.includes("4303=ready") && !os.some(o=>/short/.test(o)), "queue: Berger x2 and cover Backorder, Trickler In stock ("+os.join(" ")+")");
+const bi=await pg.evaluate(()=>{ const f=n=>boItems(Q.list.find(x=>String(x.number)===n)).map(i=>i.key).join(","); return {b:f("4302"), t:f("4303")}; });
+ok(/26714|BER-HT-264/.test(bi.b) && bi.t==="", "Backorders tab lists the short Berger line and nothing for the in-stock Trickler ("+JSON.stringify(bi)+")");
 await pg.evaluate(()=>$("tabBatch").click()); await pg.waitForTimeout(800);
 const boardTxt=await pg.locator(".g-row").allInnerTexts().catch(()=>[]);
 ok(boardTxt.some(t=>/4302/.test(t) && /Backorder/i.test(t)) && !boardTxt.some(t=>/\bShort\b/.test(t)), "board stock column says Backorder, never Short");

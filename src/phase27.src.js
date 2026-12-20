@@ -19,14 +19,26 @@ stockBadge=function(skus, row){
   b.title="Not enough on the shelf for this order, so it's backordered. If the shelf has more, fix the count in Inventory."; return b;
 };
 // queue and board: an order needing more of a counted item than is on the shelf is a backorder
+// a line is short when every counted SKU it could use has less on the shelf than the line needs
+function short27(r){
+  if(!ONHAND27 || !r || r.np || r.pack || r.unknown) return false; if(typeof kitOfRow==="function" && kitOfRow(r)) return false;
+  const st=(r.any||[]).map(stockOf).filter(s=>s && !s.unlimited && !s.pack && typeof s.qty==="number");
+  return !!st.length && st.every(s=>s.qty<r.need);
+}
 const _orderStock27=orderStock;
 orderStock=function(x){
   const k=_orderStock27.apply(this, arguments); if(k!=="ready" || !ONHAND27) return k;
   try{ const rows=applyPrepacks(buildRows((x.items||[]).map(i=>({sku:i.sku, qty:i.qty, name:i.name}))));
-    for(const r of rows){ if(r.np || r.pack || r.unknown) continue; if(typeof kitOfRow==="function" && kitOfRow(r)) continue;
-      const st=(r.any||[]).map(stockOf).filter(s=>s && !s.unlimited && !s.pack && typeof s.qty==="number");
-      if(st.length && st.every(s=>s.qty<r.need)) return "back"; }
+    if(rows.some(short27)) return "back";
   }catch(e){}
   return k;
 };
+// Backorders tab and backorder email: a short line is one of the backorder items
+if(typeof rowBack21==="function"){ const _rowBack27=rowBack21; rowBack21=function(r){ return _rowBack27.apply(this, arguments) || short27(r); }; }
+if(typeof openBackorder==="function"){ const _ob27=openBackorder; openBackorder=function(){
+  const prev=stockKind, m=new Set(); (order&&order.rows||[]).forEach(r=>{ if(short27(r)) (r.any||[]).forEach(s=>m.add(s)); });
+  if(!m.size) return _ob27.apply(this, arguments);
+  stockKind=s=>m.has(s)?"back":prev(s);
+  try{ return _ob27.apply(this, arguments); } finally{ stockKind=prev; }
+}; }
 /* ---------- Phase 27 end ---------- */
