@@ -16,8 +16,9 @@
 const I29={cfg:{}, po:[], log:null, at:0, busy:false, err:"", snaps:null, per:+store.get("i29Per")||90};
 async function i29Load(force){
   if(I29.busy || (!force && Date.now()-I29.at<120000)) return; I29.busy=true;
-  try{ const [c,p,l]=await Promise.all([apiJ("/api/x/inv2/cfg"), apiJ("/api/x/inv2/po"), apiJ("/api/x/inv/log?n=5000")]);
-    I29.cfg=c.cfg||{}; I29.po=p.po||[]; I29.log=l.log||[]; I29.at=Date.now(); I29.err=""; A29.at=0; }
+  try{ const [c,p,l,h]=await Promise.all([apiJ("/api/x/inv2/cfg"), apiJ("/api/x/inv2/po"), apiJ("/api/x/inv/log?n=5000"), apiJ("/api/x/inv2/hold").catch(()=>({holds:[]}))]);
+    I29.cfg=c.cfg||{}; I29.po=p.po||[]; I29.log=l.log||[]; I29.holds=h.holds||[];
+    let t0=Date.now(); for(const e of I29.log){ if(e.t && e.t<t0) t0=e.t; } I29.span=Math.max(1, Math.min(90, (Date.now()-t0)/i29Day)); /* days of history */ I29.at=Date.now(); I29.err=""; A29.at=0; }
   catch(e){ I29.err=errMsg(e); }
   I29.busy=false; if(typeof BT!=="undefined" && BT.view==="inv") renderBoard();
 }
@@ -27,6 +28,16 @@ const i29Lead=()=>typeof isAtLeast==="function"?isAtLeast("lead"):true;
 const i29Day=864e5;
 const i29Ymd=t=>new Date(t).toLocaleDateString(undefined,{month:"numeric",day:"numeric",year:"2-digit"});
 const i29Open=p=>p.st==="open"||p.st==="partial";
+// reorder suggestion from what the item really ships: recent sales weigh more than older ones, the lead time says how
+// far ahead to look, and half the lead-time demand is kept as a cushion. A fixed reorder point on the item wins.
+function i29Sug(r){
+  const m=r.mv||{}, span=Math.max(7, I29.span||1), d30=(m.out30||0)/Math.min(30,span), d90=(m.out90||0)/Math.min(90,span);
+  const rate=span>=45?d30*.6+d90*.4:d90; if(!(rate>0)) return null;
+  const lead=(r.cfg&&r.cfg.lead)||21, safety=Math.ceil(rate*lead*.5), rp=Math.ceil(rate*lead)+safety;
+  const have=(r.avail!=null?r.avail:r.qty)+(r.inc||0), days=have>0?Math.floor(have/rate):0;
+  return {rate, wk:Math.round(rate*70)/10, trend:span>=45&&d90>0?d30/d90:null, lead, safety, rp, upTo:Math.ceil(rate*(lead+30))+safety, have, days, orderIn:Math.floor(days-lead-safety/rate), span:Math.round(I29.span||1)};
+}
+const i29Trend=s=>s&&s.trend!=null?(s.trend>=1.25?" · selling faster":s.trend<=.75?" · slowing down":""):"";
 // units on order (sent POs not fully received) and the earliest expected date, by SKU
 function i29Incoming(){ const m={}; for(const p of I29.po||[]){ if(!i29Open(p)) continue; for(const l of p.lines||[]){ const left=Math.max(0,l.qty-(l.got||0)); if(!left) continue; const x=m[l.sku]||(m[l.sku]={qty:0, eta:"", po:[]}); x.qty+=left; if(p.eta && (!x.eta || p.eta<x.eta)) x.eta=p.eta; x.po.push(p.n); } } return m; }
 // history in the chosen period: in / out / adjusted, last count, by row key
@@ -52,9 +63,12 @@ ivRows=function(){
   // cycle-count tiers: fastest 20% weekly, next 30% monthly, the rest quarterly (an item's own setting wins)
   const counted=rows.filter(r=>r.tracked && !r.combo && r.kind!=="sup").sort((a,b)=>((mv[b.key]||{}).out90||0)-((mv[a.key]||{}).out90||0));
   const tier={}; counted.forEach((r,i)=>{ tier[r.key]=i<Math.ceil(counted.length*.2)?7:i<Math.ceil(counted.length*.5)?30:90; });
+  const hb={}; for(const h of I29.holds||[]){ if(h.eff) hb[h.vid]=(hb[h.vid]||0)+h.eff; }
   for(const r of rows){
+    r.holds=r.vid?(I29.holds||[]).filter(h=>h.vid===r.vid):[]; r.held=(r.vid&&hb[r.vid])||0; if(r.held && r.avail!=null) r.avail-=r.held; // held units aren't available to other orders
     const k=norm(r.sku||""); r.cfg=(k && I29.cfg[k])||null; const x=k&&inc[k]; r.inc=x?x.qty:0; r.eta=x?x.eta:""; r.poN=x?x.po:[];
     const m=mv[r.key]||{}; r.mv=m; r.every=r.cfg&&r.cfg.every?r.cfg.every:tier[r.key]||0;
+    r.sug=(r.tracked && !r.combo && r.kind==="store" && !r.oi && I29.log)?i29Sug(r):null; r.rpEff=r.cfg&&r.cfg.rp!=null?r.cfg.rp:r.sug?r.sug.rp:null;
     r.due=!!(r.tracked && !r.combo && r.kind!=="sup" && r.every && I29.log && (!m.lastCount || Date.now()-m.lastCount>r.every*i29Day));
   }
   return rows;
@@ -78,18 +92,18 @@ ivRow=function(r){
 };
 function i29Settings(r){
   const {box,close}=modal("Item settings · "+r.name, 560); const c=r.cfg||{};
-  const per30=((r.mv||{}).out30||0)/30, sug=per30>0?Math.ceil(per30*((c.lead||21))):null;
-  box.append(el("p","hint",(r.opt?r.opt+" · ":"")+(r.sku||"")+(per30>0?" · ships about "+(Math.round(per30*70)/10)+" a week":" · nothing shipped in 30 days")));
+  const sg=r.sug||i29Sug(r), sug=sg?sg.rp:null;
+  box.append(el("p","hint",(r.opt?r.opt+" · ":"")+(r.sku||"")+(sg?" · ships about "+sg.wk+" a week"+i29Trend(sg)+(sg.span<30?" (from "+sg.span+" day"+(sg.span===1?"":"s")+" of history)":""):" · nothing shipped yet in the station's history")));
   const f={}; const grid=el("div","i29-grid");
   const fld=(k,label,hint,type,val)=>{ const w=el("label","i29-f"); w.append(el("span",null,label)); const i=el("input","txt"); i.type=type||"number"; if(i.type==="number"){ i.min="0"; i.step="1"; i.inputMode="numeric"; } i.value=val==null?"":val; if(hint) i.placeholder=hint; w.append(i); f[k]=i; grid.append(w); };
-  fld("rp","Reorder point",sug!=null?"suggested "+sug:"e.g. 5","number",c.rp);
+  fld("rp","Reorder point",sug!=null?"blank = follow sales (now "+sug+")":"blank = follow sales","number",c.rp);
   fld("rq","Reorder quantity","how many to order","number",c.rq);
   fld("vendor","Vendor","e.g. Berger, Blue Collar","text",c.vendor);
   fld("lead","Lead days","days to arrive","number",c.lead);
   fld("loc","Shelf location","e.g. A3","text",c.loc);
   if(r.kind==="store") fld("buf","Safety buffer","held back from Squarespace","number",c.buf);
   fld("every","Count every (days)",r.every?"now "+r.every+" (by sales)":"","number",c.every);
-  box.append(grid, el("p","hint","Reorder point: when available plus on order drops to this, the item shows Low and goes on To order. Safety buffer only matters when Squarespace tracks stock: the site shows that many fewer."));
+  box.append(grid, el("p","hint","Reorder point: leave it blank and the station works it out from what the item ships each week and its lead days, and moves it as sales change. Type a number to fix it. When available plus on order drops to the point, the item shows Low and goes on To order. Safety buffer only matters when Squarespace tracks stock: the site shows that many fewer."));
   const go=el("button","btn","Save"); go.type="button";
   go.onclick=async()=>{ go.disabled=true; const cfg={}; for(const [k,i] of Object.entries(f)) cfg[k]=i.value.trim();
     try{ const res=await apiJ("/api/x/inv2/cfg",{sku:r.sku, sq:r.sqSku||"", name:r.name, cfg}); I29.cfg=res.cfg||I29.cfg; close(); MC.toast("Saved settings for "+r.name,"ok"); renderBoard(); }
@@ -97,8 +111,8 @@ function i29Settings(r){
   box.append(rowOf(go, cancelBtn(close)));
 }
 // ----- new Inventory views -----
-IV_SECS0.push(["reorder","To order"],["po","Purchase orders"],["rep","Reports"]);
-const I29_SECS=new Set(["reorder","po","rep"]);
+IV_SECS0.push(["reorder","To order"],["po","Purchase orders"],["hold","Holds"],["pick","Pick list"],["rep","Reports"]);
+const I29_SECS=new Set(["reorder","po","rep","hold","pick"]);
 const _ivSecOf29=r=>r; // rows never belong to the new views
 const _renderInv29=renderInv;
 renderInv=function(v){
@@ -113,39 +127,41 @@ renderInv=function(v){
   if(!I29.log){ card.append(el("p","hint","Loading orders, history and purchase orders…")); i29Load(); return; }
   if(IV.sec==="reorder"){ if(who) who.textContent="Items at or under their reorder point (counting what's already on order), and backordered items with nothing on order. Grouped by vendor; make a purchase order in one tap."; i29Reorder(card); }
   if(IV.sec==="po"){ if(who) who.textContent="What's on order, from whom and when it's due. Receive against a PO when the box arrives: stock goes up and the history says which PO."; i29Pos(card); }
+  if(IV.sec==="hold"){ if(who) who.textContent="Units set aside for one order or customer. Nobody else's order and not the website can take them. A hold ends when that order's label is bought, on its end date, or when you release it."; i30Holds(card); }
+  if(IV.sec==="pick"){ if(who) who.textContent="Everything needed for the orders that can ship now, added up and in shelf order, so one walk through the shelves pulls it all."; i30Pick(card); }
   if(IV.sec==="rep"){ if(who) who.textContent="How stock moved, what's not selling, how long it lasts, year-end snapshots and the count sheet."; i29Reports(card); }
 };
 // To order
-function i29Want(r){ const have=(r.avail!=null?r.avail:r.qty)+(r.inc||0), c=r.cfg||{};
-  if(c.rp!=null && have<=c.rp) return {why:"At or under reorder point "+c.rp, qty:Math.max(c.rq||0, c.rp*2-have, 1)};
+function i29Want(r){ const have=(r.avail!=null?r.avail:r.qty)+(r.inc||0), c=r.cfg||{}, s=r.sug;
+  if(c.rp!=null){ if(have<=c.rp) return {why:"At or under your reorder point "+c.rp, qty:Math.max(c.rq||0, s?s.upTo-have:0, c.rp*2-have, 1)}; }
+  else if(s && have<=s.rp) return {why:(have<=0?"Out now":"About "+s.days+" days left")+", "+s.lead+" day lead"+i29Trend(s), qty:Math.max(c.rq||0, s.upTo-have, 1)};
   if(have<0) return {why:"Backordered", qty:c.rq?Math.max(c.rq,-have):-have};
   return null; }
 function i29Reorder(card){
   const rows=ivRows().filter(r=>r.kind==="store" && r.tracked && !r.combo && !r.oi); const list=[];
   for(const r of rows){ const w=i29Want(r); if(w) list.push(Object.assign({r},w)); }
-  const noRp=rows.filter(r=>!(r.cfg&&r.cfg.rp!=null)).length;
+  const noRp=rows.filter(r=>!(r.cfg&&r.cfg.rp!=null) && r.sug).length, soon=rows.filter(r=>r.sug && !i29Want(r) && r.sug.orderIn<=14).length;
   const t=el("div","iv-tiles"); const tl=(n,s)=>{ const d=el("div","iv-tile static"); d.append(el("b",null,String(n)), el("span",null,s)); t.append(d); };
-  tl(list.length,"items to order"); tl(noRp,"counted items without a reorder point"); card.append(t);
-  if(noRp && i29Lead()){ const mv=rows.filter(r=>!(r.cfg&&r.cfg.rp!=null) && (r.mv||{}).out30>0);
-    if(mv.length) card.append(rowOf(xBtn("Fill suggested reorder points for "+mv.length+" selling item"+(mv.length===1?"":"s")+"…",()=>i29FillRp(mv)))); }
-  if(!list.length){ card.append(el("p","hint","Nothing to order right now.")); return; }
+  tl(list.length,"items to order"); tl(soon,"more to order within 2 weeks"); tl(noRp,"items following sales"); card.append(t);
+  if((I29.span||0)<30) card.append(el("p","hint","Suggestions use "+Math.round(I29.span||1)+" day"+(Math.round(I29.span||1)===1?"":"s")+" of shipping history so far. They get steadier as the history grows; a fixed reorder point in an item's Settings always wins."));
+  if(!list.length) card.append(el("p","hint","Nothing to order right now."));
   const by={}; list.forEach(x=>{ const v=(x.r.cfg&&x.r.cfg.vendor)||"No vendor set"; (by[v]=by[v]||[]).push(x); });
   for(const [v,xs] of Object.entries(by).sort((a,b)=>a[0].localeCompare(b[0]))){
     const g=el("div","i29-group"); const h=el("div","order-head"); h.append(el("b",null,v+" · "+xs.length));
     if(i29Lead()) h.append(xBtn("Make purchase order",()=>i29PoEdit({vendor:v==="No vendor set"?"":v, eta:i29EtaFor(xs), lines:xs.map(x=>({sku:x.r.sku, vid:x.r.vid, name:x.r.name+(x.r.opt?" · "+x.r.opt:""), qty:x.qty, cost:x.r.cost}))}),""));
     g.append(h); const tb=el("div","i29-t");
-    tb.append(i29Tr(["Item","Available","On order","Reorder pt","Order",""],true));
-    xs.forEach(x=>tb.append(i29Tr([x.r.name+(x.r.opt?" · "+x.r.opt:""), ivNum(x.r.avail!=null?x.r.avail:x.r.qty), x.r.inc?String(x.r.inc):"", x.r.cfg&&x.r.cfg.rp!=null?String(x.r.cfg.rp):"–", String(x.qty), x.why])));
+    tb.append(i29Tr(["Item","Available","On order","Reorder at","Sells / week","Order",""],true));
+    xs.forEach(x=>tb.append(i29Tr([x.r.name+(x.r.opt?" · "+x.r.opt:""), ivNum(x.r.avail!=null?x.r.avail:x.r.qty), x.r.inc?String(x.r.inc):"", x.r.rpEff!=null?x.r.rpEff+(x.r.cfg&&x.r.cfg.rp!=null?" (fixed)":""):"–", x.r.sug?String(x.r.sug.wk):"–", String(x.qty), x.why])));
+    g.append(tb); card.append(g); }
+  // coming up: not at the point yet, but the order has to go out within two weeks to arrive in time
+  const up=rows.filter(r=>r.sug && !i29Want(r) && r.sug.orderIn<=14).sort((a,b)=>a.sug.orderIn-b.sug.orderIn);
+  if(up.length){ const g=el("div","i29-group i29-soon"); g.append(el("b",null,"Order within 2 weeks · "+up.length));
+    const tb=el("div","i29-t"); tb.append(i29Tr(["Item","Available","Sells / week","Runs out in","Order by","Vendor"],true));
+    up.slice(0,60).forEach(r=>tb.append(i29Tr([r.name+(r.opt?" · "+r.opt:""), ivNum(r.avail!=null?r.avail:r.qty), String(r.sug.wk), r.sug.days+" days", new Date(Date.now()+Math.max(0,r.sug.orderIn)*i29Day).toLocaleDateString(undefined,{month:"short",day:"numeric"}), (r.cfg&&r.cfg.vendor)||""])));
     g.append(tb); card.append(g); }
 }
 function i29EtaFor(xs){ const d=Math.max(...xs.map(x=>(x.r.cfg&&x.r.cfg.lead)||0)); if(!d) return ""; return new Date(Date.now()+d*i29Day).toISOString().slice(0,10); }
-async function i29FillRp(rows){
-  if(!confirm("Set a reorder point on "+rows.length+" item(s) from what they shipped in the last 30 days times their lead time (21 days when none is set)?")) return;
-  let n=0; for(const r of rows){ const c=Object.assign({}, r.cfg||{}); c.rp=Math.max(1,Math.ceil(((r.mv||{}).out30||0)/30*(c.lead||21)));
-    try{ const res=await apiJ("/api/x/inv2/cfg",{sku:r.sku, sq:r.sqSku||"", name:r.name, cfg:c}); I29.cfg=res.cfg||I29.cfg; n++; }catch(e){ MC.toast(errMsg(e),"bad"); break; } }
-  MC.toast("Set "+n+" reorder point"+(n===1?"":"s"),"ok"); renderBoard();
-}
-function i29Tr(cells, head){ const d=el("div","i29-r"+(head?" i29-h":"")); cells.forEach(c=>d.append(c instanceof Node?c:el("div",null,c==null?"":String(c)))); return d; }
+function i29Tr(cells, head){ const d=el("div","i29-r"+(head?" i29-h":"")); d.style.setProperty("--n",String(Math.max(1,cells.length-1))); cells.forEach(c=>d.append(c instanceof Node?c:el("div",null,c==null?"":String(c)))); return d; }
 // Purchase orders
 const I29_PST={draft:"Draft", open:"On order", partial:"Partly received", received:"Received", cancelled:"Cancelled"};
 function i29Pos(card){
@@ -165,13 +181,17 @@ function i29Pos(card){
       if(p.st!=="received" && p.st!=="cancelled") ac.append(xBtn("Edit",()=>i29PoEdit(p)), xBtn("Cancel PO",()=>{ if(confirm("Cancel PO "+p.n+"?")) i29PoAct(p,"cancel"); }));
       if(p.st==="draft"||p.st==="cancelled") ac.append(xBtn("Delete",()=>{ if(confirm("Delete PO "+p.n+"?")) i29PoAct(p,"delete"); }));
     }
-    ac.append(xBtn("CSV",()=>ivDownload("PO-"+p.n+".csv",[["PO",p.n],["Vendor",p.vendor||""],["ETA",p.eta||""],[],["SKU","Item","Ordered","Received","Unit cost"]].concat((p.lines||[]).map(l=>[l.sku,l.name,l.qty,l.got||0,l.cost==null?"":l.cost])))));
+    ac.append(xBtn("CSV",()=>ivDownload("PO-"+p.n+".csv",[["PO",p.n],["Vendor",p.vendor||""],["ETA",p.eta||""],["Freight",(p.extra||{}).freight||0],["Duty and fees",(p.extra||{}).duty||0],["Other",(p.extra||{}).other||0],[],["SKU","Item","Ordered","Received","Unit cost","Landed unit cost"]].concat((p.lines||[]).map(l=>[l.sku,l.name,l.qty,l.got||0,l.cost==null?"":l.cost,l.landed==null?"":l.landed])))));
     h.append(hl, ac); g.append(h);
-    const tb=el("div","i29-t"); tb.append(i29Tr(["SKU","Item","Ordered","Received","Left","Cost"],true));
-    (p.lines||[]).forEach(l=>tb.append(i29Tr([l.sku,l.name,String(l.qty),String(l.got||0),String(Math.max(0,l.qty-(l.got||0))),l.cost==null?"":money2(l.cost)])));
-    const tot=(p.lines||[]).reduce((a,l)=>a+(l.cost||0)*l.qty,0); if(tot) g.append(tb, el("p","bt-sub","Total at cost "+money2(tot))); else g.append(tb);
+    const tb=el("div","i29-t"); const ex=i29Extra(p); tb.append(i29Tr(["SKU","Item","Ordered","Received","Left","Cost"].concat(ex?["Landed"]:[]),true));
+    (p.lines||[]).forEach(l=>tb.append(i29Tr([l.sku,l.name,String(l.qty),String(l.got||0),String(Math.max(0,l.qty-(l.got||0))),l.cost==null?"":money2(l.cost)].concat(ex?[l.landed==null?"":money2(l.landed)]:[]))));
+    const tot=(p.lines||[]).reduce((a,l)=>a+(l.cost||0)*l.qty,0); if(tot||ex) g.append(tb, el("p","bt-sub","Total at cost "+money2(tot)+(ex?" · freight, duty and other "+money2(ex)+" · landed "+money2(tot+ex):""))); else g.append(tb);
     card.append(g); }
 }
+const i29Extra=p=>{ const x=(p&&p.extra)||{}; return (+x.freight||0)+(+x.duty||0)+(+x.other||0); };
+// the same spread the server does, to show landed cost while typing
+function i29Land(lines, extra, split){ const byVal=split!=="qty" && lines.some(l=>l.cost>0); const wt=l=>byVal?(l.cost||0)*l.qty:l.qty; const W=lines.reduce((a,l)=>a+wt(l),0);
+  return lines.map(l=>(l.cost==null&&!extra)?null:Math.round(((l.cost||0)+(extra&&W>0&&l.qty>0?extra*wt(l)/W/l.qty:0))*100)/100); }
 async function i29PoAct(p, action){ try{ await apiJ("/api/x/inv2/po",{action, id:p.id}); }catch(e){ MC.toast(errMsg(e),"bad"); } await i29Load(true); }
 async function i29PoSave(p){ try{ const r=await apiJ("/api/x/inv2/po",Object.assign({action:"save"}, p)); MC.toast("Saved PO "+r.po.n,"ok"); }catch(e){ MC.toast(errMsg(e),"bad"); return false; } await i29Load(true); return true; }
 function i29PoEdit(p){
@@ -183,20 +203,26 @@ function i29PoEdit(p){
   const rowsAll=ivRows().filter(r=>r.kind==="store" && !r.combo);
   const dl=el("datalist"); dl.id="i29Skus"; rowsAll.slice(0,1500).forEach(r=>{ const o=el("option"); o.value=r.sku; o.textContent=r.name+(r.opt?" · "+r.opt:""); dl.append(o); });
   const list=el("div","i29-t");
-  const draw=()=>{ list.textContent=""; list.append(i29Tr(["SKU","Item","Qty","Unit cost",""],true));
-    lines.forEach((l,i)=>{ const q=el("input","qin"); q.type="number"; q.min="1"; q.value=l.qty; q.oninput=()=>{ l.qty=+q.value||0; };
-      const c=el("input","qin"); c.type="number"; c.min="0"; c.step="0.01"; c.value=l.cost==null?"":l.cost; c.oninput=()=>{ l.cost=c.value===""?null:+c.value; };
-      list.append(i29Tr([l.sku, l.name||"", q, c, xBtn("✕",()=>{ lines.splice(i,1); draw(); })])); }); };
+  const ex0=p.extra||{}; const xin=(ph,v)=>{ const i=el("input","txt i29-x"); i.type="number"; i.min="0"; i.step="0.01"; i.placeholder=ph; i.value=v?v:""; i.setAttribute("aria-label",ph); return i; };
+  const fr=xin("Freight $",ex0.freight), du=xin("Duty and fees $",ex0.duty), ot=xin("Other $",ex0.other);
+  const sp=el("select","bt-sel"); [["value","Spread by line value"],["qty","Spread by units"]].forEach(([k,t])=>{ const o=el("option",null,t); o.value=k; o.selected=(p.split||"value")===k; sp.append(o); }); sp.setAttribute("aria-label","How to spread the extra cost");
+  const extra=()=>(+fr.value||0)+(+du.value||0)+(+ot.value||0);
+  const landed=()=>{ const ls=i29Land(lines, extra(), sp.value); list.querySelectorAll(".i29-land").forEach((d,i)=>{ d.textContent=ls[i]==null?"":money2(ls[i]); }); };
+  const draw=()=>{ list.textContent=""; list.append(i29Tr(["SKU","Item","Qty","Unit cost","Landed",""],true));
+    lines.forEach((l,i)=>{ const q=el("input","qin"); q.type="number"; q.min="1"; q.value=l.qty; q.oninput=()=>{ l.qty=+q.value||0; landed(); };
+      const c=el("input","qin"); c.type="number"; c.min="0"; c.step="0.01"; c.value=l.cost==null?"":l.cost; c.oninput=()=>{ l.cost=c.value===""?null:+c.value; landed(); };
+      list.append(i29Tr([l.sku, l.name||"", q, c, el("div","i29-land"), xBtn("✕",()=>{ lines.splice(i,1); draw(); })])); }); landed(); };
+  [fr,du,ot].forEach(i=>{ i.oninput=landed; }); sp.onchange=landed;
   const add=el("input","txt"); add.placeholder="Add item: type or scan SKU, Enter"; add.setAttribute("list","i29Skus");
   add.onkeydown=e=>{ if(e.key!=="Enter") return; e.preventDefault(); const raw=add.value.trim(); if(!raw) return; const k=norm(resolve(raw)||raw);
     const r=rowsAll.find(x=>norm(x.sku)===k||norm(x.sqSku||"")===k); if(!r){ MC.toast("No item with SKU "+raw,"bad"); return; }
     const ex=lines.find(l=>l.sku===norm(r.sku)); if(ex) ex.qty+=1; else lines.push({sku:norm(r.sku), vid:r.vid, name:r.name+(r.opt?" · "+r.opt:""), qty:1, cost:r.cost});
     if(!ven.value && r.cfg&&r.cfg.vendor) ven.value=r.cfg.vendor; add.value=""; draw(); };
   draw();
-  box.append(rowOf(ven, eta), note, dl, list, add);
+  box.append(rowOf(ven, eta), note, dl, list, add, el("label","lbl","Freight, duty and other costs on this order"), rowOf(fr, du, ot, sp), el("p","hint","These are spread over the items so each one shows its landed cost: what a unit really cost to get on the shelf. When the order is received, that cost goes to Pricing & margin."));
   const save=el("button","btn","Save draft"); save.type="button"; const send=el("button","btn buy","Save as sent"); send.type="button";
   const go=async sent=>{ if(!lines.length){ MC.toast("Add at least one item","bad"); return; } save.disabled=send.disabled=true;
-    const ok=await i29PoSave({id:p.id, vendor:ven.value, eta:eta.value, note:note.value, sent:sent||!!p.sent, lines}); if(ok){ close(); IV.sec="po"; store.set("ivSec","po"); renderBoard(); } else save.disabled=send.disabled=false; };
+    const ok=await i29PoSave({id:p.id, vendor:ven.value, eta:eta.value, note:note.value, sent:sent||!!p.sent, lines, extra:{freight:+fr.value||0, duty:+du.value||0, other:+ot.value||0}, split:sp.value}); if(ok){ close(); IV.sec="po"; store.set("ivSec","po"); renderBoard(); } else save.disabled=send.disabled=false; };
   save.onclick=()=>go(false); send.onclick=()=>go(true);
   box.append(el("p","hint","Sent POs count as on order: their units show as incoming and fill the date on backorder emails."), rowOf(send, save, cancelBtn(close)));
   setTimeout(()=>add.focus(),50);
@@ -207,10 +233,12 @@ function i29Receive(p){
   const tb=el("div","i29-t"); tb.append(i29Tr(["Item","Left","Arrived"],true));
   left.forEach(l=>{ const i=el("input","qin"); i.type="number"; i.min="0"; i.value=String(l.qty-(l.got||0)); ins[l.sku]=i; tb.append(i29Tr([l.name||l.sku, String(l.qty-(l.got||0)), i])); });
   box.append(el("p","hint","Type what came in the box. Stock goes up now (and Squarespace for ticked items); the rest stays on order."), tb);
+  const hasCost=left.some(l=>l.landed!=null); const cc=el("input"); cc.type="checkbox"; cc.checked=true; cc.id="i29CostBox";
+  if(hasCost){ const lb=el("label","i29-chk"); lb.append(cc, document.createTextNode(" Update costs in Pricing & margin from this order's landed cost (averaged with what's already on the shelf)")); box.append(lb); }
   const go=el("button","btn buy","Receive"); go.type="button"; const key=ivKey();
   go.onclick=async()=>{ const lines=Object.entries(ins).map(([sku,i])=>({sku, qty:+i.value||0})).filter(l=>l.qty>0); if(!lines.length){ MC.toast("Nothing typed","bad"); return; }
-    go.disabled=true; try{ const r=await apiJ("/api/x/inv2/po",{action:"receive", id:p.id, key, lines});
-      MC.toast("Received "+lines.reduce((a,l)=>a+l.qty,0)+" unit(s) on PO "+p.n+(r.notCounted?" · "+r.notCounted+" line(s) aren't counted items":""),"ok"); close(); await ivLoad(true); await i29Load(true); }
+    go.disabled=true; try{ const r=await apiJ("/api/x/inv2/po",{action:"receive", id:p.id, key, lines, cost:hasCost?cc.checked:false});
+      MC.toast("Received "+lines.reduce((a,l)=>a+l.qty,0)+" unit(s) on PO "+p.n+(r.notCounted?" · "+r.notCounted+" line(s) aren't counted items":"")+((r.costed||[]).length?" · "+r.costed.length+" cost"+(r.costed.length===1?"":"s")+" updated":""),"ok"); if((r.costed||[]).length && typeof PR!=="undefined" && PR) PR.data=null; close(); await ivLoad(true); await i29Load(true); }
     catch(e){ go.disabled=false; MC.toast(errMsg(e),"bad"); } };
   box.append(rowOf(go, cancelBtn(close)));
 }
@@ -282,12 +310,14 @@ function a29(){
   if(A29.list===Q.list && Date.now()-A29.at<1500) return A29;
   const left={}, short=new Set(), rows=new Map();
   const ts=x=>Date.parse(x.order_date||x.created||"")||0;
-  const list=(Q.list||[]).slice().sort((a,b)=>ts(a)-ts(b)||String(a.number).localeCompare(String(b.number)));
+  // an order with stock held for it goes first; units held for an order that isn't in the queue yet are off the shelf
+  const hn=new Set((I29.holds||[]).filter(h=>h.order).map(h=>String(h.order))), hs={}; for(const h of I29.holds||[]){ if(!h.eff) continue; for(const k of [h.sku,h.sq]) if(k) hs[norm(k)]=(hs[norm(k)]||0)+h.eff; }
+  const list=(Q.list||[]).slice().sort((a,b)=>(hn.has(String(b.number))?1:0)-(hn.has(String(a.number))?1:0)||ts(a)-ts(b)||String(a.number).localeCompare(String(b.number)));
   for(const x of list){
     let rs=[]; try{ rs=applyPrepacks(buildRows((x.items||[]).map(i=>({sku:i.sku, qty:i.qty, name:i.name})))); }catch(e){}
     for(const r of rs){ if(r.np || r.pack || r.unknown) continue; if(typeof kitOfRow==="function" && kitOfRow(r)) continue;
       const k=(r.any||[]).find(s=>{ const st=stockOf(s); return st && !st.unlimited && !st.pack && typeof st.qty==="number"; }); if(!k) continue;
-      const kk=norm(k); if(!(kk in left)) left[kk]=stockOf(k).qty;
+      const kk=norm(k); if(!(kk in left)) left[kk]=stockOf(k).qty-(hs[kk]||0);
       if(left[kk]<r.need){ short.add(String(x.number)); if(!rows.has(String(x.number))) rows.set(String(x.number), new Set()); rows.get(String(x.number)).add(a29RowKey(r)); }
       left[kk]-=r.need; } }
   A29.at=Date.now(); A29.list=Q.list; A29.short=short; A29.rows=rows; return A29;
@@ -333,5 +363,5 @@ renderOrder=function(){ const r=_renderOrder29.apply(this, arguments);
       c.append(inp); }
     v.append(c); }catch(e){}
   return r; };
-(function(){ const st=document.createElement("style"); st.textContent=".i29-group{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:12px}.i29-t{display:grid;margin-top:6px;overflow-x:auto}.i29-r{display:grid;grid-template-columns:minmax(160px,2fr) repeat(5,minmax(70px,1fr));gap:8px;align-items:center;padding:6px 2px;border-top:1px solid var(--line);font-size:13.5px}.i29-r.i29-h{border-top:0;font:700 11px var(--f-body);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}.i29-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:8px 0}.i29-f{display:grid;gap:4px;font-size:12px;color:var(--muted)}.i29-f .txt{font-size:15px;padding:8px}.i29-tags{margin-top:3px}.i29-ser{margin-top:10px}@media (max-width:700px){.i29-r{grid-template-columns:1fr 1fr 1fr}.i29-r>:first-child{grid-column:1/-1}}"; document.head.append(st); })();
+(function(){ const st=document.createElement("style"); st.textContent=".i29-group{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:12px}.i29-t{display:grid;margin-top:6px;overflow-x:auto}.i29-r{display:grid;grid-template-columns:minmax(160px,2fr) repeat(var(--n,5),minmax(70px,1fr));gap:8px;align-items:center;padding:6px 2px;border-top:1px solid var(--line);font-size:13.5px}.i29-r.i29-h{border-top:0;font:700 11px var(--f-body);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}.i29-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:8px 0}.i29-f{display:grid;gap:4px;font-size:12px;color:var(--muted)}.i29-f .txt{font-size:15px;padding:8px}.i29-tags{margin-top:3px}.i29-ser{margin-top:10px}@media (max-width:700px){.i29-r{grid-template-columns:1fr 1fr 1fr}.i29-r>:first-child{grid-column:1/-1}}"; document.head.append(st); })();
 /* ---------- Phase 29 end ---------- */

@@ -191,4 +191,33 @@ ok(st===200 && r.snap.units===4 && r.snap.value===480, "snapshot: units and valu
 [st,r]=await W("/api/x/inv2/serial",{serial:"mt-1001", order:"5010"}); ok(st===200 && r.serial==="MT-1001", "serial saved");
 [st,r]=await W("/api/x/inv2/serial",{serial:"MT-1001", order:"5011"}); ok(st===409, "the same serial on another order is refused");
 [st,r]=await W("/api/x/inv2/serial?q=1001"); ok(r.serials.length===1 && r.serials[0].order==="5010", "serial lookup finds the order");
+// ===== phase 30 =====
+// 14. landed cost: freight and duty spread over the lines by value; receiving feeds Pricing & margin (moving average)
+const costOf=k=>((JSON.parse(kv.get("costs")||"{}").items)||{})[k];
+[st,r]=await W("/api/x/inv2/po",{action:"save", vendor:"Berger", sent:true, extra:{freight:60, duty:40, other:0}, lines:[{sku:"26714", vid:BER, name:"Berger", qty:10, cost:100},{sku:"MS-TRK-COVER-BLK", name:"Cover", qty:100, cost:10}]});
+const lp=r.po; ok(st===200 && lp.lines[0].landed===105 && lp.lines[1].landed===10.5, "landed cost by value: 100 -> "+lp.lines[0].landed+", 10 -> "+lp.lines[1].landed);
+[st,r]=await W("/api/x/inv2/po",{action:"save", id:lp.id, vendor:"Berger", sent:true, split:"qty", extra:{freight:110, duty:0, other:0}, lines:lp.lines});
+ok(r.po.lines[0].landed===101 && r.po.lines[1].landed===11, "landed cost by units: "+r.po.lines[0].landed+", "+r.po.lines[1].landed);
+[st,r]=await W("/api/x/inv2/po",{action:"save", id:lp.id, vendor:"Berger", sent:true, split:"value", extra:{freight:60, duty:40, other:0}, lines:lp.lines});
+{ const c=JSON.parse(kv.get("costs")||'{"items":{}}'); c.items=c.items||{}; c.items["26714"]=90; J("costs",c); }
+const haveB=Math.max(0,q(BER));
+[st,r]=await W("/api/x/inv2/po",{action:"receive", id:lp.id, key:"rcv-po-0030", lines:[{sku:"26714", qty:10}]});
+const wantC=Math.round((haveB>0?(haveB*90+10*105)/(haveB+10):105)*100)/100;
+ok(st===200 && r.costed.length===1 && costOf("26714")===wantC, "receiving sets the cost to the moving average ("+haveB+" at 90 + 10 at 105 -> "+costOf("26714")+", want "+wantC+")");
+ok(JSON.parse(kv.get("costmeta")||"{}")["26714"] && /PO \d+/.test(JSON.parse(kv.get("costmeta"))["26714"].note), "the cost note names the PO");
+[st,r]=await W("/api/x/inv2/po",{action:"save", vendor:"X", sent:true, extra:{freight:20}, lines:[{sku:"26714", vid:BER, name:"Berger", qty:2, cost:500}]});
+const c0=costOf("26714"); [st,r]=await W("/api/x/inv2/po",{action:"receive", id:r.po.id, key:"rcv-po-0031", cost:false, lines:[{sku:"26714", qty:2}]});
+ok(st===200 && costOf("26714")===c0 && !r.costed.length, "receiving with the cost box off leaves the cost alone");
+// 15. holds: off Available on Squarespace; an order already waiting only gets first place; release puts them back
+kv.delete("pend27"); kv.delete("push29"); now+=21*60e3; await cron(); const s0=sqs[BER].q;
+[st,r]=await W("/api/x/inv2/hold",{vid:BER, sku:"BER-HT", sq:"26714", name:"Berger", qty:2});
+ok(st===400, "a hold needs an order or a name");
+[st,r]=await W("/api/x/inv2/hold",{vid:BER, sku:"BER-HT", sq:"26714", name:"Berger", qty:2, who:"Dealer X"});
+ok(st===200 && r.holds.length===1 && r.holds[0].eff===2 && sqs[BER].q===Math.max(0,s0-2), "holding 2 for a dealer takes 2 off the website ("+s0+" -> "+sqs[BER].q+")"); const hid=r.hold.id;
+[st,r]=await W("/api/x/inv2/hold",{vid:BER, sku:"BER-HT", sq:"26714", name:"Berger", qty:1, order:"#5004"});
+const h4=r.holds.find(h=>h.order==="5004"); ok(st===200 && h4 && h4.queued && h4.eff===0 && sqs[BER].q===Math.max(0,s0-2), "a hold for an order already waiting to ship isn't taken off twice ("+JSON.stringify(h4&&{eff:h4.eff,q:h4.queued})+")");
+[st,r]=await W("/api/x/inv2/hold",{action:"release", id:hid}); ok(st===200 && r.holds.length===1 && sqs[BER].q===s0, "release puts them back ("+sqs[BER].q+")");
+[st,r]=await W("/api/x/inv2/hold",{vid:BER, sku:"BER-HT", sq:"26714", name:"Berger", qty:1, who:"Old", until:"2020-01-01"});
+[st,r]=await W("/api/x/inv2/hold"); ok(!r.holds.some(h=>h.who==="Old"), "a hold past its end date is gone");
+ok(log().some(e=>e.op==="hold" && /Held 2/.test(e.note)) && log().some(e=>e.op==="hold" && /Released/.test(e.note)), "holds are in the history");
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

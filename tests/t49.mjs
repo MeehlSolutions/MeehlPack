@@ -157,6 +157,50 @@ ok(await pg.locator('.i29-group:has-text("Year-end 2026")').count()===1, "snapsh
 await pg.evaluate(()=>{ IV.sec="stock"; renderBoard(); }); await pg.waitForTimeout(300);
 ok(await pg.locator('.iv-filt select option[value="due"]').count()===1, "Stock status has Due to count");
 await pg.screenshot({path:D+"phase29.png"});
+// ===== phase 30 =====
+// To order shows the sales pace column; PO editor spreads freight into a landed cost
+await pg.evaluate(()=>{ IV.sec="reorder"; renderBoard(); }); await pg.waitForTimeout(400);
+ok(await pg.locator('.iv-sec:has-text("Holds")').count()===1 && await pg.locator('.iv-sec:has-text("Pick list")').count()===1, "Inventory has Holds and Pick list");
+await pg.evaluate(()=>{ IV.sec="po"; renderBoard(); }); await pg.waitForTimeout(300);
+await pg.locator('button:has-text("New purchase order")').click(); await pg.waitForTimeout(300);
+await pg.locator('.mc-modal-open input[placeholder^="Add item"]').fill("BER-HT-264-140-500"); await pg.locator('.mc-modal-open input[placeholder^="Add item"]').press("Enter"); await pg.waitForTimeout(200);
+await pg.locator(".mc-modal-open .i29-t .qin").nth(0).fill("10"); await pg.locator(".mc-modal-open .i29-t .qin").nth(1).fill("100");
+await pg.locator('.mc-modal-open input[placeholder="Freight $"]').fill("50"); await pg.waitForTimeout(200);
+const ld=await pg.locator(".mc-modal-open .i29-land").first().textContent();
+ok(/105\.00/.test(ld), "PO editor shows landed cost while typing (100 + 50/10 = "+ld+")");
+await pg.locator(".mc-modal-open button:has-text('Save as sent')").click(); await pg.waitForTimeout(2000);
+ok(await pg.evaluate(()=>I29.po.some(p=>p.extra&&p.extra.freight===50&&p.lines[0].landed===105)), "PO saved with freight and landed cost");
+ok(await pg.locator('.i29-group:has-text("landed")').count()>=1, "PO list shows the landed total");
+// receive it with the cost box on: Pricing cost changes
+await pg.locator('.i29-group:has-text("landed") button:has-text("Receive")').first().click(); await pg.waitForTimeout(300);
+ok(await pg.locator(".mc-modal-open #i29CostBox").isChecked(), "Receive offers to update costs");
+await pg.locator(".mc-modal-open .qin").first().fill("10"); await pg.locator(".mc-modal-open button:has-text('Receive')").last().click(); await pg.waitForTimeout(2500);
+const cst=await pg.evaluate(()=>(IV.data.costs||{})["BER-HT-264-140-500"]);
+ok(cst>0, "Berger cost set from the landed cost ("+cst+")");
+// hold 1 Berger for a dealer: row shows it, available drops, Holds lists it, release
+await pg.evaluate(()=>{ IV.sec="stock"; renderBoard(); }); await pg.waitForTimeout(400);
+const av0=await pg.evaluate(v=>ivRows().find(r=>r.vid===v).avail, BER);
+await pg.locator('.iv-r[data-k="s:'+BER+'"] button:has-text("Hold")').click(); await pg.waitForTimeout(300);
+const hz=pg.locator(".mc-modal-open .i29-f input"); await hz.nth(0).fill("1"); await hz.nth(2).fill("Dealer X");
+await pg.locator(".mc-modal-open button:has-text('Hold')").last().click(); await pg.waitForTimeout(1500);
+const av1=await pg.evaluate(v=>ivRows().find(r=>r.vid===v).avail, BER);
+ok(av1===av0-1, "a hold takes the unit off Available ("+av0+" -> "+av1+")");
+ok(await pg.locator('.iv-r[data-k="s:'+BER+'"] .i30-held:has-text("1 held for Dealer X")').count()===1, "row shows what's held and for whom");
+await pg.evaluate(()=>{ IV.sec="hold"; renderBoard(); }); await pg.waitForTimeout(400);
+ok(await pg.locator('.i29-r:has-text("Dealer X")').count()===1, "Holds lists it");
+pg.once("dialog", d=>d.accept()); await pg.locator('.i29-r:has-text("Dealer X") button:has-text("Release")').click(); await pg.waitForTimeout(1500);
+ok(await pg.evaluate(()=>I29.holds.length===0), "released");
+// pick list in shelf order
+await pg.evaluate(()=>{ IV.sec="pick"; renderBoard(); }); await pg.waitForTimeout(500);
+const pk=await pg.evaluate(()=>{ const p=i30PickRows(); return {o:p.orders, locs:p.rows.map(r=>r.loc), n:p.rows.length}; });
+ok(pk.n>0 && pk.locs.join("|")===pk.locs.slice().sort((a,b)=>(a?0:1)-(b?0:1)||a.localeCompare(b)).join("|"), "pick list adds up ready orders, shelf order, no-shelf last ("+JSON.stringify(pk)+")");
+ok(await pg.locator('button:has-text("Print pick list")').count()===1, "pick list can print");
+// sales-based suggestion
+const sg=await pg.evaluate(()=>{ I29.span=30; return i29Sug({mv:{out30:30,out90:30}, cfg:{lead:10}, avail:12, qty:12, inc:0}); });
+ok(sg && sg.rp===15 && sg.days===12 && sg.upTo===45, "suggestion: 1 a day, 10 day lead -> reorder at 15, order up to 45 ("+JSON.stringify(sg)+")");
+await pg.evaluate(()=>{ IV.sec="stock"; renderBoard(); }); await pg.waitForTimeout(300);
+ok(await pg.locator('.iv-filt select option[value="noloc"]').count()===1 && await pg.locator('.iv-filt button:has-text("Shelf labels for")').count()===1, "No shelf location filter and shelf labels button");
+await pg.screenshot({path:D+"phase30.png"});
 // receive page reads on-hand too
 await pg.goto("http://t.local/receive"); await pg.waitForTimeout(1500);
 ok(await pg.evaluate(()=>typeof onhand!=="undefined" && onhand===true), "Receive page knows counts are on hand");

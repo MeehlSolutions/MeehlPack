@@ -8,7 +8,7 @@
 // 3. Item settings (KV "itemcfg"): reorder point, reorder qty, vendor, lead days, shelf location, safety buffer, count
 //    every N days. Purchase orders (doc "purch"): incoming units, receive against the PO, expected dates.
 // 4. Year-end snapshots (doc "snap"), Trickler serial numbers (doc "serials").
-const DOC29 = new Set(["prepack", "supplies", "invlog", "purch", "serials", "snap", "itemcfg"]);
+const DOC29 = new Set(["prepack", "supplies", "invlog", "purch", "serials", "snap", "itemcfg", "holds"]);
 const BASE29 = new WeakMap();
 const jk29 = x => JSON.stringify(x);
 // merge "next" (a caller's edited copy of "base") into "cur" (what is stored now)
@@ -37,7 +37,7 @@ function merge29(k, cur, base, next) {
     if (next.items == null) out.items = cur.items;
     return out;
   }
-  if (k === "purch" || k === "serials" || k === "snap" || k === "itemcfg") {
+  if (k === "purch" || k === "serials" || k === "snap" || k === "itemcfg" || k === "holds") {
     // maps keyed by id: take the ids this save changed or added; keep everyone else's
     const out = Object.assign({}, cur);
     for (const id of Object.keys(next)) if (jk29(next[id]) !== jk29(base[id])) out[id] = next[id];
@@ -110,6 +110,36 @@ function cfgClean29(c) {
 }
 // ----- purchase orders: { id: {id, n, vendor, made, by, eta, note, status, lines:[{sku, vid, name, qty, got, cost}]} } -----
 function poStatus29(p) { const ls = p.lines || []; if (p.status === "cancelled") return "cancelled"; if (!ls.length) return "draft"; const got = ls.reduce((a, l) => a + Math.min(l.got || 0, l.qty), 0), all = ls.reduce((a, l) => a + l.qty, 0); return got >= all ? "received" : got > 0 ? "partial" : (p.sent ? "open" : "draft"); }
+// landed cost: freight, duty and other charges on a PO are spread over its lines (by line value, or by units when the
+// lines have no cost), so each line carries what a unit really cost to get on the shelf
+const money29 = v => v === "" || v == null || !Number.isFinite(+v) || +v < 0 ? 0 : Math.min(1e6, Math.round(+v * 100) / 100);
+function land29(p) {
+  const x = p.extra || {}; const extra = (x.freight || 0) + (x.duty || 0) + (x.other || 0); const ls = p.lines || [];
+  const byVal = p.split !== "qty" && ls.some(l => l.cost > 0);
+  const wt = l => byVal ? (l.cost || 0) * l.qty : l.qty; const W = ls.reduce((a, l) => a + wt(l), 0);
+  for (const l of ls) {
+    if (l.cost == null && !extra) { l.landed = null; continue; }
+    l.landed = Math.round(((l.cost || 0) + (extra && W > 0 && l.qty > 0 ? extra * wt(l) / W / l.qty : 0)) * 10000) / 10000;
+  }
+  return p;
+}
+// holds: units set aside for one order or customer (doc "holds": { id: {id, vid, sku, sq, name, qty, order, who, until, note, by, t} })
+const today29 = () => new Date(Date.now() - 8 * 3600e3).toISOString().slice(0, 10);
+async function holds29(env, all, write) {
+  all = all || await kvGet(env, "holds", {}); let gone = 0; const t = today29();
+  for (const h of Object.values(all)) if (h.until && h.until < t) { delete all[h.id]; gone++; }
+  if (gone && write !== false) await kvPut(env, "holds", all);
+  const list = Object.values(all); if (!list.length) return [];
+  // an order already waiting in ShipStation is counted as waiting to ship: its hold only puts it first in line
+  let byNum = {}; try { byNum = (await pendAll27(env)).byNum || {}; } catch (e) {}
+  return list.map(h => { const o = h.order && byNum[h.order]; const w = o ? (o[n23(h.sq || h.sku)] || 0) : 0; return Object.assign({}, h, { eff: Math.max(0, h.qty - w), queued: !!o }); }).sort((a, z) => a.t - z.t);
+}
+async function held29(env) { const m = {}; for (const h of await holds29(env, null, false)) if (h.eff) m[h.vid] = (m[h.vid] || 0) + h.eff; return m; }
+// the label for a held order was bought: its holds are done
+async function holdShip29(env, num) {
+  try { if (!num) return; const all = await kvGet(env, "holds", {}); const ids = Object.values(all).filter(h => h.order && String(h.order) === String(num)).map(h => h.id); if (!ids.length) return;
+    for (const id of ids) delete all[id]; await kvPut(env, "holds", all); } catch (e) { console.log("holdShip29", e && e.message); }
+}
 async function x29(req, env, url, w, b) {
   const op = url.pathname.slice("/api/x/inv2/".length); b = b || {};
   const lead = (ROLE_N[w.role] || 0) >= 2, need = () => json({ error: "role", message: "A Lead or Admin has to do that." }, 403);
@@ -135,7 +165,9 @@ async function x29(req, env, url, w, b) {
         const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 100).map(l => ({ sku: clip(String(l.sku || "").toUpperCase(), 60), vid: UUID.test(l.vid || "") ? l.vid : "", name: clip(l.name, 120), qty: Math.max(0, Math.min(100000, Math.round(+l.qty || 0))), got: 0, cost: l.cost === "" || l.cost == null || !Number.isFinite(+l.cost) ? null : Math.round(+l.cost * 100) / 100 })).filter(l => l.sku && l.qty > 0);
         if (old) for (const l of lines) { const o = (old.lines || []).find(x => x.sku === l.sku); if (o) l.got = Math.min(o.got || 0, l.qty); }
         const n = old ? old.n : Object.keys(all).length + 1;
-        all[id] = { id, n, vendor: clip(b.vendor, 60).trim(), made: old ? old.made : Date.now(), by: old ? old.by : w.name, eta: /^\d{4}-\d{2}-\d{2}$/.test(b.eta || "") ? b.eta : "", note: clip(b.note, 300), sent: !!b.sent || !!(old && old.sent), status: "", lines, rec: old ? old.rec || [] : [] };
+        all[id] = { id, n, vendor: clip(b.vendor, 60).trim(), made: old ? old.made : Date.now(), by: old ? old.by : w.name, eta: /^\d{4}-\d{2}-\d{2}$/.test(b.eta || "") ? b.eta : "", note: clip(b.note, 300), sent: !!b.sent || !!(old && old.sent), status: "", lines, rec: old ? old.rec || [] : [],
+          extra: b.extra ? { freight: money29(b.extra.freight), duty: money29(b.extra.duty), other: money29(b.extra.other) } : (old && old.extra) || { freight: 0, duty: 0, other: 0 }, split: (b.split || (old && old.split)) === "qty" ? "qty" : "value" };
+        land29(all[id]);
         await kvPut(env, "purch", all); return json({ ok: true, po: all[id] });
       }
       const p = all[String(b.id || "")]; if (!p) return json({ error: "not_found", message: "That purchase order isn't there any more." }, 404);
@@ -152,6 +184,7 @@ async function x29(req, env, url, w, b) {
           got.push({ sku: l.sku, qty: q }); if (l.vid) inc.push({ variantId: l.vid, quantity: q, sku: l.sku, name: l.name });
         }
         if (!got.length) return json({ error: "nothing", message: "Type how many arrived." }, 400);
+        land29(p);
         const inv = inc.length ? (await libCall(env, "get", { ids: inc.map(x => x.variantId) })).body.inventory || [] : [];
         const tracked = new Set(inv.filter(x => !x.isUnlimited && !x.combo).map(x => x.variantId));
         const ops = inc.filter(x => tracked.has(x.variantId)).map(x => ({ variantId: x.variantId, quantity: x.quantity }));
@@ -163,11 +196,46 @@ async function x29(req, env, url, w, b) {
           await pushAfter27(env, ops.map(o => o.variantId));
         }
         for (const g of got) { const l = p.lines.find(x => x.sku === g.sku); l.got = (l.got || 0) + g.qty; }
+        // landed cost feeds Pricing & margin: a moving average of what's on the shelf and what just came in
+        const costed = [];
+        if (b.cost !== false) try {
+          const c = (await kvGet(env, "costs", null)) || { items: {}, fee: { pct: 2.9, fixed: 0.3 } }; c.items = c.items || {}; const meta = await kvGet(env, "costmeta", {}); const oh = {}; for (const x of inv) oh[x.variantId] = x.isUnlimited ? 0 : x.quantity;
+          for (const g of got) { const l = p.lines.find(x => x.sku === g.sku); if (!l || l.landed == null) continue;
+            const old = c.items[l.sku], have = Math.max(0, +oh[l.vid] || 0);
+            const nv = Math.round((old != null && have > 0 ? (have * old + g.qty * l.landed) / (have + g.qty) : l.landed) * 100) / 100;
+            if (old == null || Math.abs(old - nv) > 0.004) { c.items[l.sku] = nv; costed.push({ sku: l.sku, before: old ?? null, after: nv, landed: l.landed });
+              meta[l.sku] = Object.assign({}, meta[l.sku] || {}, { note: "Landed cost from PO " + p.n + " (" + l.landed.toFixed(2) + " a unit" + (old != null && have > 0 ? ", averaged with " + have + " on the shelf at " + (+old).toFixed(2) : "") + ")", src: "PO " + p.n, t: Date.now(), who: w.name }, p.vendor ? { sup: p.vendor } : {}); } }
+          if (costed.length) { c.t = Date.now(); c.who = w.name; await kvPut(env, "costs", c); await kvPut(env, "costmeta", meta);
+            await invLogAdd(env, [{ t: Date.now(), key: "cost-" + key, who: w.name, kind: "note", op: "note", qty: null, reason: "other", note: "PO " + p.n + " set " + costed.length + " cost" + (costed.length === 1 ? "" : "s") + " from landed cost: " + costed.slice(0, 8).map(x => x.sku + " " + x.after.toFixed(2)).join(", "), src: "po" }]); }
+        } catch (e) { console.log("landed cost", e && e.message); }
         p.rec = (p.rec || []).concat([{ key, t: Date.now(), who: w.name, lines: got }]).slice(-200);
         await kvPut(env, "purch", all);
-        return json({ ok: true, po: Object.assign({ st: poStatus29(p) }, p), counted: ops.length, notCounted: got.length - ops.length });
+        return json({ ok: true, po: Object.assign({ st: poStatus29(p) }, p), counted: ops.length, notCounted: got.length - ops.length, costed });
       }
       return json({ error: "bad_action" }, 400);
+    }
+    if (op === "hold") {
+      const all = await kvGet(env, "holds", {});
+      if (req.method === "GET") return json({ holds: await holds29(env, all) });
+      if (!lead) return need();
+      if (b.action === "release") {
+        const h = all[String(b.id || "")];
+        if (h) { delete all[h.id]; await kvPut(env, "holds", all);
+          await invLogAdd(env, [{ t: Date.now(), key: "holdrel-" + h.id, who: w.name, kind: "store", vid: h.vid, sku: h.sku, name: h.name, op: "hold", qty: h.qty, reason: "other", note: "Released hold of " + h.qty + (h.order ? " for #" + h.order : "") + (h.who ? " · " + h.who : ""), src: "inventory" }]);
+          await pushAfter27(env, [h.vid]); }
+        return json({ ok: true, holds: await holds29(env, all) });
+      }
+      const vid = UUID.test(b.vid || "") ? b.vid : "", qty = Math.round(+b.qty || 0);
+      if (!vid) return json({ error: "bad_item" }, 400);
+      if (!(qty > 0 && qty <= 100000)) return json({ error: "bad_qty", message: "Type how many to hold." }, 400);
+      const order = clip(String(b.order || "").trim().replace(/^#/, ""), 40), forWho = clip(String(b.who || ""), 60).trim();
+      if (!order && !forWho) return json({ error: "who", message: "Say which order or customer it's held for." }, 400);
+      const id = "h-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      all[id] = { id, vid, sku: clip(String(b.sku || "").toUpperCase(), 60), sq: clip(String(b.sq || "").toUpperCase(), 60), name: clip(b.name, 120), qty, order, who: forWho, until: /^\d{4}-\d{2}-\d{2}$/.test(b.until || "") ? b.until : "", note: clip(b.note, 200), by: w.name, t: Date.now() };
+      await kvPut(env, "holds", all);
+      await invLogAdd(env, [{ t: Date.now(), key: "hold-" + id, who: w.name, kind: "store", vid, sku: all[id].sku, name: all[id].name, op: "hold", qty, reason: "other", note: "Held " + qty + (order ? " for #" + order : "") + (forWho ? " · " + forWho : "") + (all[id].until ? " until " + all[id].until : ""), src: "inventory" }]);
+      await pushAfter27(env, [vid]);
+      return json({ ok: true, hold: all[id], holds: await holds29(env, all) });
     }
     if (op === "snap") {
       const all = await kvGet(env, "snap", {});
