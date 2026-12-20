@@ -7,6 +7,18 @@
 const PRICE_SEED = /*PRICE_SEED*/{}/*END_PRICE_SEED*/;
 const PRICE_SEED_AT = "2026-12-19";
 const SQ_PROD = "https://api.squarespace.com/1.1/commerce/products";
+// Dec 20 2026, Patrick: "Update the cost on MDT stuff we added it's 30% off retail". One-time, marker KV costs:mdt1.
+const COST_PATCH_MDT1 = {"MDT-WEIGHT-MLOK-QD-2PK":41.99,"MDT-WEIGHT-MLOK-2PK":41.99,"MDT-MAG-308-12-NB":55.99,"MDT-BAGRIDER-ELITE-FLAT":41.99,"MDT-BAGRIDER-ELITE-ANGLED":41.99,"MDT-SPARE-ROUND-MLOK":34.99,"MDT-CKYEPOD-G3-COMPACT":419.99};
+async function costPatchMdt1(env) {
+  if (await kvGet(env, "costs:mdt1", null)) return null;
+  const c = (await kvGet(env, "costs", null)) || { items: {}, fee: { pct: 2.9, fixed: 0.3 } }; c.items = c.items || {};
+  const meta = await kvGet(env, "costmeta", {}); const t = Date.now();
+  for (const [sku, v] of Object.entries(COST_PATCH_MDT1)) { c.items[sku] = v; meta[sku] = Object.assign({}, meta[sku] || {}, { sup: "MDT", note: "30% off MDT retail", src: "Patrick Dec 20 2026", t, who: "Station" }); }
+  c.t = t; await kvPut(env, "costs", c); await kvPut(env, "costmeta", meta);
+  await invLogAdd(env, [{ t, key: "costmdt1", who: "Station", kind: "note", op: "note", qty: null, reason: "other", note: "Set costs for 7 new MDT items at 30% off MDT retail", src: "price" }]);
+  await kvPut(env, "costs:mdt1", { t, n: Object.keys(COST_PATCH_MDT1).length });
+  return true;
+}
 async function priceSeedOnce(env, who) {
   if (await kvGet(env, "costs:seed1", null)) return null;
   const c = (await kvGet(env, "costs", null)) || { items: {}, fee: { pct: 2.9, fixed: 0.3 } }; c.items = c.items || {};
@@ -50,7 +62,7 @@ async function priceApi(req, env, b) {
   if (!env.PACK_KV) return json({ error: "kv_not_configured" }, 501);
   try {
     if (req.method === "GET" || (b && b.action === "refresh")) {
-      const seeded = await priceSeedOnce(env, w.name);
+      const seeded = await priceSeedOnce(env, w.name); await costPatchMdt1(env);
       const pr = env.SQUARESPACE_API_KEY ? await priceGet(env, !!(b && b.action === "refresh")) : { t: 0, items: {}, err: "Store isn't connected" };
       const c = (await kvGet(env, "costs", null)) || { items: {}, fee: { pct: 2.9, fixed: 0.3 } };
       const sheet = {}; for (const [k, s] of Object.entries(PRICE_SEED)) sheet[k] = s.p;
