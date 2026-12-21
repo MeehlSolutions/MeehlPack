@@ -308,6 +308,7 @@ function i29CountSheet(){
 }
 // ----- allocation: the oldest order gets the shelf first -----
 const A29={at:0, list:null, short:new Set(), rows:new Map()};
+const a29Id=x=>String((x&&(x.shipment_id||x.sid))||(x&&x.number)||""); // one package of a split order is its own line in the queue
 const a29RowKey=r=>(r.any||[]).map(norm).join("|")||String(r.key||"");
 function a29(){
   if(typeof ONHAND27==="undefined" || !ONHAND27 || typeof STK==="undefined" || !STK.size) return A29;
@@ -322,19 +323,19 @@ function a29(){
     for(const r of rs){ if(r.np || r.pack || r.unknown) continue; if(typeof kitOfRow==="function" && kitOfRow(r)) continue;
       const k=(r.any||[]).find(s=>{ const st=stockOf(s); return st && !st.unlimited && !st.pack && typeof st.qty==="number"; }); if(!k) continue;
       const kk=norm(k); if(!(kk in left)) left[kk]=stockOf(k).qty-(hs[kk]||0);
-      if(left[kk]<r.need){ short.add(String(x.number)); if(!rows.has(String(x.number))) rows.set(String(x.number), new Set()); rows.get(String(x.number)).add(a29RowKey(r)); }
+      if(left[kk]<r.need){ short.add(a29Id(x)); if(!rows.has(a29Id(x))) rows.set(a29Id(x), new Set()); rows.get(a29Id(x)).add(a29RowKey(r)); }
       left[kk]-=r.need; } }
   A29.at=Date.now(); A29.list=Q.list; A29.short=short; A29.rows=rows; return A29;
 }
 const _orderStock29=orderStock;
-orderStock=function(x){ const k=_orderStock29.apply(this, arguments); if(k!=="ready") return k; try{ if(a29().short.has(String(x&&x.number))) return "back"; }catch(e){} return k; };
+orderStock=function(x){ const k=_orderStock29.apply(this, arguments); if(k!=="ready") return k; try{ if(a29().short.has(a29Id(x))) return "back"; }catch(e){} return k; };
 let A29CUR=null;
-if(typeof rowBack21==="function"){ const _rb29=rowBack21; rowBack21=function(r){ if(_rb29.apply(this, arguments)) return true; const s=A29CUR&&a29().rows.get(String(A29CUR.number)); return !!(s && s.has(a29RowKey(r))); }; }
+if(typeof rowBack21==="function"){ const _rb29=rowBack21; rowBack21=function(r){ if(_rb29.apply(this, arguments)) return true; const s=A29CUR&&a29().rows.get(a29Id(A29CUR)); return !!(s && s.has(a29RowKey(r))); }; }
 if(typeof boItems==="function"){ const _bi29=boItems; boItems=function(x){ A29CUR=x; try{ return _bi29.apply(this, arguments); } finally{ A29CUR=null; } }; }
 const _stockBadge29=stockBadge;
 stockBadge=function(skus, row){
   const t=_stockBadge29.apply(this, arguments);
-  try{ if(t && order && order.number && /^On shelf · /.test(t.textContent||"")){ const s=a29().rows.get(String(order.number));
+  try{ if(t && order && order.number && /^On shelf · /.test(t.textContent||"")){ const s=a29().rows.get(a29Id(order));
     if(s && s.has(a29RowKey({any:skus}))){ const b=el("span","tag warn stk","Backordered · older orders take what's on the shelf"); b.title="Orders placed earlier need these first. It ships when more are checked in."; return b; } } }catch(e){}
   try{ if(t && /^(Backordered|Order-in part)/.test(t.textContent||"")){ const inc=i29Incoming(); const x=(skus||[]).map(s=>inc[norm(s)]).find(Boolean); if(x) t.textContent+=" · "+x.qty+" on order"+(x.eta?" (ETA "+new Date(x.eta+"T12:00:00").toLocaleDateString(undefined,{month:"numeric",day:"numeric"})+")":""); } }catch(e){}
   return t;

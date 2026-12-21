@@ -123,7 +123,8 @@ async function boAuto28(){
   const inAt={}; for(const e of log){ if(e.kind!=="store" || !(e.op==="inc" || e.op==="set")) continue;
     const ks=[e.sku, e.vid&&CAT.v[e.vid]&&CAT.v[e.vid][0]].filter(Boolean).map(norm); ks.forEach(k=>{ inAt[k]=Math.max(inAt[k]||0, e.t||0); }); }
   const clear=[];
-  for(const [n,m] of marks){ const x=(Q.list||[]).find(o=>String(o.number)===n); if(!x) continue;
+  for(const [n,m] of marks){ const x=(Q.list||[]).find(o=>String(o.shipment_id)===n)||(Q.list||[]).find(o=>String(o.number)===n); if(!x) continue;
+    if(String(x.shipment_id)!==n && (Q.list||[]).filter(o=>String(o.number)===n).length>1) continue; // a whole-order mark on a split order stays until every package is covered or it's unmarked
     const keep=BOM; let st; BOM={}; try{ st=orderStock(x); }catch(e){ st=null; } finally{ BOM=keep; }
     if(st!=="ready") continue;
     let rows=[]; try{ rows=applyPrepacks(buildRows((x.items||[]).map(i=>({sku:i.sku, qty:i.qty, name:i.name})))); }catch(e){}

@@ -210,6 +210,19 @@ const du=await pg.evaluate(()=>{ const n0=ivRows().filter(r=>r.due).length; cons
   const save=I29.log; I29.log=[{t:Date.now()-100*864e5, kind:"store", vid:k, op:"set", qty:5, key:"c1"}]; const d1=ivRows().find(x=>x.key===r.key).due;
   I29.log=[{t:Date.now()-2*864e5, kind:"store", vid:k, op:"set", qty:5, key:"c2"}]; const d2=ivRows().find(x=>x.key===r.key).due; I29.log=save; return {n0,d1,d2}; });
 ok(du.n0===0 && du.d1===true && du.d2===false, "Count due: none on a new history, due 100 days after a count, not 2 days after ("+JSON.stringify(du)+")");
+// split orders: only the package with the short part is Backordered; the other package ships
+const sp=await pg.evaluate(async()=>{ const keepQ=Q.list, keepB=BOM; const trk=ivRows().find(r=>r.sku==="MS-TRK"), ber=ivRows().find(r=>/^BER-/.test(r.sku||""));
+  const mk=(sid,sku,qty,t)=>({shipment_id:sid, number:"7700", order_date:t, items:[{sku, qty, name:sku}], ship_to:{name:"Split Test"}});
+  const A=mk("se-9001","MS-TRK",1,"2026-12-01T00:00:00Z"), B=mk("se-9002",ber.sqSku||ber.sku,9999,"2026-12-01T00:00:00Z");
+  Q.list=[A,B]; BOM={}; A29.at=0; A29.list=null; const s1=[orderStock(A), orderStock(B)];
+  BOM={"7700":{t:Date.now()}}; A29.at=0; const s2=[boMarked(A), boMarked(B)];
+  BOM={"se-9002":{t:Date.now()}}; const s3=[boMarked(A), boMarked(B)], key=[boKey(A), boKey(B)];
+  Q.list=[B]; BOM={"7700":{t:Date.now()}}; const s4=boMarked(B), k4=boKey(B);
+  Q.list=keepQ; BOM=keepB; A29.at=0; A29.list=null; return {s1,s2,s3,key,s4,k4,trk:trk&&trk.qty}; });
+ok(sp.s1[0]==="ready" && sp.s1[1]==="back", "split order: the package with stock is ready, the short one is Backordered ("+sp.s1.join(", ")+")");
+ok(sp.s2[0]===false && sp.s2[1]===true, "a mark on the whole order holds only the short package ("+sp.s2.join(", ")+")");
+ok(sp.s3[0]===false && sp.s3[1]===true && sp.key.join(",")==="se-9001,se-9002", "marking one package marks that package only ("+sp.key.join(", ")+")");
+ok(sp.s4===true && sp.k4==="7700", "an order in one package keeps its mark by order number");
 // receive page reads on-hand too
 await pg.goto("http://t.local/receive"); await pg.waitForTimeout(1500);
 ok(await pg.evaluate(()=>typeof onhand!=="undefined" && onhand===true), "Receive page knows counts are on hand");
