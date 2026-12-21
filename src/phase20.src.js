@@ -261,11 +261,13 @@ function ivApplied(entries){
 // ----- Count mode save -----
 async function ivSaveCounts(){
   const rows=new Map(ivRows().map(r=>[r.key,r]));
-  const lines=[];
+  const lines=[], same=[]; // same: counted and it matched, so nothing changes but the item was counted
+  const sameSave=()=>{ if(same.length && typeof I29!=="undefined") apiJ("/api/x/inv2/counted",{keys:same}).then(r=>{ I29.counted=r.counted||I29.counted; renderBoard(); }).catch(()=>{}); };
   for(const [k,v] of Object.entries(IV.counted)){ const r=rows.get(k); if(!r||!r.tracked||v==="") continue; const n=+v;
     if(!(n>=0) || (r.kind!=="sup" && !Number.isInteger(n))){ MC.toast("“"+r.name+"”: type a whole number","bad"); return; }
-    const want=r.kind==="store"&&!ivOH()?Math.max(0,n-(r.pend||0)):n; if(want===r.qty) continue;
+    const want=r.kind==="store"&&!ivOH()?Math.max(0,n-(r.pend||0)):n; if(want===r.qty){ if(r.vid||r.id) same.push(r.vid||r.id); continue; }
     lines.push({kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), op:"set", qty:want, before:r.qty, _r:r, _n:n}); }
+  sameSave();
   if(!lines.length){ IV.counted={}; MC.toast("All counts match, nothing to change","ok"); renderBoard(); return; }
   const {box,close}=modal("Save "+lines.length+" count"+(lines.length===1?"":"s"), 640);
   const l=el("div","iv-hist"); lines.forEach(x=>l.append(el("div",null,x.name+": "+ivNum(x.before)+" → "+ivNum(x.qty)+(x._r.pend&&!ivOH()?" (counted "+x._n+", "+x._r.pend+" waiting to ship)":""))));

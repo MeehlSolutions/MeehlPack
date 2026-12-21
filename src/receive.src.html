@@ -381,7 +381,7 @@ async function receiveAll(withLabels){
       const inc=[], set=[];
       // Start tracking: the shelf count still holds units for orders sold but not shipped yet, so leave room for them
       // (same rule as Count). Shipping takes nothing out for these orders later.
-      if(lines.some(l=>{ const lv=live.get(l.vid); return lv && lv.unlimited && l.track; })){ const p=await call("/api/pending"); PEND=p.qty||{}; }
+      if(!onhand && lines.some(l=>{ const lv=live.get(l.vid); return lv && lv.unlimited && l.track; })){ const p=await call("/api/pending"); PEND=p.qty||{}; }
       for(const l of lines){
         const lv=live.get(l.vid);
         if(!lv){ status[l.vid]="saved"; continue; }

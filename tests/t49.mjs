@@ -207,8 +207,8 @@ const kr=await pg.evaluate(()=>{ const save=IV.data.pending, c=IV.data.prepack.c
 ok(kr && kr.pend===3 && kr.avail===-2 && kr.bo && /backorder/i.test(kr.cell), "a kit with 1 on the shelf and 3 waiting shows 2 backordered ("+JSON.stringify(kr)+")");
 // Count due: a fresh history flags nothing; an item is due only once its schedule has passed since its last count
 const du=await pg.evaluate(()=>{ const n0=ivRows().filter(r=>r.due).length; const r=ivRows().find(x=>x.kind==="store"&&x.tracked&&!x.combo); const k=r.key.slice(2);
-  const save=I29.log; I29.log=[{t:Date.now()-100*864e5, kind:"store", vid:k, op:"set", qty:5, key:"c1"}]; const d1=ivRows().find(x=>x.key===r.key).due;
-  I29.log=[{t:Date.now()-2*864e5, kind:"store", vid:k, op:"set", qty:5, key:"c2"}]; const d2=ivRows().find(x=>x.key===r.key).due; I29.log=save; return {n0,d1,d2}; });
+  const save=I29.log, sc=I29.counted; I29.counted={}; I29.log=[{t:Date.now()-100*864e5, kind:"store", vid:k, op:"set", qty:5, key:"c1"}]; const d1=ivRows().find(x=>x.key===r.key).due;
+  I29.log=[{t:Date.now()-2*864e5, kind:"store", vid:k, op:"set", qty:5, key:"c2"}]; const d2=ivRows().find(x=>x.key===r.key).due; I29.log=save; I29.counted=sc; return {n0,d1,d2}; });
 ok(du.n0===0 && du.d1===true && du.d2===false, "Count due: none on a new history, due 100 days after a count, not 2 days after ("+JSON.stringify(du)+")");
 // split orders: only the package with the short part is Backordered; the other package ships
 const sp=await pg.evaluate(async()=>{ const keepQ=Q.list, keepB=BOM; const trk=ivRows().find(r=>r.sku==="MS-TRK"), ber=ivRows().find(r=>/^BER-/.test(r.sku||""));
@@ -217,22 +217,28 @@ const sp=await pg.evaluate(async()=>{ const keepQ=Q.list, keepB=BOM; const trk=i
   Q.list=[A,B]; BOM={}; A29.at=0; A29.list=null; const s1=[orderStock(A), orderStock(B)];
   BOM={"7700":{t:Date.now()}}; A29.at=0; const s2=[boMarked(A), boMarked(B)];
   BOM={"se-9002":{t:Date.now()}}; const s3=[boMarked(A), boMarked(B)], key=[boKey(A), boKey(B)];
+  const C=mk("se-9003","ZZ-NOT-A-SKU",1,"2026-12-01T00:00:00Z"); Q.list=[A,B,C]; BOM={"7700":{t:Date.now()}}; A29.at=0; const s5=boMarked(C);
   Q.list=[B]; BOM={"7700":{t:Date.now()}}; const s4=boMarked(B), k4=boKey(B);
-  Q.list=keepQ; BOM=keepB; A29.at=0; A29.list=null; return {s1,s2,s3,key,s4,k4,trk:trk&&trk.qty}; });
+  Q.list=keepQ; BOM=keepB; A29.at=0; A29.list=null; return {s1,s2,s3,key,s4,k4,s5,trk:trk&&trk.qty}; });
 ok(sp.s1[0]==="ready" && sp.s1[1]==="back", "split order: the package with stock is ready, the short one is Backordered ("+sp.s1.join(", ")+")");
 ok(sp.s2[0]===false && sp.s2[1]===true, "a mark on the whole order holds only the short package ("+sp.s2.join(", ")+")");
 ok(sp.s3[0]===false && sp.s3[1]===true && sp.key.join(",")==="se-9001,se-9002", "marking one package marks that package only ("+sp.key.join(", ")+")");
 ok(sp.s4===true && sp.k4==="7700", "an order in one package keeps its mark by order number");
+ok(sp.s5===false, "a package with no known shortage doesn't inherit the whole-order mark");
 // receive page reads on-hand too
+// a counted item that matched in Count mode still counts as counted (clears Count due)
+const cm=await pg.evaluate(async()=>{ const r=ivRows().find(x=>x.kind==="store"&&x.tracked&&!x.combo); const res=await apiJ("/api/x/inv2/counted",{keys:[r.vid]}); I29.counted=res.counted;
+  const save=I29.log; I29.log=[{t:Date.now()-100*864e5, kind:"store", vid:r.vid, op:"set", qty:5, key:"c1"}]; const d=ivRows().find(x=>x.key===r.key).due; I29.log=save; return {d, c:!!(res.counted[r.vid]&&res.counted[r.vid].c)}; });
+ok(cm.c && cm.d===false, "a matching count is remembered and clears Count due ("+JSON.stringify(cm)+")");
+const UV=Object.keys(lib.m.items).find(v=>/COVER/.test(lib.m.items[v].s)); lib.m.items[UV].t=false; lib.m.items[UV].q=0; // not counted before the Receive page loads
 await pg.goto("http://t.local/receive"); await pg.waitForTimeout(1500);
 ok(await pg.evaluate(()=>typeof onhand!=="undefined" && onhand===true), "Receive page knows counts are on hand");
 // Receive page: an item the station wasn't counting is counted with what was received (no box to tick)
-const UV=Object.keys(lib.m.items).find(v=>/COVER/.test(lib.m.items[v].s)); lib.m.items[UV].t=false; lib.m.items[UV].q=0;
 const rv=await pg.evaluate(async vid=>{ if(!items.get(vid)) return {none:true}; addOne(items.get(vid), 3); for(let i=0;i<30 && !live.get(vid);i++) await new Promise(r=>setTimeout(r,100));
   if(!live.get(vid)){ const r=await call("/api/stock?ids="+vid); applyInventory(r.inventory); } renderBatch();
   const was=live.get(vid).unlimited, cell=document.body.textContent.includes("Not counted yet"), box=!!document.querySelector(".trk input");
   await receiveAll(false); await new Promise(r=>setTimeout(r,800)); return {vid, was, cell, box, after:live.get(vid)}; }, UV);
-ok(!rv.none && rv.cell && !rv.box && rv.after && rv.after.unlimited===false && rv.after.qty===3 && lib.m.items[UV].t===true && lib.m.items[UV].q===3, "Receive 3 of a not-counted item: counted 3, no Switch to count box ("+JSON.stringify(rv)+")");
+ok(!rv.none && rv.was && rv.cell && !rv.box && rv.after && rv.after.unlimited===false && rv.after.qty===3 && lib.m.items[UV].t===true && lib.m.items[UV].q===3, "Receive 3 of a not-counted item: counted 3, no Switch to count box ("+JSON.stringify(rv)+")");
 ok(!errs.length, "no page errors ("+errs.join("; ")+")");
 await b.close();
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

@@ -82,7 +82,9 @@ export class StockLib {
       for (const o of b.inc || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); for (const [v, n] of parts(o.variantId, o.quantity)) if (next[v]) {
         // Patrick, Dec 20: "When we receive a part Meehl.work should always move that qty to counted". Stock added to an
         // item the station wasn't counting starts its count. Unlimited is only about what Squarespace shows.
-        if (!next[v].t) { next[v].t = true; next[v].q = 0; } next[v].q += n; } }
+        // Only when the caller says so (b.start: on-hand counts, where every add is stock really arriving). In the old
+        // model an add can be the undo of a sale that took nothing, and that must stay a no-op.
+        if (!next[v].t) { if (!b.start) continue; next[v].t = true; next[v].q = 0; } next[v].q += n; } }
       for (const o of b.dec || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); for (const [v, n] of parts(o.variantId, o.quantity)) if (next[v] && next[v].t) next[v].q -= n; }
       for (const o of b.set || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); if (comboOf(o.variantId)) return bad("STOCK_IS_COMBO", o.variantId); next[o.variantId].t = true; next[o.variantId].q = o.quantity; }
       for (const v of b.unl || []) { if (!m.items[v]) return bad("NOT_FOUND", v); if (comboOf(v)) return bad("STOCK_IS_COMBO", v); if (LIB_UNL.has(String(m.items[v].s || "").toUpperCase())) return bad("PART_ALWAYS_COUNTED", v); next[v].t = false; next[v].q = 0; }
@@ -138,7 +140,7 @@ async function libSq(env, path, init) {
   if (method === "POST" && path === "/adjustments") {
     let b = {}; try { b = JSON.parse(init.body || "{}"); } catch (e) { return R(400, { message: "bad body" }); }
     const hdr = (init.headers || {}); const key = hdr["idempotency-key"] || hdr["Idempotency-Key"] || "";
-    const r = await libCall(env, "adjust", { key, inc: b.incrementOperations || [], dec: b.decrementOperations || [], set: b.setFiniteOperations || [], unl: b.setUnlimitedOperations || [] });
+    const r = await libCall(env, "adjust", { key, start: typeof onhand27 === "function" && !!(await onhand27(env)), inc: b.incrementOperations || [], dec: b.decrementOperations || [], set: b.setFiniteOperations || [], unl: b.setUnlimitedOperations || [] });
     if (r.status === 200) { if (!r.body.already) await libKitApply(env, r.body.kits, key || crypto.randomUUID(), String(hdr["x-order"] || ""), ""); return R(204, null); }
     if (r.body.subtype === "PART_ALWAYS_COUNTED") return R(409, { subtype: "PART_ALWAYS_COUNTED", message: (r.body.sku || "This item") + " is a Trickler part the shop counts (Trickler, FX-123, cover, kit parts). It always stays counted; set its shelf count instead." });
     return R(r.status, { subtype: r.body.subtype || null, message: r.body.subtype === "STOCK_IS_COMBO" ? (r.body.sku || "This item") + " is a pick and pack listing: its stock comes from its parts (" + ((LIB_K[String(r.body.sku || "").toUpperCase()] || []).map(x => x[0]).join(", ") || "its parts") + "). Change the parts instead." : (r.body.error || "library error") });

@@ -249,4 +249,11 @@ ok(q(HB)===hb0+3, "a PO line that was skipped is counted ("+hb0+" -> "+q(HB)+")"
 [st,r]=await W("/api/x/inv2/recvfix"); ok(r.fix && r.fix.n===2 && r.fix.units===10, "the fix reports 2 items, 10 units ("+JSON.stringify(r.fix&&{n:r.fix.n,u:r.fix.units})+")");
 ok(log().filter(e=>e.src==="recvfix").length===2, "history shows both, marked as recovered");
 kv.delete("recvfix1"); now+=60e3; await cron(); ok(q(KSTD)===7 && q(HB)===hb0+3, "running it again adds nothing");
+[st,r]=await W("/api/x/inv2/recvfix"); ok(r.fix && r.fix.n===2, "a second run still reports both from the history ("+(r.fix&&r.fix.n)+")");
+// a receipt followed by a shelf count is not added again
+await W("/api/x/inv/adjust",{reason:"unlimited", key:"unl-0000-0043", lines:[{kind:"store", vid:KSTD, op:"unlimited"}]});
+J("recv:"+dk,[{t:now-900e3, sku:"MS-KIT-STD", vid:KSTD, n:"Kit box", q:50, s:"unlimited"}]);
+[st,r]=await W("/api/x/inv/adjust",{reason:"count", key:"cnt-0000-0043", lines:[{kind:"store", vid:KSTD, op:"set", qty:12}]});
+kv.delete("recvfix1"); now+=60e3; await cron(); ok(q(KSTD)===12, "a receipt that a later shelf count already covers is skipped ("+q(KSTD)+")");
+[st,r]=await W("/api/x/inv2/cfg"); ok(r.counted && r.counted[KSTD] && r.counted[KSTD].c>0, "the count date is saved apart from the history");
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

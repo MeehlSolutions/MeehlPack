@@ -17,7 +17,7 @@ const I29={cfg:{}, po:[], log:null, at:0, busy:false, err:"", snaps:null, per:+s
 async function i29Load(force){
   if(I29.busy || (!force && Date.now()-I29.at<120000)) return; I29.busy=true;
   try{ const [c,p,l,h]=await Promise.all([apiJ("/api/x/inv2/cfg"), apiJ("/api/x/inv2/po"), apiJ("/api/x/inv/log?n=5000"), apiJ("/api/x/inv2/hold").catch(()=>({holds:[]}))]);
-    I29.cfg=c.cfg||{}; I29.po=p.po||[]; I29.log=l.log||[]; I29.holds=h.holds||[];
+    I29.cfg=c.cfg||{}; I29.counted=c.counted||{}; I29.po=p.po||[]; I29.log=l.log||[]; I29.holds=h.holds||[];
     let t0=Date.now(); for(const e of I29.log){ if(e.t && e.t<t0) t0=e.t; } I29.t0=t0; I29.span=Math.max(1, Math.min(90, (Date.now()-t0)/i29Day)); /* days of history */ I29.at=Date.now(); I29.err=""; A29.at=0; }
   catch(e){ I29.err=errMsg(e); }
   I29.busy=false; if(typeof BT!=="undefined" && BT.view==="inv") renderBoard();
@@ -72,7 +72,8 @@ ivRows=function(){
     r.sug=(r.tracked && !r.combo && r.kind==="store" && !r.oi && I29.log)?i29Sug(r):null; r.rpEff=r.cfg&&r.cfg.rp!=null?r.cfg.rp:r.sug?r.sug.rp:null;
     // due = longer than its schedule since the last shelf count. An item never counted on the shelf yet is measured from
     // when the station first saw it (or from the start of the history), so a new system doesn't flag everything at once.
-    r.countBase=m.lastCount||m.first||I29.t0||Date.now();
+    const cs=(I29.counted||{})[r.vid||r.id]||{}; r.lastCount=Math.max(m.lastCount||0, cs.c||0); // the saved dates outlive the 5,000-line history
+    r.countBase=r.lastCount||Math.min(cs.f||Infinity, m.first||Infinity, I29.t0||Infinity)||Date.now(); if(!isFinite(r.countBase)) r.countBase=Date.now();
     r.due=!!(r.tracked && !r.combo && r.kind!=="sup" && r.every && I29.log && Date.now()-r.countBase>r.every*i29Day);
   }
   return rows;
@@ -88,7 +89,7 @@ ivRow=function(r){
   if(it && (r.cfg&&r.cfg.loc || r.inc || r.due)){ const t=el("div","qtags i29-tags");
     if(r.cfg&&r.cfg.loc) t.append(el("span","tag","Shelf "+r.cfg.loc));
     if(r.inc){ const s=el("span","tag ok","+"+r.inc+" on order"+(r.eta?" · ETA "+new Date(r.eta+"T12:00:00").toLocaleDateString(undefined,{month:"numeric",day:"numeric"}):"")); s.title="PO "+r.poN.join(", "); t.append(s); }
-    if(r.due){ const d=el("span","tag warn","Count due"); d.title=(m=>m.lastCount?"Last counted "+i29Ymd(m.lastCount):"Not counted on the shelf yet")(r.mv||{})+" · this item is counted every "+r.every+" days"+(r.cfg&&r.cfg.every?" (its own setting)":" (by how fast it sells)")+". A shelf count clears it."; t.append(d); }
+    if(r.due){ const d=el("span","tag warn","Count due"); d.title=(r.lastCount?"Last counted "+i29Ymd(r.lastCount):"Not counted on the shelf yet")+" · this item is counted every "+r.every+" days"+(r.cfg&&r.cfg.every?" (its own setting)":" (by how fast it sells)")+". A shelf count clears it."; t.append(d); }
     it.append(t); }
   const a=row.querySelector(".iv-act");
   if(a && !IV.count && r.kind!=="sup" && !r.combo && i29Lead()){ const b=xBtn("Settings…",()=>i29Settings(r)); b.title="Reorder point, vendor, lead time, shelf, safety buffer, count schedule"; a.append(b); }

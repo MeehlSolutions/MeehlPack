@@ -186,7 +186,7 @@ let BO_RAW=false; // true while asking what stock alone says
 function boGet(x){
   if(!x || BO_RAW) return null; const own=x.shipment_id&&BOM[String(x.shipment_id)]; if(own) return own;
   const m=BOM[String(x.number)]; if(!m) return null;
-  if(boSibs(x) && typeof STK!=="undefined" && STK.size){ BO_RAW=true; let st=null; try{ st=orderStock(x); }catch(e){} finally{ BO_RAW=false; } if(st==="ready") return null; }
+  if(boSibs(x) && typeof STK!=="undefined" && STK.size){ BO_RAW=true; let st=null; try{ st=orderStock(x); }catch(e){} finally{ BO_RAW=false; } if(st!=="back") return null; } // holds only a package that is short itself
   return m;
 }
 function boMarked(x){ return !!boGet(x); }
