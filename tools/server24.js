@@ -79,7 +79,10 @@ export class StockLib {
       const next = JSON.parse(JSON.stringify(m.items));
       const bad = (subtype, v) => J({ error: "conflict", subtype, variantId: v, sku: (m.items[v] || {}).s || "" }, 409);
       const parts = (v, n) => { const k = comboOf(v); return k ? k.map(([s, q]) => [bySku[s], q * n]).filter(x => x[0]) : [[v, n]]; };
-      for (const o of b.inc || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); for (const [v, n] of parts(o.variantId, o.quantity)) if (next[v] && next[v].t) next[v].q += n; }
+      for (const o of b.inc || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); for (const [v, n] of parts(o.variantId, o.quantity)) if (next[v]) {
+        // Patrick, Dec 20: "When we receive a part Meehl.work should always move that qty to counted". Stock added to an
+        // item the station wasn't counting starts its count. Unlimited is only about what Squarespace shows.
+        if (!next[v].t) { next[v].t = true; next[v].q = 0; } next[v].q += n; } }
       for (const o of b.dec || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); for (const [v, n] of parts(o.variantId, o.quantity)) if (next[v] && next[v].t) next[v].q -= n; }
       for (const o of b.set || []) { if (!m.items[o.variantId]) return bad("NOT_FOUND", o.variantId); if (comboOf(o.variantId)) return bad("STOCK_IS_COMBO", o.variantId); next[o.variantId].t = true; next[o.variantId].q = o.quantity; }
       for (const v of b.unl || []) { if (!m.items[v]) return bad("NOT_FOUND", v); if (comboOf(v)) return bad("STOCK_IS_COMBO", v); if (LIB_UNL.has(String(m.items[v].s || "").toUpperCase())) return bad("PART_ALWAYS_COUNTED", v); next[v].t = false; next[v].q = 0; }

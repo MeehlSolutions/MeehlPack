@@ -99,7 +99,34 @@ async function supOwnBox30(env) {
   if (st && Array.isArray(st.items)) { const keep = st.items.filter(it => !(OWNBOX30.test(String(it.box || "")) || OWNBOX30.test(String(it.name || "")))); n = st.items.length - keep.length; if (n) { st.items = keep; await kvPut(env, "supplies", st); } }
   await kvPut(env, "sup:ownbox1", { t: Date.now(), n }); return n;
 }
+// One time (Dec 21): receipts from Dec 20 on that never reached the count. The Receive page left a not-counted item
+// alone unless "Switch to count" was ticked, and a PO receipt skipped not-counted lines. Each missed receipt is added
+// once (the stock library remembers the key), and the history says where it came from.
+async function recvFix31(env) {
+  if (!env.PACK_KV || !(await onhand27(env)) || (await kvGet(env, "recvfix1", null))) return null;
+  const inv = (await libCall(env, "get", {})).body.inventory || []; const byVid = {}; for (const x of inv) byVid[x.variantId] = x;
+  const log = await kvGet(env, "invlog", []); const done = [], T0 = Date.parse("2026-12-20T08:00:00Z");
+  const add = async (key, vid, q, sku, name, note, t) => {
+    const x = byVid[vid]; if (!x || x.combo || !(q > 0)) return;
+    const r = await libCall(env, "adjust", { key, inc: [{ variantId: vid, quantity: q }] }); if (r.status !== 200 || r.body.already) return;
+    const b0 = x.isUnlimited ? 0 : x.quantity; x.isUnlimited = false; x.quantity = b0 + q;
+    done.push({ t: Date.now(), key, who: "Station", kind: "store", vid, sku: clip(sku || x.sku, 60), name: clip(name || x.descriptor, 120), op: "inc", qty: q, before: b0, after: b0 + q, reason: "received", note, src: "recvfix" });
+  };
+  for (let i = 0; i < 4; i++) for (const e of await kvGet(env, "recv:" + dayKey(new Date(Date.now() - i * 86400000)), [])) {
+    if (e.t < T0 || !(e.s === "unlimited" || e.s === "saved") || !e.vid) continue;
+    await add("recvfix1-" + e.t + "-" + e.vid, e.vid, Math.round(+e.q || 0), e.sku, [e.n, e.o].filter(Boolean).join(" · "), "Received " + dayKey(new Date(e.t)) + (e.who ? " by " + e.who : "") + (e.ref ? " (" + e.ref + ")" : "") + ", added to the count now", e.t);
+  }
+  for (const p of Object.values(await kvGet(env, "purch", {}))) for (const r of p.rec || []) for (const g of r.lines || []) {
+    const l = (p.lines || []).find(x => x.sku === g.sku); if (!l || !l.vid || r.t < T0) continue;
+    if (log.some(e => e.key === r.key && e.vid === l.vid)) continue; // that receipt did reach the count
+    await add("recvfix1-" + r.key + "-" + l.vid, l.vid, Math.round(+g.qty || 0), l.sku, l.name, "Received on PO " + p.n + " " + dayKey(new Date(r.t)) + ", added to the count now", r.t);
+  }
+  if (done.length) { await invLogAdd(env, done); await pushAfter27(env, done.map(d => d.vid)); }
+  await kvPut(env, "recvfix1", { t: Date.now(), n: done.length, units: done.reduce((a, d) => a + d.qty, 0), items: done.slice(0, 200).map(d => ({ sku: d.sku, name: d.name, qty: d.qty, after: d.after })) });
+  return done.length;
+}
 async function autoPush29(env) {
+  try { await recvFix31(env); } catch (e) { console.log("recvFix31", e && e.message); }
   try { await supOwnBox30(env); } catch (e) { console.log("supOwnBox30", e && e.message); }
   if (!env.PACK_KV || !env.SQUARESPACE_API_KEY || !(await onhand27(env))) return { skip: true };
   const last = await kvGet(env, "push29", null); if (last && Date.now() - last.at < 20 * 60e3) return { skip: true };
@@ -197,12 +224,12 @@ async function x29(req, env, url, w, b) {
         if (!got.length) return json({ error: "nothing", message: "Type how many arrived." }, 400);
         land29(p);
         const inv = inc.length ? (await libCall(env, "get", { ids: inc.map(x => x.variantId) })).body.inventory || [] : [];
-        const tracked = new Set(inv.filter(x => !x.isUnlimited && !x.combo).map(x => x.variantId));
+        const tracked = new Set(inv.filter(x => !x.combo).map(x => x.variantId)); // an item not counted yet starts its count with what arrived
         const ops = inc.filter(x => tracked.has(x.variantId)).map(x => ({ variantId: x.variantId, quantity: x.quantity }));
         if (ops.length) {
           const r = await sq(env, "/adjustments", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ incrementOperations: ops }) });
           if (!(r.status === 204 || r.ok)) return json({ error: "stock", message: "Stock didn't take the receipt (" + r.status + "). Nothing was saved." }, 502);
-          const before = {}; for (const x of inv) before[x.variantId] = x.quantity;
+          const before = {}; for (const x of inv) before[x.variantId] = x.isUnlimited ? 0 : x.quantity;
           await invLogAdd(env, inc.filter(x => tracked.has(x.variantId)).map(x => ({ t: Date.now(), key, who: w.name, kind: "store", vid: x.variantId, sku: x.sku, name: clip(x.name, 120), op: "inc", qty: x.quantity, before: before[x.variantId], after: before[x.variantId] + x.quantity, reason: "received", note: "PO " + p.n + (p.vendor ? " · " + p.vendor : ""), src: "po" })));
           await pushAfter27(env, ops.map(o => o.variantId));
         }
@@ -225,6 +252,7 @@ async function x29(req, env, url, w, b) {
       }
       return json({ error: "bad_action" }, 400);
     }
+    if (op === "recvfix" && req.method === "GET") return json({ fix: await kvGet(env, "recvfix1", null) });
     if (op === "hold") {
       const all = await kvGet(env, "holds", {});
       if (req.method === "GET") return json({ holds: await holds29(env, all) });

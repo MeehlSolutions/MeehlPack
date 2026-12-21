@@ -205,9 +205,21 @@ await pg.screenshot({path:D+"phase30.png"});
 const kr=await pg.evaluate(()=>{ const save=IV.data.pending, c=IV.data.prepack.counts; const k=ivRows().find(r=>r.kind==="pp"); if(!k) return null; const old=c[k.id]; c[k.id]=1;
   IV.data.pending=Object.assign({}, save, {[k.id.replace("PK","KIT")]:3}); const r=ivRows().find(x=>x.key===k.key); const cell=ivRow(r).textContent; const bo=(IV.fst="backordered", ivExtraOk(r)); IV.fst="any"; IV.data.pending=save; c[k.id]=old; return {pend:r.pend, avail:r.avail, cell, bo}; });
 ok(kr && kr.pend===3 && kr.avail===-2 && kr.bo && /backorder/i.test(kr.cell), "a kit with 1 on the shelf and 3 waiting shows 2 backordered ("+JSON.stringify(kr)+")");
+// Count due: a fresh history flags nothing; an item is due only once its schedule has passed since its last count
+const du=await pg.evaluate(()=>{ const n0=ivRows().filter(r=>r.due).length; const r=ivRows().find(x=>x.kind==="store"&&x.tracked&&!x.combo); const k=r.key.slice(2);
+  const save=I29.log; I29.log=[{t:Date.now()-100*864e5, kind:"store", vid:k, op:"set", qty:5, key:"c1"}]; const d1=ivRows().find(x=>x.key===r.key).due;
+  I29.log=[{t:Date.now()-2*864e5, kind:"store", vid:k, op:"set", qty:5, key:"c2"}]; const d2=ivRows().find(x=>x.key===r.key).due; I29.log=save; return {n0,d1,d2}; });
+ok(du.n0===0 && du.d1===true && du.d2===false, "Count due: none on a new history, due 100 days after a count, not 2 days after ("+JSON.stringify(du)+")");
 // receive page reads on-hand too
 await pg.goto("http://t.local/receive"); await pg.waitForTimeout(1500);
 ok(await pg.evaluate(()=>typeof onhand!=="undefined" && onhand===true), "Receive page knows counts are on hand");
+// Receive page: an item the station wasn't counting is counted with what was received (no box to tick)
+const UV=Object.keys(lib.m.items).find(v=>/COVER/.test(lib.m.items[v].s)); lib.m.items[UV].t=false; lib.m.items[UV].q=0;
+const rv=await pg.evaluate(async vid=>{ if(!items.get(vid)) return {none:true}; addOne(items.get(vid), 3); for(let i=0;i<30 && !live.get(vid);i++) await new Promise(r=>setTimeout(r,100));
+  if(!live.get(vid)){ const r=await call("/api/stock?ids="+vid); applyInventory(r.inventory); } renderBatch();
+  const was=live.get(vid).unlimited, cell=document.body.textContent.includes("Not counted yet"), box=!!document.querySelector(".trk input");
+  await receiveAll(false); await new Promise(r=>setTimeout(r,800)); return {vid, was, cell, box, after:live.get(vid)}; }, UV);
+ok(!rv.none && rv.cell && !rv.box && rv.after && rv.after.unlimited===false && rv.after.qty===3 && lib.m.items[UV].t===true && lib.m.items[UV].q===3, "Receive 3 of a not-counted item: counted 3, no Switch to count box ("+JSON.stringify(rv)+")");
 ok(!errs.length, "no page errors ("+errs.join("; ")+")");
 await b.close();
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

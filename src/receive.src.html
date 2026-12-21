@@ -337,6 +337,7 @@ function renderBatch(flash){
     const st=el("td","st");
     if(!lv) st.textContent = liveOn ? "…" : "–";
     else if(!lv.unlimited) st.textContent = lv.qty+" → "+(lv.qty+l.qty);
+    else if(onhand){ st.textContent = "Not counted yet → "+l.qty; st.title="The station starts counting this item with what you received. If more are already on the shelf, do a Count after."; }
     else {
       st.append(el("div",null,"Unlimited"));
       const tk=el("label","trk"); const cb=el("input"); cb.type="checkbox"; cb.checked=l.track; cb.onclick=e=>e.stopPropagation();
@@ -350,7 +351,9 @@ function renderBatch(flash){
     t.append(r);
   }
   c.append(t);
-  if(B.lines.some(l=>{ const lv=live.get(l.vid); return lv&&lv.unlimited&&l.track; }))
+  if(onhand && B.lines.some(l=>{ const lv=live.get(l.vid); return lv&&lv.unlimited; }))
+    c.append(el("p","hint","Items the station wasn't counting yet start their count with what you receive. Whether Squarespace shows a number or Unlimited is set separately in Inventory."));
+  else if(B.lines.some(l=>{ const lv=live.get(l.vid); return lv&&lv.unlimited&&l.track; }))
     c.append(el("p","hint","Unlimited items ticked “Switch to count” become a tracked count of what's on the shelf. Untick for order-in items you don't stock. Botnia variants go back to Unlimited on their own when they sell out."));
   const acts=el("div","acts");
   const go=el("button","btn big", (liveOn===false?"Save & print all labels":"Receive all & print labels")+"  (F2)"); go.id="goBtn"; go.type="button"; go.onclick=()=>receiveAll(true);
@@ -382,7 +385,8 @@ async function receiveAll(withLabels){
       for(const l of lines){
         const lv=live.get(l.vid);
         if(!lv){ status[l.vid]="saved"; continue; }
-        if(lv.unlimited){ if(l.track){ set.push({variantId:l.vid, quantity:onhand ? l.total : Math.max(0, l.total-pendFor(l.vid))}); status[l.vid]="set"; } else status[l.vid]="unlimited"; }
+        if(lv.unlimited && onhand){ inc.push({variantId:l.vid, quantity:l.qty}); status[l.vid]="store"; } // received stock is always counted (Patrick, Dec 20); the station starts the count
+        else if(lv.unlimited){ if(l.track){ set.push({variantId:l.vid, quantity:onhand ? l.total : Math.max(0, l.total-pendFor(l.vid))}); status[l.vid]="set"; } else status[l.vid]="unlimited"; }
         else { inc.push({variantId:l.vid, quantity:l.qty}); status[l.vid]="store"; }
       }
       if(inc.length||set.length){
@@ -391,7 +395,7 @@ async function receiveAll(withLabels){
         for(let i=0;i<Math.max(inc.length,set.length);i+=25){
           await call("/api/stock/adjust", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({key:B.key+"-"+i, src:"recv", inc:inc.slice(i,i+25), set:set.slice(i,i+25)})});
         }
-        for(const o of inc){ const lv=live.get(o.variantId); lv.qty=(lv.qty||0)+o.quantity; }
+        for(const o of inc){ const lv=live.get(o.variantId); lv.qty=(lv.unlimited?0:(lv.qty||0))+o.quantity; lv.unlimited=false; }
         for(const o of set){ live.set(o.variantId,{unlimited:false, qty:o.quantity}); }
       }
     }catch(e){ busy=false; renderBatch(); say("bad", (e.userMsg||String(e.message||e))+" Nothing was printed and the batch is still here."); beep(false); return; }
