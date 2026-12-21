@@ -24,6 +24,10 @@ s = rep(s, "  async scheduled(event, env, ctx) { ",
 # Inventory adjust: a pre-built kit removal can take the kit count below 0 too, like parts (on-hand counts)
 s = rep(s, 'const nv = lop === "set" ? q : Math.max(0, cur + (lop === "inc" ? q : -q));', 'const nv = lop === "set" ? q : Math.max(oh27v ? -1e9 : 0, cur + (lop === "inc" ? q : -q));', what="kit adjust floor")
 
+# a count on the Receive page (changed or matching) marks the item as counted
+s = rep(s, 'const k = "recv:" + dayKey(); const cur = await kvGet(env, k, []); await kvPut(env, k, cur.concat(ents), 60);',
+        'const k = "recv:" + dayKey(); const cur = await kvGet(env, k, []); await kvPut(env, k, cur.concat(ents), 60);\n    await counted31(env, ents.filter(x => /^count/.test(x.s || "") && x.vid).map(x => ({ k: x.vid, c: x.t, f: x.t })));', what="receive log counts")
+
 i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)
 h = json.loads(s[i:j].rstrip().rstrip(";"))
 blk = open("src/phase29.src.js").read().rstrip()

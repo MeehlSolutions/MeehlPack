@@ -195,7 +195,7 @@ function ivAdjust(r, start){
   else stat(r.kind==="pp"?"Kits on shelf":"On hand", ivNum(r.qty));
   if(r.sku) stat("SKU", r.sku);
   box.append(info);
-  const modes=r.tracked?[["add","Add"],["rem","Remove"],["set","Set shelf count"]].concat(r.kind==="store"?[["unl","Make Unlimited"]]:[]):[["track","Start tracking"]];
+  const modes=r.tracked?[["add","Add"],["rem","Remove"],["set","Set shelf count"]].concat(r.kind==="store"?[["unl","Make Unlimited"]]:[]):(r.kind==="store" && ivOH() && !r.combo?[["add","Add (received)"],["track","Set shelf count"]]:[["track","Start tracking"]]); // on-hand: anything added is counted
   let m=modes.some(x=>x[0]===start)?start:modes[0][0];
   const seg=el("div","qchips"); box.append(seg);
   const body=el("div","iv-form"); box.append(body);
@@ -211,13 +211,14 @@ function ivAdjust(r, start){
     list.forEach(k=>{ const o=el("option",null,ivReasonTxt(k)); o.value=k; rs.append(o); });
     const nt=el("input","txt"); nt.id="ivNote"; nt.placeholder="Note (optional; PO #, who, why)"; nt.maxLength=200;
     body.append(lblEl(qlab), qi, lblEl("Reason"), rs, lblEl("Note"), nt);
-    if(m==="track" && !r.back) body.append(el("p","hint","The stock library counts this item from now on and the website sells out at 0. Leave it Unlimited if you order it in after each sale."));
+    if((m==="track"||m==="add") && !r.tracked && ivOH()) body.append(el("p","hint","The station starts counting this item from now on. Whether Squarespace shows a number or Unlimited is separate: that's the \"Squarespace tracks stock\" box, and it stays Unlimited unless you tick it."));
+    else if(m==="track" && !r.back) body.append(el("p","hint","The stock library counts this item from now on and the website sells out at 0. Leave it Unlimited if you order it in after each sale."));
     const prev=()=>{
       const n=+qi.value; const ok=qi.value!=="" && n>=0 && (r.kind==="sup"||Number.isInteger(n)) && (m==="set"||m==="track"||n>0);
       go.disabled=!ok; go.textContent="Save";
       if(!ok){ msg.textContent=qi.value===""?"":"Type a whole number."; return; }
       if(r.kind!=="store"){ const nv=m==="add"?r.qty+n:m==="rem"?Math.max(0,r.qty-n):n; msg.textContent=(r.kind==="pp"?"Kits":"On hand")+": "+ivNum(r.qty)+" → "+ivNum(nv); return; }
-      if(m==="add"||m==="rem"){ const nv=r.qty+(m==="add"?n:-n); msg.textContent=(ivOH()?"On hand: ":"Store stock: ")+ivNum(r.qty)+" → "+ivNum(ivFloor(nv))+(nv<0?(ivOH()?" (below 0)":" (can't go below 0)"):""); go.disabled=nv<0 && !ivOH(); return; }
+      if(m==="add"||m==="rem"){ const nv=r.qty+(m==="add"?n:-n); msg.textContent=(ivOH()?"On hand: ":"Store stock: ")+(r.tracked?ivNum(r.qty):"not counted")+" → "+ivNum(ivFloor(nv))+(nv<0?(ivOH()?" (below 0)":" (can't go below 0)"):""); go.disabled=nv<0 && !ivOH(); return; }
       if(ivOH()){ msg.textContent="On hand: "+(r.tracked?ivNum(r.qty):"Unlimited")+" → "+n+(r.pend?" · available "+(n-r.pend)+" after "+r.pend+" waiting to ship":""); return; }
       const st=Math.max(0,n-(r.pend||0));
       msg.textContent="Store stock: "+(r.tracked?ivNum(r.qty):"Unlimited")+" → "+st+(r.pend?" ("+n+" on the shelf minus "+r.pend+" waiting to ship)":"");
@@ -260,11 +261,13 @@ function ivApplied(entries){
 // ----- Count mode save -----
 async function ivSaveCounts(){
   const rows=new Map(ivRows().map(r=>[r.key,r]));
-  const lines=[];
+  const lines=[], same=[]; // same: counted and it matched, so nothing changes but the item was counted
+  const sameSave=()=>{ if(same.length && typeof I29!=="undefined") apiJ("/api/x/inv2/counted",{keys:same}).then(r=>{ I29.counted=r.counted||I29.counted; renderBoard(); }).catch(()=>{}); };
   for(const [k,v] of Object.entries(IV.counted)){ const r=rows.get(k); if(!r||!r.tracked||v==="") continue; const n=+v;
     if(!(n>=0) || (r.kind!=="sup" && !Number.isInteger(n))){ MC.toast("“"+r.name+"”: type a whole number","bad"); return; }
-    const want=r.kind==="store"&&!ivOH()?Math.max(0,n-(r.pend||0)):n; if(want===r.qty) continue;
+    const want=r.kind==="store"&&!ivOH()?Math.max(0,n-(r.pend||0)):n; if(want===r.qty){ if(r.vid||r.id) same.push(r.vid||r.id); continue; }
     lines.push({kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), op:"set", qty:want, before:r.qty, _r:r, _n:n}); }
+  sameSave();
   if(!lines.length){ IV.counted={}; MC.toast("All counts match, nothing to change","ok"); renderBoard(); return; }
   const {box,close}=modal("Save "+lines.length+" count"+(lines.length===1?"":"s"), 640);
   const l=el("div","iv-hist"); lines.forEach(x=>l.append(el("div",null,x.name+": "+ivNum(x.before)+" → "+ivNum(x.qty)+(x._r.pend&&!ivOH()?" (counted "+x._n+", "+x._r.pend+" waiting to ship)":""))));

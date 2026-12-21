@@ -17,8 +17,8 @@ const I29={cfg:{}, po:[], log:null, at:0, busy:false, err:"", snaps:null, per:+s
 async function i29Load(force){
   if(I29.busy || (!force && Date.now()-I29.at<120000)) return; I29.busy=true;
   try{ const [c,p,l,h]=await Promise.all([apiJ("/api/x/inv2/cfg"), apiJ("/api/x/inv2/po"), apiJ("/api/x/inv/log?n=5000"), apiJ("/api/x/inv2/hold").catch(()=>({holds:[]}))]);
-    I29.cfg=c.cfg||{}; I29.po=p.po||[]; I29.log=l.log||[]; I29.holds=h.holds||[];
-    let t0=Date.now(); for(const e of I29.log){ if(e.t && e.t<t0) t0=e.t; } I29.span=Math.max(1, Math.min(90, (Date.now()-t0)/i29Day)); /* days of history */ I29.at=Date.now(); I29.err=""; A29.at=0; }
+    I29.cfg=c.cfg||{}; I29.counted=c.counted||{}; I29.po=p.po||[]; I29.log=l.log||[]; I29.holds=h.holds||[];
+    let t0=Date.now(); for(const e of I29.log){ if(e.t && e.t<t0) t0=e.t; } I29.t0=t0; I29.span=Math.max(1, Math.min(90, (Date.now()-t0)/i29Day)); /* days of history */ I29.at=Date.now(); I29.err=""; A29.at=0; }
   catch(e){ I29.err=errMsg(e); }
   I29.busy=false; if(typeof BT!=="undefined" && BT.view==="inv") renderBoard();
 }
@@ -46,7 +46,8 @@ function i29Moves(days){
   for(const e of I29.log||[]){
     const k=e.kind==="store"?"s:"+e.vid:e.kind==="pp"?"p:"+e.id:e.kind==="sup"?"u:"+e.id:""; if(!k || k==="s:undefined") continue;
     const m=out[k]||(out[k]={inn:0, out:0, adj:0, out30:0, out90:0, lastCount:0, lastOut:0});
-    if(e.op==="set" && e.key!=="onhand1" && e.reason!=="track"){ if(e.t>m.lastCount) m.lastCount=e.t; }
+    if(e.op==="set" && e.key!=="onhand1"){ if(e.t>m.lastCount) m.lastCount=e.t; } // a shelf count, or the count that started it
+    if(e.t && (!m.first || e.t<m.first)) m.first=e.t;
     const isOut=e.op==="dec" && /^(shipped|sale|web|kit)$/.test(e.reason||"");
     if(isOut){ if(e.t>m.lastOut) m.lastOut=e.t; if(e.t>=Date.now()-30*i29Day) m.out30+=+e.qty||0; if(e.t>=Date.now()-90*i29Day) m.out90+=+e.qty||0; }
     if(e.t<since) continue;
@@ -69,7 +70,11 @@ ivRows=function(){
     const k=norm(r.sku||""); r.cfg=(k && I29.cfg[k])||null; const x=k&&inc[k]; r.inc=x?x.qty:0; r.eta=x?x.eta:""; r.poN=x?x.po:[];
     const m=mv[r.key]||{}; r.mv=m; r.every=r.cfg&&r.cfg.every?r.cfg.every:tier[r.key]||0;
     r.sug=(r.tracked && !r.combo && r.kind==="store" && !r.oi && I29.log)?i29Sug(r):null; r.rpEff=r.cfg&&r.cfg.rp!=null?r.cfg.rp:r.sug?r.sug.rp:null;
-    r.due=!!(r.tracked && !r.combo && r.kind!=="sup" && r.every && I29.log && (!m.lastCount || Date.now()-m.lastCount>r.every*i29Day));
+    // due = longer than its schedule since the last shelf count. An item never counted on the shelf yet is measured from
+    // when the station first saw it (or from the start of the history), so a new system doesn't flag everything at once.
+    const cs=(I29.counted||{})[r.vid||r.id]||{}; r.lastCount=Math.max(m.lastCount||0, cs.c||0); // the saved dates outlive the 5,000-line history
+    r.countBase=r.lastCount||Math.min(cs.f||Infinity, m.first||Infinity, I29.t0||Infinity)||Date.now(); if(!isFinite(r.countBase)) r.countBase=Date.now();
+    r.due=!!(r.tracked && !r.combo && r.kind!=="sup" && r.every && I29.log && Date.now()-r.countBase>r.every*i29Day);
   }
   return rows;
 };
@@ -84,7 +89,7 @@ ivRow=function(r){
   if(it && (r.cfg&&r.cfg.loc || r.inc || r.due)){ const t=el("div","qtags i29-tags");
     if(r.cfg&&r.cfg.loc) t.append(el("span","tag","Shelf "+r.cfg.loc));
     if(r.inc){ const s=el("span","tag ok","+"+r.inc+" on order"+(r.eta?" · ETA "+new Date(r.eta+"T12:00:00").toLocaleDateString(undefined,{month:"numeric",day:"numeric"}):"")); s.title="PO "+r.poN.join(", "); t.append(s); }
-    if(r.due) t.append(el("span","tag warn","Count due"));
+    if(r.due){ const d=el("span","tag warn","Count due"); d.title=(r.lastCount?"Last counted "+i29Ymd(r.lastCount):"Not counted on the shelf yet")+" · this item is counted every "+r.every+" days"+(r.cfg&&r.cfg.every?" (its own setting)":" (by how fast it sells)")+". A shelf count clears it."; t.append(d); }
     it.append(t); }
   const a=row.querySelector(".iv-act");
   if(a && !IV.count && r.kind!=="sup" && !r.combo && i29Lead()){ const b=xBtn("Settings…",()=>i29Settings(r)); b.title="Reorder point, vendor, lead time, shelf, safety buffer, count schedule"; a.append(b); }
@@ -304,6 +309,7 @@ function i29CountSheet(){
 }
 // ----- allocation: the oldest order gets the shelf first -----
 const A29={at:0, list:null, short:new Set(), rows:new Map()};
+const a29Id=x=>String((x&&(x.shipment_id||x.sid))||(x&&x.number)||""); // one package of a split order is its own line in the queue
 const a29RowKey=r=>(r.any||[]).map(norm).join("|")||String(r.key||"");
 function a29(){
   if(typeof ONHAND27==="undefined" || !ONHAND27 || typeof STK==="undefined" || !STK.size) return A29;
@@ -318,19 +324,19 @@ function a29(){
     for(const r of rs){ if(r.np || r.pack || r.unknown) continue; if(typeof kitOfRow==="function" && kitOfRow(r)) continue;
       const k=(r.any||[]).find(s=>{ const st=stockOf(s); return st && !st.unlimited && !st.pack && typeof st.qty==="number"; }); if(!k) continue;
       const kk=norm(k); if(!(kk in left)) left[kk]=stockOf(k).qty-(hs[kk]||0);
-      if(left[kk]<r.need){ short.add(String(x.number)); if(!rows.has(String(x.number))) rows.set(String(x.number), new Set()); rows.get(String(x.number)).add(a29RowKey(r)); }
+      if(left[kk]<r.need){ short.add(a29Id(x)); if(!rows.has(a29Id(x))) rows.set(a29Id(x), new Set()); rows.get(a29Id(x)).add(a29RowKey(r)); }
       left[kk]-=r.need; } }
   A29.at=Date.now(); A29.list=Q.list; A29.short=short; A29.rows=rows; return A29;
 }
 const _orderStock29=orderStock;
-orderStock=function(x){ const k=_orderStock29.apply(this, arguments); if(k!=="ready") return k; try{ if(a29().short.has(String(x&&x.number))) return "back"; }catch(e){} return k; };
+orderStock=function(x){ const k=_orderStock29.apply(this, arguments); if(k!=="ready") return k; try{ if(a29().short.has(a29Id(x))) return "back"; }catch(e){} return k; };
 let A29CUR=null;
-if(typeof rowBack21==="function"){ const _rb29=rowBack21; rowBack21=function(r){ if(_rb29.apply(this, arguments)) return true; const s=A29CUR&&a29().rows.get(String(A29CUR.number)); return !!(s && s.has(a29RowKey(r))); }; }
+if(typeof rowBack21==="function"){ const _rb29=rowBack21; rowBack21=function(r){ if(_rb29.apply(this, arguments)) return true; const s=A29CUR&&a29().rows.get(a29Id(A29CUR)); return !!(s && s.has(a29RowKey(r))); }; }
 if(typeof boItems==="function"){ const _bi29=boItems; boItems=function(x){ A29CUR=x; try{ return _bi29.apply(this, arguments); } finally{ A29CUR=null; } }; }
 const _stockBadge29=stockBadge;
 stockBadge=function(skus, row){
   const t=_stockBadge29.apply(this, arguments);
-  try{ if(t && order && order.number && /^On shelf · /.test(t.textContent||"")){ const s=a29().rows.get(String(order.number));
+  try{ if(t && order && order.number && /^On shelf · /.test(t.textContent||"")){ const s=a29().rows.get(a29Id(order));
     if(s && s.has(a29RowKey({any:skus}))){ const b=el("span","tag warn stk","Backordered · older orders take what's on the shelf"); b.title="Orders placed earlier need these first. It ships when more are checked in."; return b; } } }catch(e){}
   try{ if(t && /^(Backordered|Order-in part)/.test(t.textContent||"")){ const inc=i29Incoming(); const x=(skus||[]).map(s=>inc[norm(s)]).find(Boolean); if(x) t.textContent+=" · "+x.qty+" on order"+(x.eta?" (ETA "+new Date(x.eta+"T12:00:00").toLocaleDateString(undefined,{month:"numeric",day:"numeric"})+")":""); } }catch(e){}
   return t;

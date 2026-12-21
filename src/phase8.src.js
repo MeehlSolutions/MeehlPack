@@ -133,7 +133,7 @@ function renderBackorders(v){
     const em=el("button","btn sm"+(r.nt.length&&!r.etaPast?" ghost":""), r.nt.length?"Email update":"Email customer"); em.type="button"; em.onclick=()=>boEmail(r);
     const op=el("button","btn ghost sm","Open order"); op.type="button"; op.onclick=()=>{ if(typeof openDrawer==="function"){ BT.view="list"; renderBoard(); openDrawer(x); } else spOpen(x.number); };
     acts.append(em, op);
-    if(boMarked(x)){ const um=el("button","btn ghost sm","Unmark"); um.type="button"; um.title="Remove the backorder mark (e.g. the part arrived)"; um.onclick=()=>boSetMark([x.number], false); acts.append(um); }
+    if(boMarked(x)){ const um=el("button","btn ghost sm","Unmark"); um.type="button"; um.title="Remove the backorder mark (e.g. the part arrived)"; um.onclick=()=>boSetMark([x], false); acts.append(um); }
     row.append(o, cu, it, el("span","bt-age"+(r.days>14?" late":""), r.days+" days"), tl, et, acts); t.append(row); }
   c.append(t); v.append(c);
 }
@@ -177,9 +177,24 @@ setTimeout(mailCheck, 1500);
 // ===== Mark backordered (station flag, KV "bomarks") =====
 let BOM={};
 function loadBoMarks(){ if(!PIN) return Promise.resolve(); return apiJ("/api/bomark").then(r=>{ BOM=r.marks||{}; if(mode==="batch") renderBoard(); renderQueue(); }).catch(()=>{}); }
-function boMarked(x){ return !!BOM[String(x&&x.number)]; }
-async function boSetMark(nums, on){
-  try{ const r=await apiJ("/api/bomark",{orders:nums.map(String), on, who:MC.cfg.who||""}); BOM=r.marks||{};
+// Patrick, Dec 20: when an order ships as several packages (a Trickler order is split), only the package with the
+// backordered part is held; a package that has everything ships. So a mark on one package of such an order is kept
+// under that package (its shipment id), and an older mark on the whole order holds only the packages that are short.
+const boSibs=x=>{ const n=String(x&&x.number); return !!(x&&x.shipment_id) && (Q.list||[]).filter(o=>String(o.number)===n).length>1; };
+const boKey=x=>boSibs(x)?String(x.shipment_id):String(x&&x.number);
+let BO_RAW=false; // true while asking what stock alone says
+function boGet(x){
+  if(!x || BO_RAW) return null; const own=x.shipment_id&&BOM[String(x.shipment_id)]; if(own) return own;
+  const m=BOM[String(x.number)]; if(!m) return null;
+  if(boSibs(x) && typeof STK!=="undefined" && STK.size){ BO_RAW=true; let st=null; try{ st=orderStock(x); }catch(e){} finally{ BO_RAW=false; } if(st!=="back") return null; } // holds only a package that is short itself
+  return m;
+}
+function boMarked(x){ return !!boGet(x); }
+const boOrd=()=>order?((Q.list||[]).find(o=>o.shipment_id && o.shipment_id===order.sid)||{number:order.number, shipment_id:order.sid}):null;
+async function boSetMark(xs, on){
+  // xs: orders (objects) or keys. Marking keeps the mark on the package; unmarking clears the package and the order.
+  const keys=[]; const nums=[]; for(const x of xs){ if(x && typeof x==="object"){ nums.push(x.number); if(on) keys.push(boKey(x)); else { keys.push(String(x.number)); if(x.shipment_id) keys.push(String(x.shipment_id)); } } else { nums.push(x); keys.push(String(x)); } }
+  try{ const r=await apiJ("/api/bomark",{orders:[...new Set(keys)], on, who:MC.cfg.who||""}); BOM=r.marks||{};
     MC.toast(on?(nums.length===1?"#"+nums[0]:nums.length+" orders")+" marked backordered. Email "+(nums.length===1?"the customer":"them")+" from the Backorders tab.":"Backorder mark removed","ok");
   }catch(e){ MC.toast(errMsg(e),"bad"); }
   if(mode==="batch") renderBoard(); renderQueue(); if(order) renderOrder();
@@ -191,16 +206,16 @@ const _batchInfo8=batchInfo;
 batchInfo=function(x){ if(boMarked(x) && !boOk(x) && (!x.status || x.status==="pending")) return {why:"Marked backordered", bo:true}; return _batchInfo8(x); };
 const _gCell8=gCell;
 gCell=function(k, x){ const td=_gCell8(k, x);
-  if(k==="tags" && boMarked(x)){ const m=BOM[String(x.number)]; const t=td.querySelector(".qtags")||td; t.prepend(el("span","tag bad","Backordered"+(m.t?" "+new Date(m.t).toLocaleDateString(undefined,{month:"numeric",day:"numeric"}):""))); }
+  if(k==="tags" && boMarked(x)){ const m=boGet(x); const t=td.querySelector(".qtags")||td; t.prepend(el("span","tag bad","Backordered"+(m.t?" "+new Date(m.t).toLocaleDateString(undefined,{month:"numeric",day:"numeric"}):""))); }
   return td; };
 function boMarkBtn(sel, mk, draw){
   if(!sel.length) return;
   const allOn=sel.every(boMarked);
-  mk(allOn?"Unmark backordered ("+sel.length+")":"Mark backordered ("+sel.filter(x=>!boMarked(x)).length+")", ()=>boSetMark(sel.filter(x=>allOn||!boMarked(x)).map(x=>x.number), !allOn), "ghost");
+  mk(allOn?"Unmark backordered ("+sel.length+")":"Mark backordered ("+sel.filter(x=>!boMarked(x)).length+")", ()=>boSetMark(sel.filter(x=>allOn||!boMarked(x)), !allOn), "ghost");
 }
 const _backorderBtn8=backorderBtn;
 backorderBtn=function(){ const w=_backorderBtn8(); if(!order || order.example) return w;
-  const on=!!BOM[String(order.number)]; const b=el("button","btn sm "+(on?"ghost":"ghost"), on?"✓ Backordered · Unmark":"Mark backordered"); b.type="button"; b.style.marginLeft="8px";
-  if(on){ const m=BOM[String(order.number)]; b.title="Marked "+new Date(m.t).toLocaleString()+(m.who?" by "+m.who:""); }
-  b.onclick=()=>boSetMark([order.number], !on); w.insertBefore(b, w.children[1]||null); return w; };
+  const bx=boOrd(), bm=boGet(bx), on=!!bm; const b=el("button","btn sm "+(on?"ghost":"ghost"), on?"✓ Backordered · Unmark":"Mark backordered"); b.type="button"; b.style.marginLeft="8px";
+  if(on){ const m=bm; b.title="Marked "+new Date(m.t).toLocaleString()+(m.who?" by "+m.who:""); }
+  b.onclick=()=>boSetMark([bx], !on); w.insertBefore(b, w.children[1]||null); return w; };
 setTimeout(loadBoMarks, 800);

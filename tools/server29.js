@@ -8,7 +8,7 @@
 // 3. Item settings (KV "itemcfg"): reorder point, reorder qty, vendor, lead days, shelf location, safety buffer, count
 //    every N days. Purchase orders (doc "purch"): incoming units, receive against the PO, expected dates.
 // 4. Year-end snapshots (doc "snap"), Trickler serial numbers (doc "serials").
-const DOC29 = new Set(["prepack", "supplies", "invlog", "purch", "serials", "snap", "itemcfg", "holds"]);
+const DOC29 = new Set(["prepack", "supplies", "invlog", "purch", "serials", "snap", "itemcfg", "holds", "counted"]);
 const BASE29 = new WeakMap();
 const jk29 = x => JSON.stringify(x);
 // merge "next" (a caller's edited copy of "base") into "cur" (what is stored now)
@@ -37,7 +37,7 @@ function merge29(k, cur, base, next) {
     if (next.items == null) out.items = cur.items;
     return out;
   }
-  if (k === "purch" || k === "serials" || k === "snap" || k === "itemcfg" || k === "holds") {
+  if (k === "purch" || k === "serials" || k === "snap" || k === "itemcfg" || k === "holds" || k === "counted") {
     // maps keyed by id: take the ids this save changed or added; keep everyone else's
     const out = Object.assign({}, cur);
     for (const id of Object.keys(next)) if (jk29(next[id]) !== jk29(base[id])) out[id] = next[id];
@@ -86,6 +86,7 @@ invLogAdd = async function (env, entries) {
   const r = await libCall(env, "doc-log", { k: "invlog", entries });
   if (r.status !== 200) return _invLogAdd29(env, entries);
   if (Array.isArray(r.body.v)) try { await _kvPut29(env, "invlog", r.body.v); } catch (e) {} // copy kept in KV
+  await counted31(env, entries.filter(e => (e.vid || e.id) && e.key !== "onhand1").map(e => ({ k: e.vid || e.id, f: e.t, c: e.op === "set" ? e.t : 0 })));
 };
 
 // ----- auto sync: ticked items go to Squarespace every 20 minutes (cron runs every 2) -----
@@ -99,7 +100,49 @@ async function supOwnBox30(env) {
   if (st && Array.isArray(st.items)) { const keep = st.items.filter(it => !(OWNBOX30.test(String(it.box || "")) || OWNBOX30.test(String(it.name || "")))); n = st.items.length - keep.length; if (n) { st.items = keep; await kvPut(env, "supplies", st); } }
   await kvPut(env, "sup:ownbox1", { t: Date.now(), n }); return n;
 }
+// One time (Dec 21): receipts from Dec 20 on that never reached the count. The Receive page left a not-counted item
+// alone unless "Switch to count" was ticked, and a PO receipt skipped not-counted lines. Each missed receipt is added
+// once (the stock library remembers the key), and the history says where it came from.
+async function recvFix31(env) {
+  if (!env.PACK_KV || !(await onhand27(env)) || (await kvGet(env, "recvfix1", null))) return null;
+  const inv = (await libCall(env, "get", {})).body.inventory || []; const byVid = {}; for (const x of inv) byVid[x.variantId] = x;
+  const log = await kvGet(env, "invlog", []); const T0 = Date.parse("2026-12-20T08:00:00Z"); const skipped = [];
+  // each receipt: stock first, then its own history line. Both remember the key, so a run that stops half way picks up
+  // where it left off and still writes the line for a receipt whose stock already went in.
+  const add = async (key, vid, q, sku, name, note, t) => {
+    const x = byVid[vid]; if (!x || x.combo || !(q > 0)) return;
+    // a shelf count after the receipt already saw those units on the shelf
+    if (log.some(e => e.vid === vid && e.op === "set" && e.t > t)) { skipped.push({ sku: clip(sku || x.sku, 60), qty: q, why: "counted after it was received" }); return; }
+    if (log.some(e => e.key === key)) return; // done on an earlier run
+    const r = await libCall(env, "adjust", { key, start: true, inc: [{ variantId: vid, quantity: q }] }); if (r.status !== 200) return;
+    const b0 = x.isUnlimited ? 0 : x.quantity; if (!r.body.already) { x.isUnlimited = false; x.quantity = b0 + q; }
+    const cur = x.isUnlimited ? q : x.quantity;
+    await invLogAdd(env, [{ t: Date.now(), key, who: "Station", kind: "store", vid, sku: clip(sku || x.sku, 60), name: clip(name || x.descriptor, 120), op: "inc", qty: q, before: cur - q, after: cur, reason: "received", note, src: "recvfix" }]);
+  };
+  for (let i = 0; i < 4; i++) for (const e of await kvGet(env, "recv:" + dayKey(new Date(Date.now() - i * 86400000)), [])) {
+    if (e.t < T0 || !(e.s === "unlimited" || e.s === "saved") || !e.vid) continue;
+    await add("recvfix1-" + e.t + "-" + e.vid, e.vid, Math.round(+e.q || 0), e.sku, [e.n, e.o].filter(Boolean).join(" · "), "Received " + dayKey(new Date(e.t)) + (e.who ? " by " + e.who : "") + (e.ref ? " (" + e.ref + ")" : "") + ", added to the count now. A shelf count confirms it.", e.t);
+  }
+  for (const p of Object.values(await kvGet(env, "purch", {}))) for (const r of p.rec || []) for (const g of r.lines || []) {
+    const l = (p.lines || []).find(x => x.sku === g.sku); if (!l || !l.vid || r.t < T0) continue;
+    if (log.some(e => e.key === r.key && e.vid === l.vid)) continue; // that receipt did reach the count
+    await add("recvfix1-" + r.key + "-" + l.vid, l.vid, Math.round(+g.qty || 0), l.sku, l.name, "Received on PO " + p.n + " " + dayKey(new Date(r.t)) + ", added to the count now. A shelf count confirms it.", r.t);
+  }
+  // the report is read back from the history, so it covers every run
+  const done = (await kvGet(env, "invlog", [])).filter(e => e.src === "recvfix");
+  if (done.length) await pushAfter27(env, [...new Set(done.map(d => d.vid))]);
+  await kvPut(env, "recvfix1", { t: Date.now(), n: done.length, units: done.reduce((a, d) => a + d.qty, 0), items: done.slice(0, 200).map(d => ({ sku: d.sku, name: d.name, qty: d.qty, after: d.after })), skipped: skipped.slice(0, 100) });
+  return done.length;
+}
+// when each item was last counted on the shelf and first seen (doc "counted": { vid or id: { c, f } }). Kept apart from
+// the history, which only holds the last 5,000 changes.
+async function counted31(env, marks) { // marks: [{ k, c?, f? }]
+  try { if (!marks.length || !env.STOCKLIB) return; const all = await kvGet(env, "counted", {}); let ch = false;
+    for (const m of marks) { if (!m.k) continue; const o = Object.assign({}, all[m.k] || {}); if (m.c && !(o.c >= m.c)) { o.c = m.c; ch = true; } if (m.f && !(o.f <= m.f)) { o.f = m.f; ch = true; } all[m.k] = o; }
+    if (ch) await kvPut(env, "counted", all); } catch (e) { console.log("counted31", e && e.message); }
+}
 async function autoPush29(env) {
+  try { await recvFix31(env); } catch (e) { console.log("recvFix31", e && e.message); }
   try { await supOwnBox30(env); } catch (e) { console.log("supOwnBox30", e && e.message); }
   if (!env.PACK_KV || !env.SQUARESPACE_API_KEY || !(await onhand27(env))) return { skip: true };
   const last = await kvGet(env, "push29", null); if (last && Date.now() - last.at < 20 * 60e3) return { skip: true };
@@ -156,7 +199,7 @@ async function x29(req, env, url, w, b) {
   const lead = (ROLE_N[w.role] || 0) >= 2, need = () => json({ error: "role", message: "A Lead or Admin has to do that." }, 403);
   try {
     if (op === "cfg") {
-      if (req.method === "GET") return json({ cfg: await kvGet(env, "itemcfg", {}) });
+      if (req.method === "GET") return json({ cfg: await kvGet(env, "itemcfg", {}), counted: await kvGet(env, "counted", {}) });
       if (!lead) return need();
       const sku = clip(String(b.sku || "").toUpperCase(), 60); if (!sku) return json({ error: "bad_sku" }, 400);
       const all = await kvGet(env, "itemcfg", {}); const c = cfgClean29(Object.assign({}, b.cfg, { sq: b.sq && String(b.sq).toUpperCase() !== sku ? b.sq : "" }));
@@ -197,12 +240,12 @@ async function x29(req, env, url, w, b) {
         if (!got.length) return json({ error: "nothing", message: "Type how many arrived." }, 400);
         land29(p);
         const inv = inc.length ? (await libCall(env, "get", { ids: inc.map(x => x.variantId) })).body.inventory || [] : [];
-        const tracked = new Set(inv.filter(x => !x.isUnlimited && !x.combo).map(x => x.variantId));
+        const tracked = new Set(inv.filter(x => !x.combo).map(x => x.variantId)); // an item not counted yet starts its count with what arrived
         const ops = inc.filter(x => tracked.has(x.variantId)).map(x => ({ variantId: x.variantId, quantity: x.quantity }));
         if (ops.length) {
           const r = await sq(env, "/adjustments", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ incrementOperations: ops }) });
           if (!(r.status === 204 || r.ok)) return json({ error: "stock", message: "Stock didn't take the receipt (" + r.status + "). Nothing was saved." }, 502);
-          const before = {}; for (const x of inv) before[x.variantId] = x.quantity;
+          const before = {}; for (const x of inv) before[x.variantId] = x.isUnlimited ? 0 : x.quantity;
           await invLogAdd(env, inc.filter(x => tracked.has(x.variantId)).map(x => ({ t: Date.now(), key, who: w.name, kind: "store", vid: x.variantId, sku: x.sku, name: clip(x.name, 120), op: "inc", qty: x.quantity, before: before[x.variantId], after: before[x.variantId] + x.quantity, reason: "received", note: "PO " + p.n + (p.vendor ? " · " + p.vendor : ""), src: "po" })));
           await pushAfter27(env, ops.map(o => o.variantId));
         }
@@ -225,6 +268,11 @@ async function x29(req, env, url, w, b) {
       }
       return json({ error: "bad_action" }, 400);
     }
+    if (op === "counted" && req.method === "POST") { // shelf counts that matched: nothing changed, but the item was counted
+      const ks = (Array.isArray(b.keys) ? b.keys : []).slice(0, 2000).map(k => clip(String(k), 60)).filter(Boolean);
+      await counted31(env, ks.map(k => ({ k, c: Date.now(), f: Date.now() }))); return json({ ok: true, n: ks.length, counted: await kvGet(env, "counted", {}) });
+    }
+    if (op === "recvfix" && req.method === "GET") return json({ fix: await kvGet(env, "recvfix1", null) });
     if (op === "hold") {
       const all = await kvGet(env, "holds", {});
       if (req.method === "GET") return json({ holds: await holds29(env, all) });

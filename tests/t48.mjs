@@ -224,4 +224,36 @@ ok(log().some(e=>e.op==="hold" && /Held 2/.test(e.note)) && log().some(e=>e.op==
 J("supplies",{items:[{id:"a1",name:"FX-123 box",box:"FX-123 box",count:0,low:10},{id:"a2",name:"Trickler box",box:"Trickler box",count:40,low:10}],log:[]}); kv.delete("sup:ownbox1");
 await cron(); [st,r]=await W("/api/x/inv/all?pending=0");
 ok(r.supplies.length===1 && r.supplies[0].name==="Trickler box" && kv.get("sup:ownbox1"), "FX-123 box is off the supplies list, Trickler box stays ("+r.supplies.map(x=>x.name).join(", ")+")");
+// ===== phase 31: received stock is always counted =====
+// 17. a PO receipt on an item the station wasn't counting starts its count (Squarespace stays Unlimited: box not ticked)
+ok(q(KSTD)==="unl", "MS-KIT-STD starts out not counted ("+q(KSTD)+")");
+[st,r]=await W("/api/x/inv2/po",{action:"save", vendor:"Y", sent:true, lines:[{sku:"MS-KIT-STD", vid:KSTD, name:"Kit box", qty:6}]});
+[st,r]=await W("/api/x/inv2/po",{action:"receive", id:r.po.id, key:"rcv-po-0040", lines:[{sku:"MS-KIT-STD", qty:6}]});
+ok(st===200 && q(KSTD)===6 && r.counted===1 && sqs[KSTD].u===true, "PO receipt of 6 on a not-counted item: counted 6, Squarespace still Unlimited ("+q(KSTD)+")");
+ok(log().some(e=>e.key==="rcv-po-0040" && e.vid===KSTD && e.before===0 && e.after===6), "history: 0 -> 6");
+// 18. Inventory Add on a not-counted item counts it too
+await W("/api/x/inv/adjust",{reason:"unlimited", key:"unl-0000-0041", lines:[{kind:"store", vid:KSTD, op:"unlimited"}]}); ok(q(KSTD)==="unl", "back to not counted");
+[st,r]=await W("/api/x/inv/adjust",{reason:"received", key:"add-0000-0041", lines:[{kind:"store", vid:KSTD, op:"inc", qty:4}]});
+ok(st===200 && q(KSTD)===4, "Add 4 on a not-counted item: counted 4 ("+q(KSTD)+")");
+// 19. one-time recovery: Receive page entries that were left Unlimited, and PO lines that were skipped, reach the count once
+await W("/api/x/inv/adjust",{reason:"unlimited", key:"unl-0000-0042", lines:[{kind:"store", vid:KSTD, op:"unlimited"}]});
+now=Math.max(now, Date.parse("2026-12-21T02:00:00Z")); const dk=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(now));
+const b19=q(BER);
+J("recv:"+dk,[{t:now-3600e3, sku:"MS-KIT-STD", vid:KSTD, n:"Kit box", q:7, s:"unlimited", who:"Aaron"},{t:now-3500e3, sku:"26714", vid:BER, n:"Berger", q:5, s:"store", who:"Aaron"},{t:Date.parse("2026-12-19T20:00:00Z"), sku:"MS-KIT-STD", vid:KSTD, n:"Kit box", q:99, s:"unlimited"}]);
+{ const all=JSON.parse(store.get("doc:purch")?JSON.stringify(store.get("doc:purch")):kv.get("purch")||"{}"); all["po-skip1"]={id:"po-skip1", n:77, vendor:"Z", made:now, sent:true, lines:[{sku:"MS-BRKT-HEND-BIN", vid:HB, name:"Bracket", qty:3, got:3}], rec:[{key:"rcv-skip-0001", t:now-1800e3, who:"Aaron", lines:[{sku:"MS-BRKT-HEND-BIN", qty:3}]}]}; J("purch",all); }
+const hb0=q(HB)==="unl"?0:q(HB);
+kv.delete("recvfix1"); kv.delete("push29"); await cron();
+ok(q(KSTD)===7, "the receipt left Unlimited yesterday is counted now: 7 ("+q(KSTD)+"), the Dec 19 one is left alone");
+ok(q(BER)===b19, "a receipt that already reached the count isn't added twice ("+b19+" -> "+q(BER)+")");
+ok(q(HB)===hb0+3, "a PO line that was skipped is counted ("+hb0+" -> "+q(HB)+")");
+[st,r]=await W("/api/x/inv2/recvfix"); ok(r.fix && r.fix.n===2 && r.fix.units===10, "the fix reports 2 items, 10 units ("+JSON.stringify(r.fix&&{n:r.fix.n,u:r.fix.units})+")");
+ok(log().filter(e=>e.src==="recvfix").length===2, "history shows both, marked as recovered");
+kv.delete("recvfix1"); now+=60e3; await cron(); ok(q(KSTD)===7 && q(HB)===hb0+3, "running it again adds nothing");
+[st,r]=await W("/api/x/inv2/recvfix"); ok(r.fix && r.fix.n===2, "a second run still reports both from the history ("+(r.fix&&r.fix.n)+")");
+// a receipt followed by a shelf count is not added again
+await W("/api/x/inv/adjust",{reason:"unlimited", key:"unl-0000-0043", lines:[{kind:"store", vid:KSTD, op:"unlimited"}]});
+J("recv:"+dk,[{t:now-900e3, sku:"MS-KIT-STD", vid:KSTD, n:"Kit box", q:50, s:"unlimited"}]);
+[st,r]=await W("/api/x/inv/adjust",{reason:"count", key:"cnt-0000-0043", lines:[{kind:"store", vid:KSTD, op:"set", qty:12}]});
+kv.delete("recvfix1"); now+=60e3; await cron(); ok(q(KSTD)===12, "a receipt that a later shelf count already covers is skipped ("+q(KSTD)+")");
+[st,r]=await W("/api/x/inv2/cfg"); ok(r.counted && r.counted[KSTD] && r.counted[KSTD].c>0, "the count date is saved apart from the history");
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);
