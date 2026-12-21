@@ -1151,11 +1151,18 @@ async function onhand27(env) {
   let t = oh27Cache.t; try { const m = await kvGet(env, "lib:onhand1", null); t = (m && m.t) || 0; } catch (e) {}
   oh27Cache = { at: Date.now(), t }; return t;
 }
+// Old Squarespace SKUs (SQ1234567) still come through on ShipStation lines: a scale split out of a Trickler order ships
+// as SQ8490773, and the count is kept under AND-FX123. Every SKU is read as its station SKU, so a shipped item always
+// finds its count (Patrick, Dec 20: "I am shipping scales and when I ship them the inventory is not updating").
+const OLD27 = {"102922-BLK": "MDT-MAG-308-12", "104059-BLK": "MDT-WEIGHT-FOREND-5PK", "105970-BLK": "MDT-CHEEK-LOWPRO", "106557-BLK": "MDT-CHASSIS-ACCE-R700SA-BLK", "106557-FDE": "MDT-CHASSIS-ACCE-R700SA-FDE", "107249-BLK": "MDT-DAMPER-SRSX-BLK", "107249-FDE": "MDT-DAMPER-SRSX-FDE", "107250-BLK": "MDT-CONTROL-BRIDGE-ACCE-BLK", "107250-FDE": "MDT-CONTROL-BRIDGE-ACCE-FDE", "114100-BLK": "MDT-BIPOD-CKYE3-SP", "114160-BLK": "MDT-BIPOD-CKYE3-TP", "114969-BLK": "MDT-CONTROL-POINTS", "24786": "BER-LRHT-243-120-500", "25785": "BER-LRHT-257-135-500", "26714": "BER-HT-264-140-500", "26785": "BER-LRHT-264-144-500", "26786": "BER-LRHT-264-1535-500", "MZT001-30-AB-BLK/GRN": "MZT-FCS-30", "MZT001-34-AB-BLK/GRN": "MZT-FCS-34", "MZT002-06-AB-FDE/RED-W": "MZT-LRF-6K-FDE", "MZT002-15-AB-BLK/RED-W": "MZT-LRF-15K-BLK", "MZT002-15-AB-FDE/RED-W": "MZT-LRF-15K-FDE", "MZT004-08-S-BLK": "MZT-REMOTE-RAIL-08-BLK", "MZT006-08-S-BLK": "MZT-CABLE-FCS-08", "MZT006-20-S-BLK": "MZT-CABLE-FCS-20", "MZT007-12-S-FDE": "MZT-REMOTE-LP-12-FDE", "MZT007-20-S-FDE": "MZT-REMOTE-LP-20-FDE", "MZT010-30-BLK": "MZT-MOUNT-DB-30-BLK", "MZT010-34-BLK": "MZT-MOUNT-DB-34-BLK", "MZT012-02-AB-FDE/RED-W": "MZT-LRF-2K-FDE", "MZT013-BLK": "MZT-REMOTE-WL-BLK", "MZT013-FDE": "MZT-REMOTE-WL-FDE", "SQ0118236": "HX6-CF-CUT-257-7", "SQ0252874": "A3X-BEEP-MNT-ZCO", "SQ0282171": "MDT-MAG-6BR-10", "SQ0390023": "HX6-CF-CUT-243-8", "SQ0664309": "BOT-BRK-MAXI-58-223-BLK", "SQ0714498": "WCC-GRIP-ACCE-V2", "SQ0740439": "NSP-KNOB-BRASS-IMP", "SQ0781617": "BOT-BRK-MIDI-34-223-SS", "SQ0791030": "MS-FUNNEL-KIT", "SQ0889278": "MS-BRIDGE-ACCE-BRASS-RAW-2PK", "SQ0919489": "BOT-BRK-MIDI-58-30-BLK", "SQ0978536": "BOT-BRK-MIDI-34-223-BLK", "SQ1053002": "BOT-BRK-MIDI-58-30-SS", "SQ1070004": "DD-CUP-CER-GRY", "SQ1082540": "MS-BLOCK-308-100", "SQ1189778": "A3X-MLOK-THUMB", "SQ1287608": "A3X-BEEP-CABLE", "SQ1495083": "RCX-BRK-DEADAIR-30", "SQ1511485": "A3X-BEEP-MNT-A419", "SQ1515703": "BOT-BRK-MAXI-58-30-SS", "SQ1524762": "HX6-CF-BTN-338-95", "SQ1632008": "HX6-CF-CUT-284-8", "SQ1658945": "HX6-CF-BTN-308-10", "SQ1673370": "MS-BRIDGE-ACCE-BRASS-RAW", "SQ1876603": "RCX-BRK-MAVERICK-30", "SQ2063429": "T3-TRIPOD-TRINITY", "SQ2097648": "DD-CUP-TPU-GRY", "SQ2118377": "BFR-ANNEAL-FLAME-G2-BLK", "SQ2382263": "NQ-HOOK-150", "SQ2456092": "BOT-BRK-MAXI-58-30-BLK", "SQ2780513": "MS-BRKT-HEND-BIN", "SQ2990228": "RCX-BRK-MAGNUS-30", "SQ3069629": "DD-CUP-TPU-BLK", "SQ3162355": "HX6-CF-BTN-375-95", "SQ3384707": "RCX-BRK-33-LAHAR", "SQ3414875": "HX6-CF-CUT-264-8", "SQ3604316": "A3X-BEEP-MINIE", "SQ3604342": "MS-CATCH-RCBS-MM", "SQ3807435": "BOT-BRK-MAXI-58-223-SS", "SQ4008031": "BOT-BRK-MIDI-58-223-BLK", "SQ4085986": "T3-WEIGHTS-BRASS", "SQ4394224": "TT-SCOPE-735-JTAC", "SQ4459873": "HX6-CF-BTN-243-8", "SQ4534858": "AND-FX120I", "SQ4560890": "T3-TRIPOD-TRINITYM-BLKED-NOBH", "SQ4615236": "HX6-CF-BTN-284-8", "SQ4867437": "BOT-BRK-MIDI-34-30-SS", "SQ4969695": "MS-PLATEN-STD", "SQ4992321": "MS-CATCH-HEND-KIT", "SQ4999496": "HX6-CF-BTN-224-8", "SQ5037544": "ALP-BRASS-6GT-SRP-100", "SQ5046958": "BER-HT-243-105-500", "SQ5072977": "MDT-BIPOD-CKYE3-DP", "SQ5314752": "MDT-CHASSIS-DRT-BLK", "SQ5340673": "TT-SCOPE-735-G3XR", "SQ5463166": "MS-PLATEN-CLR", "SQ5516041": "BOT-BRK-MAXI-34-223-BLK", "SQ5516793": "MS-TRK-PRE-FX123", "SQ5774791": "HX6-CF-BTN-277-8", "SQ6075312": "DD-CUP-CLR-BLK", "SQ6136470": "HX6-CF-BTN-257-7", "SQ6215814": "RCX-BRK-BRAVO-30", "SQ6263350": "A3X-MAG-B14R", "SQ6542868": "HX6-CF-BTN-375-12", "SQ6575684": "HX6-CF-CUT-308-9", "SQ6619169": "HX6-CF-CUT-308-10", "SQ6663234": "RCX-BRK-CHARLIE-30", "SQ6731346": "RCX-BRK-33-CHARLIE", "SQ6773860": "HX6-CF-CUT-277-8", "SQ6861374": "HX6-CF-CUT-308-8", "SQ6927031": "BFR-ANNEAL-IND", "SQ6960974": "HX6-CF-BTN-308-8", "SQ7002156": "A3X-BEEP-OCULAR", "SQ7109353": "HX6-CF-CUT-375-12", "SQ7215557": "BOT-BRK-MIDI-34-30-BLK", "SQ7294012": "BFR-ANNEAL-FLAME-G2-RED", "SQ7323392": "RCX-BRK-BOSS-30", "SQ7326310": "MS-BRIDGE-ACCE-BRASS-RAW-3PK", "SQ7356397": "MS-BRIDGE-ACCE-BRASS-BB-3PK", "SQ7382314": "MS-TRK-PRE", "SQ7677608": "HX6-CF-BTN-22LR-16", "SQ7729234": "BOT-BRK-MIDI-58-223-SS", "SQ7784774": "ALP-BRASS-6DASHER-SRP-100", "SQ7982094": "HX6-CF-CUT-224-8", "SQ7997076": "TT-SCOPE-525-G3XR", "SQ8055590": "MDT-CHASSIS-DRT-FDE", "SQ8103714": "BER-LRHT-243-109-500", "SQ8114763": "NQ-HOOK-175", "SQ8151657": "RCX-BRK-33-DEADAIR", "SQ8419318": "RCX-BRK-33-BRAVO", "SQ8490773": "AND-FX123", "SQ8697078": "RCX-BRK-LWHUNTER-BRAVO", "SQ8804226": "DD-CUP-CLR-GRY", "SQ8853900": "MS-TRK-KERNELKICKER", "SQ8856712": "T3-TRIPOD-TRINITYM", "SQ8877166": "T3-TRIPOD-TRINITYM-BLKED-BH", "SQ8881157": "MS-TACTABLE", "SQ8924347": "ALP-BRASS-65CM-SRP-100", "SQ8937220": "T3-TRIPOD-DAUNTLESSM", "SQ8994284": "MS-CATCH-HEND", "SQ9040547": "MDT-MAG-6BR-12", "SQ9103483": "BOT-BRK-MAXI-34-30-SS", "SQ9231993": "MS-BRIDGE-ACCE-BRASS-BB", "SQ9268567": "BOT-BRK-MAXI-34-223-SS", "SQ9282086": "A3X-BEEP-MNT-PICL", "SQ9295768": "BFR-ANNEAL-FLAME-G2-GRY", "SQ9333464": "DD-CUP-CER-BLK", "SQ9516100": "HX6-CF-BTN-264-8", "SQ9529488": "BOT-BRK-MAXI-34-30-BLK", "SQ9705996": "MS-BRIDGE-ACCE-BRASS-BB-2PK", "SQ9963629": "HX6-CF-CUT-338-94"}; // old SKU -> station SKU
+const c27 = s => { const u = n23(s); return OLD27[u] || u; };
+// the library's items by station SKU (and by the SKU as Squarespace has it)
+const idx27 = inv => { const m = {}; for (const x of inv) if (x.sku) { m[n23(x.sku)] = x; m[c27(x.sku)] = x; } return m; };
 // shipment lines that hold stock: no discount lines; a split part is skipped when its listing is on the same shipment
 function lines27(s) {
   const its = (s.items || []).filter(i => i && i.sku && (+i.quantity || 0) > 0 && !(i.unit_price < 0));
-  const skus = new Set(its.map(i => n23(i.sku)));
-  return its.filter(i => !(i.bundle_sku && n23(i.bundle_sku) !== n23(i.sku) && skus.has(n23(i.bundle_sku)))).map(i => ({ u: n23(i.sku), q: +i.quantity || 1, name: i.name || "" }));
+  const skus = new Set(its.map(i => c27(i.sku)));
+  return its.filter(i => !(i.bundle_sku && c27(i.bundle_sku) !== c27(i.sku) && skus.has(c27(i.bundle_sku)))).map(i => ({ u: c27(i.sku), q: +i.quantity || 1, name: i.name || "" }));
 }
 // a Standard/Ultimate Trickler listing or kit listing takes one pre-built kit (never the kit's loose parts)
 const kit27 = u => /^MS-TRK-STD/.test(u) || u === "MS-KIT-STD" ? "MS-PK-STD" : /^MS-TRK-ULT/.test(u) || u === "MS-KIT-ULT" ? "MS-PK-ULT" : "";
@@ -1183,11 +1190,11 @@ async function libPush27(env, vids) {
   const pend = (await pendAll27(env)).by;
   const ov = typeof sqOv28 === "function" ? await sqOv28(env) : null, on28 = x => !ov || sqOn28(ov, x); // Squarespace tracking boxes (phase 28)
   const cfg29 = {}; if (typeof x29 === "function") for (const [k, c] of Object.entries(await kvGet(env, "itemcfg", {}))) { cfg29[k] = c; if (c && c.sq) cfg29[n23(c.sq)] = c; } // by station SKU and Squarespace SKU
-  const bySku = {}, byVid = {}; for (const x of inv) { byVid[x.variantId] = x; if (x.sku) bySku[n23(x.sku)] = x; }
+  const bySku = idx27(inv), byVid = {}; for (const x of inv) byVid[x.variantId] = x;
   const held = typeof held29 === "function" ? await held29(env) : {}; // units set aside for an order that isn't waiting to ship yet
   const avail = x => {
-    const u = n23(x.sku), k = LIB_K[u];
-    if (k) { const tr = k.map(([p, m]) => [bySku[p], m]).filter(([p]) => p && !p.isUnlimited && on28(p)); return tr.length ? Math.min(...tr.map(([p, m]) => Math.floor((p.quantity - (pend[n23(p.sku)] || 0) - (held[p.variantId] || 0)) / m))) : null; }
+    const u = c27(x.sku), k = LIB_K[u];
+    if (k) { const tr = k.map(([p, m]) => [bySku[p], m]).filter(([p]) => p && !p.isUnlimited && on28(p)); return tr.length ? Math.min(...tr.map(([p, m]) => Math.floor((p.quantity - (pend[c27(p.sku)] || 0) - (held[p.variantId] || 0)) / m))) : null; }
     return x.isUnlimited ? null : x.quantity - (pend[u] || 0) - (held[x.variantId] || 0);
   };
   let real = [];
@@ -1201,7 +1208,7 @@ async function libPush27(env, vids) {
   for (const it of real) {
     const x = byVid[it.variantId]; if (!x) continue;
     const a = avail(x); let want;
-    if (a === null || (ov ? !LIB_K[n23(x.sku)] && !on28(x) : libAlwaysUnl(it.sku))) want = null; // a listing made from parts follows its ticked parts
+    if (a === null || (ov ? !LIB_K[c27(x.sku)] && !on28(x) : libAlwaysUnl(it.sku))) want = null; // a listing made from parts follows its ticked parts
     else if (a <= 0 && libBack(env, it.sku) && !(ov && ov[x.variantId] === true)) want = null; // a ticked box sells out at 0
     else want = Math.max(0, a - (+((cfg29[n23(it.sku)] || {}).buf) || 0)); // safety buffer held back from the site (phase 29)
     const have = it.isUnlimited ? null : (it.quantity ?? 0);
@@ -1247,13 +1254,13 @@ async function kitTake27(env, kits, key, number, who) {
 async function ship27(env, s, opts, res, oh) {
   const sid = s.shipment_id, at = opts.at || Date.now(), num = String(s.shipment_number || "");
   const inv = (await libCall(env, "get", {})).body.inventory || [];
-  const bySku = {}; for (const x of inv) if (x.sku) bySku[n23(x.sku)] = x;
+  const bySku = idx27(inv);
   const log = await kvGet(env, "invlog", []);
   // a station page still open from before the switch takes stock when it makes a manual order or a reship: honor those
   const early = {};
   if (s.store_id !== SQ_STORE23(env)) {
     for (const e of log) if (e.key === "reship-" + num && e.op === "dec" && e.vid && e.t >= oh) early["v:" + e.vid] = (early["v:" + e.vid] || 0) + (+e.qty || 0);
-    for (const [k, v] of Object.entries(await preDone23(env, s, oh))) early["s:" + k] = (early["s:" + k] || 0) + v;
+    for (const [k, v] of Object.entries(await preDone23(env, s, oh))) { const u = c27(k); early["s:" + u] = (early["s:" + u] || 0) + v; }
   }
   const want = {}, kits = {};
   for (const l of lines27(s)) {
@@ -1293,6 +1300,42 @@ async function ship27(env, s, opts, res, oh) {
   res.done = !!res.applied;
   return res;
 }
+// One time (Dec 21): labels since the switch whose item shipped under an old SKU were written down as "Not a store
+// item" and nothing came off. Each such line comes off once now (the stock library remembers the key) unless the item
+// was counted after it shipped. Runs in steps from the cron; KV skufix1 holds the report when it is done.
+async function skuFix32(env) {
+  if (!env.PACK_KV || !(await onhand27(env)) || (await kvGet(env, "skufix1", null))) return null;
+  const st = await kvGet(env, "skufix1p", { cursor: "", n: 0, units: 0, items: [], skipped: [] });
+  const bySku = idx27((await libCall(env, "get", {})).body.inventory || []), log = await kvGet(env, "invlog", []);
+  const r = await env.PACK_KV.list(Object.assign({ prefix: "shipdec:se-", limit: 120 }, st.cursor ? { cursor: st.cursor } : {}));
+  const touched = new Set();
+  for (const k of r.keys || []) {
+    const d = await kvGet(env, k.name, null), sid = k.name.slice(8); if (!d || !d.onhand || !Array.isArray(d.lines)) continue;
+    const ops = [], ent = []; let ch = false;
+    for (const l of d.lines) {
+      if (l.take || l.why !== "Not a store item" || !(l.qty > 0)) continue;
+      const x = bySku[c27(l.sku)]; if (!x || x.combo || c27(l.sku) === n23(l.sku)) continue;
+      if (x.isUnlimited) continue; // not counted: nothing to take from
+      if (log.some(e => e.vid === x.variantId && e.op === "set" && e.t >= d.t && e.key !== "onhand1")) { l.why = "Counted after it shipped"; l.vid = x.variantId; ch = true; st.skipped.push({ sku: c27(l.sku), qty: l.qty, number: d.number }); continue; }
+      const before = x.quantity; x.quantity -= l.qty;
+      ops.push({ variantId: x.variantId, quantity: l.qty });
+      ent.push({ t: Date.now(), key: "skufix1-" + sid, who: "Station", kind: "store", vid: x.variantId, sku: c27(l.sku), name: clip(x.descriptor || l.name, 80), op: "dec", qty: l.qty, before, after: before - l.qty, reason: "shipped", src: "skufix",
+        note: "Order " + d.number + " shipped " + dayKey(new Date(d.t)) + " as " + n23(l.sku) + ", taken off the count now" });
+      Object.assign(l, { vid: x.variantId, take: l.qty, before, why: "Shipped", from: n23(l.sku), sku: c27(l.sku) }); ch = true;
+    }
+    if (ops.length) {
+      const a = await libCall(env, "adjust", { key: "skufix1-" + sid, dec: ops }); if (a.status !== 200) throw new Error("stock library " + a.status);
+      if (a.body && a.body.already) { for (const e of ent) { const x = bySku[e.sku]; if (x) x.quantity += e.qty; } } // an earlier run took it
+      if (!log.some(e => e.key === "skufix1-" + sid)) await invLogAdd(env, ent);
+      for (const e of ent) { st.n++; st.units += e.qty; touched.add(e.vid); if (st.items.length < 300) st.items.push({ sku: e.sku, qty: e.qty, number: d.number }); }
+    }
+    if (ch) await kvPut(env, k.name, d);
+  }
+  if (touched.size) { try { await pushAfter27(env, [...touched]); } catch (e) {} }
+  if (r.list_complete === false && r.cursor) { st.cursor = r.cursor; await kvPut(env, "skufix1p", st); return { more: true, n: st.n }; }
+  await kvPut(env, "skufix1", { t: Date.now(), n: st.n, units: st.units, items: st.items, skipped: st.skipped.slice(0, 100) });
+  return { n: st.n, units: st.units };
+}
 // backorder listings (Botnia, BACKORDER_PREFIXES) that sold out on the site go back to Unlimited, as before: they're
 // ordered in when they sell. This is the only thing the cron still changes on Squarespace.
 async function backSweep27(env, real) {
@@ -1311,7 +1354,7 @@ async function backSweep27(env, real) {
 // already holds it; a count that subtracted waiting orders had taken it out.
 async function plan27(env, importAt, t0) {
   const inv = (await libCall(env, "get", {})).body.inventory || [];
-  const bySku = {}; for (const x of inv) if (x.sku) bySku[n23(x.sku)] = x;
+  const bySku = idx27(inv);
   const log = await kvGet(env, "invlog", []);
   const unc = new Set(log.filter(e => e.key === "trackfix1" && e.sku).map(e => n23(e.sku))); // not counted when the library started
   const setsBy = {}; for (const e of log) if (e.op === "set" && e.vid && e.kind === "store" && e.src !== "lib" && e.key !== "onhand1") (setsBy[e.vid] = setsBy[e.vid] || []).push(e);
@@ -1750,6 +1793,7 @@ async function counted31(env, marks) { // marks: [{ k, c?, f? }]
 }
 async function autoPush29(env) {
   try { await recvFix31(env); } catch (e) { console.log("recvFix31", e && e.message); }
+  try { await skuFix32(env); } catch (e) { console.log("skuFix32", e && e.message); }
   try { await supOwnBox30(env); } catch (e) { console.log("supOwnBox30", e && e.message); }
   if (!env.PACK_KV || !env.SQUARESPACE_API_KEY || !(await onhand27(env))) return { skip: true };
   const last = await kvGet(env, "push29", null); if (last && Date.now() - last.at < 20 * 60e3) return { skip: true };
@@ -1793,7 +1837,7 @@ async function holds29(env, all, write) {
   const list = Object.values(all); if (!list.length) return [];
   // an order already waiting in ShipStation is counted as waiting to ship: its hold only puts it first in line
   let byNum = {}; try { byNum = (await pendAll27(env)).byNum || {}; } catch (e) {}
-  return list.map(h => { const o = h.order && byNum[h.order]; const w = o ? (o[n23(h.sq || h.sku)] || 0) : 0; return Object.assign({}, h, { eff: Math.max(0, h.qty - w), queued: !!o }); }).sort((a, z) => a.t - z.t);
+  return list.map(h => { const o = h.order && byNum[h.order]; const w = o ? (o[c27(h.sq || h.sku)] || o[c27(h.sku)] || 0) : 0; return Object.assign({}, h, { eff: Math.max(0, h.qty - w), queued: !!o }); }).sort((a, z) => a.t - z.t);
 }
 async function held29(env) { const m = {}; for (const h of await holds29(env, null, false)) if (h.eff) m[h.vid] = (m[h.vid] || 0) + h.eff; return m; }
 // the label for a held order was bought: its holds are done
@@ -1880,6 +1924,7 @@ async function x29(req, env, url, w, b) {
       await counted31(env, ks.map(k => ({ k, c: Date.now(), f: Date.now() }))); return json({ ok: true, n: ks.length, counted: await kvGet(env, "counted", {}) });
     }
     if (op === "recvfix" && req.method === "GET") return json({ fix: await kvGet(env, "recvfix1", null) });
+    if (op === "skufix" && req.method === "GET") return json({ fix: await kvGet(env, "skufix1", null) });
     if (op === "hold") {
       const all = await kvGet(env, "holds", {});
       if (req.method === "GET") return json({ holds: await holds29(env, all) });
