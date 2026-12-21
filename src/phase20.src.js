@@ -21,8 +21,10 @@ async function ivLoad(force){
 // counted; Available = on hand minus waiting to ship (below 0 = backordered). Shipping can take a count below 0.
 const ivOH=()=>!!(IV.data&&IV.data.onhand), ivFloor=v=>ivOH()?v:Math.max(0,v);
 const ivPick=sku=>{ const k=norm(sku); return !/^MS-TRK-PRE/.test(k) && CAT.k && (CAT.k[sku]||CAT.k[k]) || null; };
+/* the first Trickler products in ShipStation, not in the catalog (same three as the server) */
+const IV_OLD3={SQ5865384:"MS-TRK",SQ3967115:"MS-KIT-ULT",SQ5678124:"MS-KIT-STD"};
 function ivPendBy(){ const m=new Map(); const add=(k,q)=>m.set(k,(m.get(k)||0)+q);
-  for(const [raw,q] of Object.entries((IV.data&&IV.data.pending)||{})){ const k=resolve(raw)||norm(raw);
+  for(const [raw,q] of Object.entries((IV.data&&IV.data.pending)||{})){ const k=IV_OLD3[norm(raw)]||resolve(raw)||norm(raw);
     // a pick and pack listing waiting to ship holds its parts; a Trickler listing holds the Trickler, FX-123, cover
     // and the pre-built kit (never the kit's loose parts)
     const rec=ivPick(k);

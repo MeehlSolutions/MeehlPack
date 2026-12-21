@@ -256,7 +256,7 @@ function i29Reports(card){
   if((I29.unmatched||[]).length){ card.append(el("h3",null,"Shipped but not matched to an item ("+I29.unmatched.length+")"));
     card.append(el("p","hint","These shipped in the last 30 days under a code the station doesn't know, so nothing came off a count. Tell Claude the code and which item it is."));
     card.append(i29Tr(["Code","Name","Qty","Order","Shipped"],true));
-    I29.unmatched.slice().reverse().slice(0,50).forEach(u=>card.append(i29Tr([u.sku,u.name||"",String(u.qty||1),"#"+(u.number||""),new Date(u.t).toLocaleDateString()]))); }
+    I29.unmatched.forEach(u=>card.append(i29Tr([u.sku,u.name||"",String(u.qty||1),"#"+(u.number||""),new Date(u.t).toLocaleDateString()]))); }
   if(I29.skufix && I29.skufix.n){ card.append(el("p","hint","Fixed Dec 20: "+I29.skufix.units+" shipped units that had not come off (items shipped under an old code) were taken off. See History for each one.")); }
   const rows=ivRows().filter(r=>r.tracked && !r.combo && r.kind!=="sup");
   let inn=0, out=0, adj=0, val=0; rows.forEach(r=>{ inn+=r.mv.inn||0; out+=r.mv.out||0; adj+=r.mv.adj||0; if(r.cost&&r.qty>0) val+=r.cost*r.qty; });

@@ -282,5 +282,7 @@ now+=60e3; const tk0=q(TRK);
 ships["se-80"]=S("se-80","5080",MAN,"label_purchased",now-600e3,[it("ZZ-UNKNOWN-1",2),it("SQ5865384",1),it("6ab2ad1c94d5e576af892fd2",1)]); labels.push(L("se-80",now));
 J("shipdec:cron",{at:0,idle:false}); await cron();
 ok(q(TRK)===tk0-1, "ShipStation's first Trickler product (SQ5865384) comes off the Trickler count ("+tk0+" -> "+q(TRK)+")");
-[st,r]=await W("/api/x/inv2/cfg"); ok(r.unmatched && r.unmatched.length===1 && r.unmatched[0].sku==="ZZ-UNKNOWN-1" && r.unmatched[0].qty===2, "the unknown code is listed, invoice lines are not ("+JSON.stringify(r.unmatched)+")");
+ships["se-81"]=S("se-81","5081",MAN,"label_purchased",now-600e3,[it("ZZ-UNKNOWN-2",1)]); labels.push(L("se-81",now)); J("shipdec:cron",{at:0,idle:false}); await cron();
+[st,r]=await W("/api/x/inv2/cfg"); ok(r.unmatched && r.unmatched.length===2 && kv.has("unm:se-80") && kv.has("unm:se-81"), "each shipment keeps its own record ("+(r.unmatched&&r.unmatched.length)+")"); r.unmatched=r.unmatched.filter(u=>u.number==="5080");
+ok(r.unmatched && r.unmatched.length===1 && r.unmatched[0].sku==="ZZ-UNKNOWN-1" && r.unmatched[0].qty===2, "the unknown code is listed, invoice lines are not ("+JSON.stringify(r.unmatched)+")");
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);
