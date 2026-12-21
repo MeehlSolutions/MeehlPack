@@ -153,6 +153,10 @@ async function ship27(env, s, opts, res, oh) {
   }
   res.at = at;
   if (!opts.apply) return res;
+  // a shipped line with a SKU the station can't match to an item is written down, so a mismatch never hides again
+  try { const un = res.lines.filter(l => l.why === "Not a store item" && l.sku && !/^[0-9A-F]{24}$/.test(l.sku) && l.sku !== "CUSTOM");
+    if (un.length) { const cur = await kvGet(env, "unmatched1", []); for (const l of un) cur.push({ t: at, sku: clip(l.sku, 60), name: clip(l.name, 100), qty: l.qty, number: num });
+      await kvPut(env, "unmatched1", cur.slice(-200)); } } catch (e) { console.log("unmatched27", e && e.message); }
   const ops = Object.entries(want).map(([variantId, quantity]) => ({ variantId, quantity }));
   if (ops.length) {
     const r = await libCall(env, "adjust", { key: "ship-" + sid, dec: ops });

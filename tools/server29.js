@@ -200,7 +200,7 @@ async function x29(req, env, url, w, b) {
   const lead = (ROLE_N[w.role] || 0) >= 2, need = () => json({ error: "role", message: "A Lead or Admin has to do that." }, 403);
   try {
     if (op === "cfg") {
-      if (req.method === "GET") return json({ cfg: await kvGet(env, "itemcfg", {}), counted: await kvGet(env, "counted", {}) });
+      if (req.method === "GET") return json({ cfg: await kvGet(env, "itemcfg", {}), counted: await kvGet(env, "counted", {}), unmatched: (await kvGet(env, "unmatched1", [])).filter(u => u.t > Date.now() - 30 * 864e5), skufix: await kvGet(env, "skufix1", null) });
       if (!lead) return need();
       const sku = clip(String(b.sku || "").toUpperCase(), 60); if (!sku) return json({ error: "bad_sku" }, 400);
       const all = await kvGet(env, "itemcfg", {}); const c = cfgClean29(Object.assign({}, b.cfg, { sq: b.sq && String(b.sq).toUpperCase() !== sku ? b.sq : "" }));

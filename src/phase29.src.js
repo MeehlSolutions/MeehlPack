@@ -17,7 +17,7 @@ const I29={cfg:{}, po:[], log:null, at:0, busy:false, err:"", snaps:null, per:+s
 async function i29Load(force){
   if(I29.busy || (!force && Date.now()-I29.at<120000)) return; I29.busy=true;
   try{ const [c,p,l,h]=await Promise.all([apiJ("/api/x/inv2/cfg"), apiJ("/api/x/inv2/po"), apiJ("/api/x/inv/log?n=5000"), apiJ("/api/x/inv2/hold").catch(()=>({holds:[]}))]);
-    I29.cfg=c.cfg||{}; I29.counted=c.counted||{}; I29.po=p.po||[]; I29.log=l.log||[]; I29.holds=h.holds||[];
+    I29.cfg=c.cfg||{}; I29.counted=c.counted||{}; I29.unmatched=c.unmatched||[]; I29.skufix=c.skufix||null; I29.po=p.po||[]; I29.log=l.log||[]; I29.holds=h.holds||[];
     let t0=Date.now(); for(const e of I29.log){ if(e.t && e.t<t0) t0=e.t; } I29.t0=t0; I29.span=Math.max(1, Math.min(90, (Date.now()-t0)/i29Day)); /* days of history */ I29.at=Date.now(); I29.err=""; A29.at=0; }
   catch(e){ I29.err=errMsg(e); }
   I29.busy=false; if(typeof BT!=="undefined" && BT.view==="inv") renderBoard();
@@ -252,6 +252,12 @@ function i29Reports(card){
   const per=I29.per; const sel=el("select","bt-sel"); [[30,"Last 30 days"],[90,"Last 90 days"],[365,"Last 365 days"]].forEach(([d,t])=>{ const o=el("option",null,t); o.value=d; o.selected=per===d; sel.append(o); });
   sel.onchange=()=>{ I29.per=+sel.value; store.set("i29Per",I29.per); renderBoard(); };
   card.append(rowOf(sel));
+  /* shipped lines the station could not match to an item: nothing came off for these */
+  if((I29.unmatched||[]).length){ card.append(el("h3",null,"Shipped but not matched to an item ("+I29.unmatched.length+")"));
+    card.append(el("p","hint","These shipped in the last 30 days under a code the station doesn't know, so nothing came off a count. Tell Claude the code and which item it is."));
+    card.append(i29Tr(["Code","Name","Qty","Order","Shipped"],true));
+    I29.unmatched.slice().reverse().slice(0,50).forEach(u=>card.append(i29Tr([u.sku,u.name||"",String(u.qty||1),"#"+(u.number||""),new Date(u.t).toLocaleDateString()]))); }
+  if(I29.skufix && I29.skufix.n){ card.append(el("p","hint","Fixed Dec 20: "+I29.skufix.units+" shipped units that had not come off (items shipped under an old code) were taken off. See History for each one.")); }
   const rows=ivRows().filter(r=>r.tracked && !r.combo && r.kind!=="sup");
   let inn=0, out=0, adj=0, val=0; rows.forEach(r=>{ inn+=r.mv.inn||0; out+=r.mv.out||0; adj+=r.mv.adj||0; if(r.cost&&r.qty>0) val+=r.cost*r.qty; });
   const t=el("div","iv-tiles"); const tl=(n,s)=>{ const d=el("div","iv-tile static"); d.append(el("b",null,n), el("span",null,s)); t.append(d); };

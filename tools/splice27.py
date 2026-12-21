@@ -11,6 +11,8 @@ _i = s.index("const PAGE = ") + len("const PAGE = "); _h = json.loads(s[_i:s.ind
 _cat = json.loads([x for x in _h.split("\n") if x.startswith("const CAT = ")][0][len("const CAT = "):].rstrip().rstrip(";"))
 OLD = {str(v["old"]).strip().upper(): k.upper() for k, v in _cat["i"].items() if v.get("old") and str(v["old"]).strip().upper() != k.upper()}
 assert OLD.get("SQ8490773") == "AND-FX123", OLD.get("SQ8490773")
+# ShipStation's first Trickler products, not in the catalog: the Trickler and the two kit boxes
+for _o, _n in (("SQ5865384", "MS-TRK"), ("SQ3967115", "MS-KIT-ULT"), ("SQ5678124", "MS-KIT-STD")): OLD.setdefault(_o, _n)
 srv = re.sub(r"/\*OLD27\*/.*?/\*END_OLD27\*/", lambda m: json.dumps(OLD, sort_keys=True), srv)
 b = "// ===== Phase 27 end ====="
 for a in ("// ===== Phase 27: on-hand stock =====", "// ===== Phase 27: backorders count against stock ====="):
