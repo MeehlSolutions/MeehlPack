@@ -256,4 +256,25 @@ J("recv:"+dk,[{t:now-900e3, sku:"MS-KIT-STD", vid:KSTD, n:"Kit box", q:50, s:"un
 [st,r]=await W("/api/x/inv/adjust",{reason:"count", key:"cnt-0000-0043", lines:[{kind:"store", vid:KSTD, op:"set", qty:12}]});
 kv.delete("recvfix1"); now+=60e3; await cron(); ok(q(KSTD)===12, "a receipt that a later shelf count already covers is skipped ("+q(KSTD)+")");
 [st,r]=await W("/api/x/inv2/cfg"); ok(r.counted && r.counted[KSTD] && r.counted[KSTD].c>0, "the count date is saved apart from the history");
+// a scale split out of a Trickler order ships under its old Squarespace SKU (SQ8490773): it comes off AND-FX123
+await W("/api/x/inv/adjust",{reason:"count", key:"cnt-0000-0050", lines:[{kind:"store", vid:FX, op:"set", qty:20}]});
+now+=60e3; const fx0=q(FX);
+ships["se-60"]=S("se-60","5060",WEB,"label_purchased",now-600e3,[it("SQ8490773",1,{bundle_sku:"MS-TRK-ULT-FX123",unit_price:0})]); labels.push(L("se-60",now));
+J("shipdec:cron",{at:0,idle:false}); await cron();
+ok(q(FX)===fx0-1, "a scale shipped as SQ8490773 comes off the FX-123 count ("+fx0+" -> "+q(FX)+")");
+ok(log().some(e=>e.key==="ship-se-60" && e.vid===FX && e.op==="dec"), "history shows the scale shipped");
+// waiting to ship: the old SKU counts against the scale too
+pending.push(S("se-61","5061",WEB,"pending",now-300e3,[it("SQ8490773",2,{bundle_sku:"MS-TRK-FX123",unit_price:0})])); kv.delete("pend27");
+[st,r]=await W("/api/x/inv/push",{});
+{ const pa=JSON.parse(kv.get("pend27")||"null"); ok(pa && pa.by["AND-FX123"]>=2 && !pa.by["SQ8490773"], "a waiting scale under the old SKU counts as AND-FX123 waiting ("+JSON.stringify(pa&&pa.by["AND-FX123"])+")"); }
+// one time: scales that shipped before the fix come off once; one counted after it shipped is left alone
+const fx1=q(FX);
+J("shipdec:se-70",{t:now-30e3,number:"5070",onhand:true,lines:[{sku:"SQ8490773",name:"Scale",qty:1,take:0,why:"Not a store item"}]});
+J("shipdec:se-71",{t:now-30e3,number:"5071",onhand:true,lines:[{sku:"SQ8490773",name:"Scale",qty:2,take:0,why:"Not a store item"},{sku:"NOPE-1",name:"x",qty:1,take:0,why:"Not a store item"}]});
+J("shipdec:se-72",{t:Date.parse("2026-12-19T23:30:00Z"),number:"5072",onhand:true,lines:[{sku:"SQ8490773",name:"Scale",qty:1,take:0,why:"Not a store item"}]});
+kv.delete("skufix1"); kv.delete("skufix1p"); now+=60e3; await cron();
+ok(q(FX)===fx1-3, "3 scales that shipped without coming off are taken off now ("+fx1+" -> "+q(FX)+")");
+[st,r]=await W("/api/x/inv2/skufix"); ok(r.fix && r.fix.units===3 && r.fix.skipped.length===1, "the fix reports 3 units and 1 skipped (counted after it shipped): "+JSON.stringify(r.fix&&{u:r.fix.units,s:r.fix.skipped.length}));
+ok(JSON.parse(kv.get("shipdec:se-70")).lines[0].take===1, "the shipment record now shows the scale came off");
+kv.delete("skufix1"); kv.delete("skufix1p"); now+=60e3; await cron(); ok(q(FX)===fx1-3, "running it again takes nothing more ("+q(FX)+")");
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

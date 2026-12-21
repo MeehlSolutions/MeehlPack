@@ -143,6 +143,7 @@ async function counted31(env, marks) { // marks: [{ k, c?, f? }]
 }
 async function autoPush29(env) {
   try { await recvFix31(env); } catch (e) { console.log("recvFix31", e && e.message); }
+  try { await skuFix32(env); } catch (e) { console.log("skuFix32", e && e.message); }
   try { await supOwnBox30(env); } catch (e) { console.log("supOwnBox30", e && e.message); }
   if (!env.PACK_KV || !env.SQUARESPACE_API_KEY || !(await onhand27(env))) return { skip: true };
   const last = await kvGet(env, "push29", null); if (last && Date.now() - last.at < 20 * 60e3) return { skip: true };
@@ -186,7 +187,7 @@ async function holds29(env, all, write) {
   const list = Object.values(all); if (!list.length) return [];
   // an order already waiting in ShipStation is counted as waiting to ship: its hold only puts it first in line
   let byNum = {}; try { byNum = (await pendAll27(env)).byNum || {}; } catch (e) {}
-  return list.map(h => { const o = h.order && byNum[h.order]; const w = o ? (o[n23(h.sq || h.sku)] || 0) : 0; return Object.assign({}, h, { eff: Math.max(0, h.qty - w), queued: !!o }); }).sort((a, z) => a.t - z.t);
+  return list.map(h => { const o = h.order && byNum[h.order]; const w = o ? (o[c27(h.sq || h.sku)] || o[c27(h.sku)] || 0) : 0; return Object.assign({}, h, { eff: Math.max(0, h.qty - w), queued: !!o }); }).sort((a, z) => a.t - z.t);
 }
 async function held29(env) { const m = {}; for (const h of await holds29(env, null, false)) if (h.eff) m[h.vid] = (m[h.vid] || 0) + h.eff; return m; }
 // the label for a held order was bought: its holds are done
@@ -273,6 +274,7 @@ async function x29(req, env, url, w, b) {
       await counted31(env, ks.map(k => ({ k, c: Date.now(), f: Date.now() }))); return json({ ok: true, n: ks.length, counted: await kvGet(env, "counted", {}) });
     }
     if (op === "recvfix" && req.method === "GET") return json({ fix: await kvGet(env, "recvfix1", null) });
+    if (op === "skufix" && req.method === "GET") return json({ fix: await kvGet(env, "skufix1", null) });
     if (op === "hold") {
       const all = await kvGet(env, "holds", {});
       if (req.method === "GET") return json({ holds: await holds29(env, all) });

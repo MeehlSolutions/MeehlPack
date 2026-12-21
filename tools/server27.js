@@ -19,11 +19,18 @@ async function onhand27(env) {
   let t = oh27Cache.t; try { const m = await kvGet(env, "lib:onhand1", null); t = (m && m.t) || 0; } catch (e) {}
   oh27Cache = { at: Date.now(), t }; return t;
 }
+// Old Squarespace SKUs (SQ1234567) still come through on ShipStation lines: a scale split out of a Trickler order ships
+// as SQ8490773, and the count is kept under AND-FX123. Every SKU is read as its station SKU, so a shipped item always
+// finds its count (Patrick, Dec 20: "I am shipping scales and when I ship them the inventory is not updating").
+const OLD27 = /*OLD27*/{}/*END_OLD27*/; // old SKU -> station SKU
+const c27 = s => { const u = n23(s); return OLD27[u] || u; };
+// the library's items by station SKU (and by the SKU as Squarespace has it)
+const idx27 = inv => { const m = {}; for (const x of inv) if (x.sku) { m[n23(x.sku)] = x; m[c27(x.sku)] = x; } return m; };
 // shipment lines that hold stock: no discount lines; a split part is skipped when its listing is on the same shipment
 function lines27(s) {
   const its = (s.items || []).filter(i => i && i.sku && (+i.quantity || 0) > 0 && !(i.unit_price < 0));
-  const skus = new Set(its.map(i => n23(i.sku)));
-  return its.filter(i => !(i.bundle_sku && n23(i.bundle_sku) !== n23(i.sku) && skus.has(n23(i.bundle_sku)))).map(i => ({ u: n23(i.sku), q: +i.quantity || 1, name: i.name || "" }));
+  const skus = new Set(its.map(i => c27(i.sku)));
+  return its.filter(i => !(i.bundle_sku && c27(i.bundle_sku) !== c27(i.sku) && skus.has(c27(i.bundle_sku)))).map(i => ({ u: c27(i.sku), q: +i.quantity || 1, name: i.name || "" }));
 }
 // a Standard/Ultimate Trickler listing or kit listing takes one pre-built kit (never the kit's loose parts)
 const kit27 = u => /^MS-TRK-STD/.test(u) || u === "MS-KIT-STD" ? "MS-PK-STD" : /^MS-TRK-ULT/.test(u) || u === "MS-KIT-ULT" ? "MS-PK-ULT" : "";
@@ -51,11 +58,11 @@ async function libPush27(env, vids) {
   const pend = (await pendAll27(env)).by;
   const ov = typeof sqOv28 === "function" ? await sqOv28(env) : null, on28 = x => !ov || sqOn28(ov, x); // Squarespace tracking boxes (phase 28)
   const cfg29 = {}; if (typeof x29 === "function") for (const [k, c] of Object.entries(await kvGet(env, "itemcfg", {}))) { cfg29[k] = c; if (c && c.sq) cfg29[n23(c.sq)] = c; } // by station SKU and Squarespace SKU
-  const bySku = {}, byVid = {}; for (const x of inv) { byVid[x.variantId] = x; if (x.sku) bySku[n23(x.sku)] = x; }
+  const bySku = idx27(inv), byVid = {}; for (const x of inv) byVid[x.variantId] = x;
   const held = typeof held29 === "function" ? await held29(env) : {}; // units set aside for an order that isn't waiting to ship yet
   const avail = x => {
-    const u = n23(x.sku), k = LIB_K[u];
-    if (k) { const tr = k.map(([p, m]) => [bySku[p], m]).filter(([p]) => p && !p.isUnlimited && on28(p)); return tr.length ? Math.min(...tr.map(([p, m]) => Math.floor((p.quantity - (pend[n23(p.sku)] || 0) - (held[p.variantId] || 0)) / m))) : null; }
+    const u = c27(x.sku), k = LIB_K[u];
+    if (k) { const tr = k.map(([p, m]) => [bySku[p], m]).filter(([p]) => p && !p.isUnlimited && on28(p)); return tr.length ? Math.min(...tr.map(([p, m]) => Math.floor((p.quantity - (pend[c27(p.sku)] || 0) - (held[p.variantId] || 0)) / m))) : null; }
     return x.isUnlimited ? null : x.quantity - (pend[u] || 0) - (held[x.variantId] || 0);
   };
   let real = [];
@@ -69,7 +76,7 @@ async function libPush27(env, vids) {
   for (const it of real) {
     const x = byVid[it.variantId]; if (!x) continue;
     const a = avail(x); let want;
-    if (a === null || (ov ? !LIB_K[n23(x.sku)] && !on28(x) : libAlwaysUnl(it.sku))) want = null; // a listing made from parts follows its ticked parts
+    if (a === null || (ov ? !LIB_K[c27(x.sku)] && !on28(x) : libAlwaysUnl(it.sku))) want = null; // a listing made from parts follows its ticked parts
     else if (a <= 0 && libBack(env, it.sku) && !(ov && ov[x.variantId] === true)) want = null; // a ticked box sells out at 0
     else want = Math.max(0, a - (+((cfg29[n23(it.sku)] || {}).buf) || 0)); // safety buffer held back from the site (phase 29)
     const have = it.isUnlimited ? null : (it.quantity ?? 0);
@@ -115,13 +122,13 @@ async function kitTake27(env, kits, key, number, who) {
 async function ship27(env, s, opts, res, oh) {
   const sid = s.shipment_id, at = opts.at || Date.now(), num = String(s.shipment_number || "");
   const inv = (await libCall(env, "get", {})).body.inventory || [];
-  const bySku = {}; for (const x of inv) if (x.sku) bySku[n23(x.sku)] = x;
+  const bySku = idx27(inv);
   const log = await kvGet(env, "invlog", []);
   // a station page still open from before the switch takes stock when it makes a manual order or a reship: honor those
   const early = {};
   if (s.store_id !== SQ_STORE23(env)) {
     for (const e of log) if (e.key === "reship-" + num && e.op === "dec" && e.vid && e.t >= oh) early["v:" + e.vid] = (early["v:" + e.vid] || 0) + (+e.qty || 0);
-    for (const [k, v] of Object.entries(await preDone23(env, s, oh))) early["s:" + k] = (early["s:" + k] || 0) + v;
+    for (const [k, v] of Object.entries(await preDone23(env, s, oh))) { const u = c27(k); early["s:" + u] = (early["s:" + u] || 0) + v; }
   }
   const want = {}, kits = {};
   for (const l of lines27(s)) {
@@ -161,6 +168,42 @@ async function ship27(env, s, opts, res, oh) {
   res.done = !!res.applied;
   return res;
 }
+// One time (Dec 21): labels since the switch whose item shipped under an old SKU were written down as "Not a store
+// item" and nothing came off. Each such line comes off once now (the stock library remembers the key) unless the item
+// was counted after it shipped. Runs in steps from the cron; KV skufix1 holds the report when it is done.
+async function skuFix32(env) {
+  if (!env.PACK_KV || !(await onhand27(env)) || (await kvGet(env, "skufix1", null))) return null;
+  const st = await kvGet(env, "skufix1p", { cursor: "", n: 0, units: 0, items: [], skipped: [] });
+  const bySku = idx27((await libCall(env, "get", {})).body.inventory || []), log = await kvGet(env, "invlog", []);
+  const r = await env.PACK_KV.list(Object.assign({ prefix: "shipdec:se-", limit: 120 }, st.cursor ? { cursor: st.cursor } : {}));
+  const touched = new Set();
+  for (const k of r.keys || []) {
+    const d = await kvGet(env, k.name, null), sid = k.name.slice(8); if (!d || !d.onhand || !Array.isArray(d.lines)) continue;
+    const ops = [], ent = []; let ch = false;
+    for (const l of d.lines) {
+      if (l.take || l.why !== "Not a store item" || !(l.qty > 0)) continue;
+      const x = bySku[c27(l.sku)]; if (!x || x.combo || c27(l.sku) === n23(l.sku)) continue;
+      if (x.isUnlimited) continue; // not counted: nothing to take from
+      if (log.some(e => e.vid === x.variantId && e.op === "set" && e.t >= d.t && e.key !== "onhand1")) { l.why = "Counted after it shipped"; l.vid = x.variantId; ch = true; st.skipped.push({ sku: c27(l.sku), qty: l.qty, number: d.number }); continue; }
+      const before = x.quantity; x.quantity -= l.qty;
+      ops.push({ variantId: x.variantId, quantity: l.qty });
+      ent.push({ t: Date.now(), key: "skufix1-" + sid, who: "Station", kind: "store", vid: x.variantId, sku: c27(l.sku), name: clip(x.descriptor || l.name, 80), op: "dec", qty: l.qty, before, after: before - l.qty, reason: "shipped", src: "skufix",
+        note: "Order " + d.number + " shipped " + dayKey(new Date(d.t)) + " as " + n23(l.sku) + ", taken off the count now" });
+      Object.assign(l, { vid: x.variantId, take: l.qty, before, why: "Shipped", from: n23(l.sku), sku: c27(l.sku) }); ch = true;
+    }
+    if (ops.length) {
+      const a = await libCall(env, "adjust", { key: "skufix1-" + sid, dec: ops }); if (a.status !== 200) throw new Error("stock library " + a.status);
+      if (a.body && a.body.already) { for (const e of ent) { const x = bySku[e.sku]; if (x) x.quantity += e.qty; } } // an earlier run took it
+      if (!log.some(e => e.key === "skufix1-" + sid)) await invLogAdd(env, ent);
+      for (const e of ent) { st.n++; st.units += e.qty; touched.add(e.vid); if (st.items.length < 300) st.items.push({ sku: e.sku, qty: e.qty, number: d.number }); }
+    }
+    if (ch) await kvPut(env, k.name, d);
+  }
+  if (touched.size) { try { await pushAfter27(env, [...touched]); } catch (e) {} }
+  if (r.list_complete === false && r.cursor) { st.cursor = r.cursor; await kvPut(env, "skufix1p", st); return { more: true, n: st.n }; }
+  await kvPut(env, "skufix1", { t: Date.now(), n: st.n, units: st.units, items: st.items, skipped: st.skipped.slice(0, 100) });
+  return { n: st.n, units: st.units };
+}
 // backorder listings (Botnia, BACKORDER_PREFIXES) that sold out on the site go back to Unlimited, as before: they're
 // ordered in when they sell. This is the only thing the cron still changes on Squarespace.
 async function backSweep27(env, real) {
@@ -179,7 +222,7 @@ async function backSweep27(env, real) {
 // already holds it; a count that subtracted waiting orders had taken it out.
 async function plan27(env, importAt, t0) {
   const inv = (await libCall(env, "get", {})).body.inventory || [];
-  const bySku = {}; for (const x of inv) if (x.sku) bySku[n23(x.sku)] = x;
+  const bySku = idx27(inv);
   const log = await kvGet(env, "invlog", []);
   const unc = new Set(log.filter(e => e.key === "trackfix1" && e.sku).map(e => n23(e.sku))); // not counted when the library started
   const setsBy = {}; for (const e of log) if (e.op === "set" && e.vid && e.kind === "store" && e.src !== "lib" && e.key !== "onhand1") (setsBy[e.vid] = setsBy[e.vid] || []).push(e);

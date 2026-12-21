@@ -5,6 +5,13 @@
 import json, sys
 p = sys.argv[1]; s = open(p).read()
 srv = open("tools/server27.js").read().strip()
+# old Squarespace SKU -> station SKU, from the page's catalog (shipment lines can still carry the old one)
+import re
+_i = s.index("const PAGE = ") + len("const PAGE = "); _h = json.loads(s[_i:s.index("\n", _i)].rstrip().rstrip(";"))
+_cat = json.loads([x for x in _h.split("\n") if x.startswith("const CAT = ")][0][len("const CAT = "):].rstrip().rstrip(";"))
+OLD = {str(v["old"]).strip().upper(): k.upper() for k, v in _cat["i"].items() if v.get("old") and str(v["old"]).strip().upper() != k.upper()}
+assert OLD.get("SQ8490773") == "AND-FX123", OLD.get("SQ8490773")
+srv = re.sub(r"/\*OLD27\*/.*?/\*END_OLD27\*/", lambda m: json.dumps(OLD, sort_keys=True), srv)
 b = "// ===== Phase 27 end ====="
 for a in ("// ===== Phase 27: on-hand stock =====", "// ===== Phase 27: backorders count against stock ====="):
     if a in s:
