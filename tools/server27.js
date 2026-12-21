@@ -163,6 +163,10 @@ async function ship27(env, s, opts, res, oh) {
     res.applied = true;
   }
   if (Object.keys(kits).length) { await kitTake27(env, kits, "shipkit-" + sid, res.number, clip(opts.who || "", 40)); res.applied = true; }
+  // a shipped line with a code the station can't match to an item is written down, so a mismatch never hides again.
+  // One record per shipment (a retry writes the same record), saved before the shipment is marked done.
+  const un27 = res.lines.filter(l => l.why === "Not a store item" && l.sku && !/^[0-9A-F]{24}$/.test(l.sku) && l.sku !== "CUSTOM");
+  if (un27.length) await kvPut(env, "unm:" + sid, { t: at, number: num, lines: un27.map(l => ({ sku: clip(l.sku, 60), name: clip(l.name, 100), qty: l.qty })) }, 30);
   await kvPut(env, "shipdec:" + sid, { t: Date.now(), number: res.number, lines: res.lines, onhand: true });
   if (typeof holdShip29 === "function") await holdShip29(env, num); // units held for this order have shipped
   res.done = !!res.applied;
@@ -203,6 +207,13 @@ async function skuFix32(env) {
   if (r.list_complete === false && r.cursor) { st.cursor = r.cursor; await kvPut(env, "skufix1p", st); return { more: true, n: st.n }; }
   await kvPut(env, "skufix1", { t: Date.now(), n: st.n, units: st.units, items: st.items, skipped: st.skipped.slice(0, 100) });
   return { n: st.n, units: st.units };
+}
+// shipped lines of the last 30 days that matched no item (newest first)
+async function unmatched27(env) {
+  if (!env.PACK_KV) return [];
+  const r = await env.PACK_KV.list({ prefix: "unm:", limit: 200 }); const out = [];
+  for (const k of r.keys || []) { const d = await kvGet(env, k.name, null); if (d) for (const l of d.lines || []) out.push({ t: d.t, number: d.number, sku: l.sku, name: l.name, qty: l.qty }); }
+  return out.sort((a, z) => z.t - a.t);
 }
 // backorder listings (Botnia, BACKORDER_PREFIXES) that sold out on the site go back to Unlimited, as before: they're
 // ordered in when they sell. This is the only thing the cron still changes on Squarespace.
