@@ -213,17 +213,3 @@ function invState(x){
   return {k:"none", short:"No invoice yet", long:"no shipping invoice yet"};
 }
 function invTag(x){ const s=invState(x); return el("span","tag "+(s.k==="paid"?"ok":s.k==="none"?"bad":"warn"), "Intl · "+s.short); }
-// unpaid international orders: block Get rates / Buy (even without a ShipStation hold) until "Ship it anyway"
-const _renderShip4=renderShip;
-renderShip=function(){
-  _renderShip4();
-  const c=document.querySelector("#shipView .card.ship"); if(!c || !SH || SH.label || SH.intlOk) return;
-  const info=SH.info; if(!info || !info.international || info.hold) return;
-  const iv=invState(info); if(iv.k==="paid") return;
-  const btns=[...c.querySelectorAll("button")].filter(b=>/^Get(ting)? rates|^Buy label/.test(b.textContent.trim()));
-  if(!btns.length) return;
-  btns.forEach(b=>{ b.disabled=true; b.classList.add("off"); });
-  const w=el("div","err"); w.append(el("div",null,"International: "+iv.long+". Wait for the shipping invoice to be paid before shipping."));
-  const a=el("button","btn ghost sm","Ship it anyway"); a.type="button"; a.style.marginTop="8px"; a.onclick=()=>{ SH.intlOk=true; renderShip(); }; w.append(a);
-  c.insertBefore(w, c.children[1]||null);
-};
