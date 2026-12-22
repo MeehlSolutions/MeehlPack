@@ -2507,8 +2507,10 @@ function aiDiff(a, b) { // what changes, line by line; nothing is cut, so the pe
   return del.map(l => "− " + l).concat(add.map(l => "+ " + l)).join("\n") || "Same lines, in a different order:\n" + y.join("\n");
 }
 const aiAdjUndo = entries => { // the opposite change, not the old number, so sales in between stay counted
-  const l = []; for (const e of entries || []) { const d = e.op === "inc" && e.kind === "store" ? e.qty : e.op === "dec" && e.kind === "store" ? -e.qty : e.before == null || e.after == null ? null : Math.round((e.after - e.before) * 100) / 100;
-    if (d == null) return null; if (d) l.push(Object.assign({ kind: e.kind, op: d > 0 ? "dec" : "inc", qty: Math.abs(d), sku: e.sku, name: e.name }, e.kind === "store" ? { vid: e.vid } : { id: e.id })); }
+  const by = new Map(); for (const e of entries || []) { // one line per item: two kits in one save each take an 8x8x6
+    const d = e.op === "inc" && e.kind === "store" ? e.qty : e.op === "dec" && e.kind === "store" ? -e.qty : e.before == null || e.after == null ? null : Math.round((e.after - e.before) * 100) / 100;
+    if (d == null) return null; const k = e.kind + ":" + (e.vid || e.id), o = by.get(k); if (o) o.d = Math.round((o.d + d) * 100) / 100; else by.set(k, { e, d }); }
+  const l = [...by.values()].filter(x => x.d).map(({ e, d }) => Object.assign({ kind: e.kind, op: d > 0 ? "dec" : "inc", qty: Math.abs(d), sku: e.sku, name: e.name }, e.kind === "store" ? { vid: e.vid } : { id: e.id }));
   return l.length ? { type: "adjust", lines: l } : null; };
 const aiAdjOut = r => ({ items: (r.entries || []).map(e => ({ item: e.sku || e.id, name: e.name, before: e.before, after: e.after })), squarespace: r.pushed });
 const aiDims = { weight_oz: aiN("Total weight in ounces"), length: aiN("Box length, inches"), width: aiN("Box width, inches"), height: aiN("Box height, inches") };
@@ -2525,7 +2527,7 @@ const AI_ACT = {
         sum.push(it.name + aiKindTxt[it.kind] + ": " + (it.have == null ? "not counted" : it.have) + " → " + (to == null ? (l.op === "add" ? "+" : "−") + l.qty : Math.round(to * 100) / 100)); }
       return { path: "/api/x/inv/adjust", body: { reason: a.reason, note: a.note || "", key: c.key, lines }, n: lines.length, sum: sum.join("\n") + "\nReason: " + INV_REASONS[a.reason] + (a.note ? ", " + a.note : ""), undo: r => aiAdjUndo(r.entries), out: aiAdjOut,
         // a count that waits is saved as the difference, so what ships before the OK still comes off
-        wait: b => Object.assign(b, { lines: b.lines.map(l => l.op !== "set" || l.before == null ? l : l.qty === l.before ? null : Object.assign({}, l, { op: l.qty > l.before ? "inc" : "dec", qty: Math.round(Math.abs(l.qty - l.before) * 100) / 100 })).filter(Boolean) }) };
+        wait: b => Object.assign(b, { lines: b.lines.map(l => l.op !== "set" || l.before == null ? l : l.qty === l.before ? null : Object.assign({}, l, { op: l.qty > l.before ? "inc" : "dec", qty: Math.round(Math.abs(l.qty - l.before) * 100) / 100 }, l.kind === "pp" ? { box: l.box === true } : null)).filter(Boolean) }) };
     } },
   receive_po: { what: "Receive items on a purchase order: stock goes up and the PO shows what arrived. Costs aren't changed.",
     args: { po: aiS("Purchase order id (po-...) or its number"), lines: aiL({ sku: aiS("SKU on the PO"), qty: aiI("How many arrived") }, ["sku", "qty"], "What arrived") }, need: ["po", "lines"],
