@@ -4,7 +4,7 @@ const _apiJ4=apiJ;
 apiJ=async function(path, body){
   if(path==="/api/ship/buy" && body && !body.boxes && typeof SH!=="undefined" && SH && SH.box && body.shipment_id===SH.sid) body=Object.assign({}, body, {boxes:[SH.box.name]});
   const r=await _apiJ4(path, body);
-  if(path==="/api/ship/buy" && r && r.low && r.low.length){ MC.toast("Running low: "+r.low.map(x=>x.name+" ("+x.count+" left)").join(", "),"bad"); SUP.items=null; }
+  if(path==="/api/ship/buy" && r && r.low){ /* phase 33: no pop-up on every label; the warning icon in the header holds the list */ if(typeof warn33Low==="function") warn33Low(r.low); else if(r.low.length) MC.toast("Running low: "+r.low.map(x=>x.name+" ("+x.count+" left)").join(", "),"bad"); if(r.low.length) SUP.items=null; }
   if(path==="/api/ship/rates" && r && typeof SH!=="undefined" && SH) SH.protect=r.protect||null;
   return r;
 };

@@ -105,3 +105,40 @@ stockBadge=function(skus){ const t=_stockBadge30.apply(this, arguments);
   if(typeof editBoxes==="function") editBoxes=fresh(editBoxes);
   if(typeof editSuppliesPkg==="function") editSuppliesPkg=fresh(editSuppliesPkg);
   if(typeof editSupplies==="function") editSupplies=fresh(editSupplies); })();
+
+/* Phase 33 (Patrick, Dec 21): on the Orders list, a click anywhere off the order panel closes it (Esc still works).
+   Clicking another order row switches the panel to that order. Dialogs, the PIN screen and the bottom bars don't
+   close it. The close waits until the click itself has been handled. */
+document.addEventListener("click", e=>{ try{
+  if(typeof G==="undefined" || !G.open || typeof closeDrawer!=="function") return;
+  const t=e.target; if(!t || !t.closest || !document.contains(t)) return;
+  if(t.closest(".g-drawer,.g-row,.mc-modal-open,.pinov,.dock,.nav15,[role=dialog]")) return;
+  const sid=G.open; setTimeout(()=>{ if(G.open===sid && !document.querySelector(".mc-modal-open")) closeDrawer(); },0);
+}catch(err){} }, true);
+
+/* Phase 33 (Patrick, Dec 21): "it's really annoying that there's a pop up every single time you ship something...
+   it should just have a little warning indicator [left of Print station] that you can click on that has a pop up that
+   shows all the things you should be worried about." Low supplies no longer pop up after each label: a small ⚠ badge
+   in the header shows how many, and a click lists them. A label that fails to buy still shows right away. */
+const WARN33={low:[]};
+function warn33Paint(){ try{
+  let b=document.getElementById("warnBadge"); const n=WARN33.low.length;
+  if(!n){ if(b) b.remove(); return; }
+  if(!b){ b=el("button"); b.id="warnBadge"; b.type="button"; b.onclick=warn33Open;
+    b.style.cssText="font:700 12px Inter,system-ui,sans-serif;padding:5px 9px;border-radius:999px;white-space:nowrap;cursor:pointer;border:0;background:#b7791f;color:#fff"; }
+  const host=document.querySelector(".hdr-r")||document.querySelector("header .top-in")||document.body;
+  if(b.parentNode!==host || host.firstChild!==b) host.prepend(b); /* leftmost: just left of Print station */
+  b.textContent="⚠ "+n; b.title=n+" supply item"+(n===1?"":"s")+" running low. Click to see the list."; b.setAttribute("aria-label",b.title);
+}catch(e){} }
+function warn33Low(list){ WARN33.low=(Array.isArray(list)?list:[]).map(x=>({name:String(x.name||""), count:Math.round((+x.count||0)*10)/10})); warn33Paint(); }
+function warn33Sup(){ if(typeof SUP!=="undefined" && Array.isArray(SUP.items)) warn33Low(SUP.items.filter(it=>it.low && it.count<=it.low)); }
+function warn33Open(){
+  const m=modal("Things to look at", 520); const box=m.box, close=m.close;
+  box.append(el("p","hint","Supplies at or below their warning level. Counts come down with each label."));
+  if(!WARN33.low.length) box.append(el("p",null,"Nothing right now."));
+  WARN33.low.forEach(x=>{ const r=el("div","bt-row"); r.style.cssText="grid-template-columns:1fr auto;cursor:default"; r.append(el("b",null,x.name), el("span",null,x.count+" left")); box.append(r); });
+  const go=el("button","btn","Open Inventory"); go.type="button"; go.onclick=()=>{ close(); try{ setMode("batch"); BT.view="inv"; IV.sec="sup"; renderBoard(); }catch(e){} };
+  box.append(rowOf(go, cancelBtn(close)));
+}
+if(typeof loadSupplies==="function"){ const _ls33=loadSupplies; loadSupplies=function(){ const p=_ls33.apply(this,arguments); try{ if(p && p.then) p.then(warn33Sup,()=>{}); }catch(e){} return p; }; }
+setTimeout(()=>{ try{ if(typeof PIN!=="undefined" && PIN && typeof SUP!=="undefined" && !SUP.items) loadSupplies(); else warn33Sup(); }catch(e){} }, 4000);
