@@ -56,7 +56,7 @@ function editSupplies(){
     const add=el("button","btn ghost sm","Add a supply"); add.type="button"; add.onclick=()=>{ list.push({name:"",box:"",count:0,low:0,perLabel:0,lead:7,unit:""}); draw(); };
     wrap.append(add); box.insertBefore(wrap, box.lastElementChild); };
   const save=el("button","btn","Save"); save.type="button";
-  save.onclick=()=>apiJ("/api/supplies",{action:"save", items:list.filter(x=>x.name), remove:gone, who:MC.cfg.who||""}).then(r=>{ SUP.items=r.items; close(); renderStock(); MC.toast("Supplies saved","ok"); }).catch(e=>MC.toast(errMsg(e),"bad"));
+  save.onclick=()=>apiJ("/api/supplies",{action:"save", items:list.filter(x=>x.name), remove:gone, who:MC.cfg.who||""}).then(r=>{ SUP.items=r.items; if(typeof warn33Sup==="function") warn33Sup(); close(); renderStock(); MC.toast("Supplies saved","ok"); }).catch(e=>MC.toast(errMsg(e),"bad"));
   box.append(el("p","hint","Box rows come off by one each time a label is bought with that box preset. \"Per label\" takes that much off every label (tape ≈ 0.05 roll, 1 label). Lead days = how long a reorder takes to arrive."), rowOf(save,cancelBtn(close)));
   draw();
 }
