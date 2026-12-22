@@ -28,9 +28,9 @@ s = rep(s, "      const out = [];\n      for (let page = 1; page <= 6; page++) {
         "      const out = [], raw33 = [];\n      for (let page = 1; page <= 6; page++) {\n        const r = await ssSend(env, \"GET\", \"/shipments?shipment_status=pending", what="queue start")
 s = rep(s, "          out.push(sum);\n", "          out.push(sum); raw33.push(s);\n", what="queue push")
 s = rep(s, "return json({ shipments: out });", "return json({ shipments: await queuePaid33(env, raw33, out) });", what="queue return")
-s = s.replace('Object.assign(shipSummary(s33), await paid33(env, s33)) });', 'Object.assign(shipSummary(s33), await paid33(env, s33), { ins_mark: ((await insMarks28(env))[id] || {}).a || 0 }) });')
+s = s.replace('Object.assign(shipSummary(s33), await paid33(env, s33)) });', 'Object.assign(shipSummary(s33), await paid33(env, s33), { ins_mark: await insMarkOf28(env, id) }) });')
 s = rep(s, 'return json({ shipment: shipSummary(await ssSend(env, "GET", "/shipments/" + id)) });',
-        'const s33 = await ssSend(env, "GET", "/shipments/" + id); return json({ shipment: Object.assign(shipSummary(s33), await paid33(env, s33), { ins_mark: ((await insMarks28(env))[id] || {}).a || 0 }) });', what="ship get")
+        'const s33 = await ssSend(env, "GET", "/shipments/" + id); return json({ shipment: Object.assign(shipSummary(s33), await paid33(env, s33), { ins_mark: await insMarkOf28(env, id) }) });', what="ship get")
 n1 = '(await paid33(env, s)).shipping_paid'
 s = rep(s, 'requested: s.requested_shipment_service || "", shipping_paid: money(s.shipping_paid), rates: poBox', 'requested: s.requested_shipment_service || "", shipping_paid: ' + n1 + ', rates: poBox', what="rates")
 s = rep(s, 'requested: s.requested_shipment_service || "", shipping_paid: money(s.shipping_paid), po_box: poBox', 'requested: s.requested_shipment_service || "", shipping_paid: ' + n1 + ', po_box: poBox', what="batchrate")

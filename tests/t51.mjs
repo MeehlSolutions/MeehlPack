@@ -48,6 +48,7 @@ ok(r.protect.signature==="signature" && r.protect.insured===1200 && insured()===
 ok(st===200 && !r.protect.insured && last().confirmation==="none","mark cleared, bad amount: uninsured, no signature");
 await W("/api/ship/insmark",{shipment_id:"se-2999",amount:300}); [st,r]=await RT({protect:{also:["se-2999"]}});
 ok(r.protect.insured===300,"a marked order sharing the box keeps its insurance"); await W("/api/ship/insmark",{shipment_id:"se-2999",amount:0});
+await Promise.all([["se-2901",50],["se-2902",60]].map(([id,a])=>W("/api/ship/insmark",{shipment_id:id,amount:a}))); ok(kv.has("ins:m:se-2901")&&kv.has("ins:m:se-2902"),"two marks saved at once are both kept");
 [st,r]=await W("/api/ship/insmark",{shipment_id:"x",amount:5}); ok(st===400,"bad id refused");
 kv.set("set:protect", JSON.stringify({insOver:300, sigOver:400, adultOver:0, provider:"carrier"})); [st,r]=await RT();
 ok(r.protect.signature==="signature" && r.protect.sig_mode==="rule" && !r.protect.insured,"signature rule still works by itself");
@@ -92,7 +93,7 @@ ok(await pg.locator("#shipView button:has-text('Split order')").count()===1,"Spl
 await pg.selectOption("#shipView .prot28 select >> nth=0","adult"); await pg.waitForTimeout(200);
 await pg.selectOption("#shipView .prot28 select >> nth=1","amount"); await pg.waitForTimeout(200);
 ok(await pg.evaluate(()=>{ const i=document.querySelector("#shipView .prot28 input"); return i && !i.hidden && +i.value===430; }),"Insure for… fills in the order value ($430)");
-ok(JSON.parse(kv.get("ins:marks")||"{}")["se-2001"].a===430,"picking Insure for… saves the mark");
+ok(JSON.parse(kv.get("ins:m:se-2001")||"{}").a===430,"picking Insure for… saves the mark");
 await pg.evaluate(()=>{ SH.oz=40; SH.box={name:"12x12x6",l:12,w:12,h:6}; renderShip(); }); await pg.evaluate(()=>shipRates()); await pg.waitForTimeout(1200);
 ok(last() && last().confirmation==="adult_signature" && last().packages[0].insured_value.amount===430,"rates sent with the order's choice");
 const hint=await pg.locator("#shipView .prot28").innerText();
@@ -111,5 +112,11 @@ ok(await pg.evaluate(()=>!!order && order.sid==="se-2001" && /Box 1 of 2/.test(o
 await pg.screenshot({path:D+"after.png", fullPage:true});
 await pg.reload(); await pg.waitForTimeout(2500); await pg.evaluate(()=>{ $("orderInput").value="4300"; loadOrder(); }); await pg.waitForTimeout(1500);
 ok(/Insure \$430\.00/.test(await pg.evaluate(()=>{ const x=Q.list.find(y=>y.shipment_id==="se-2001"); return x&&x.ins_mark?"Insure "+money2(x.ins_mark):""; })),"mark is on the orders list after a refresh");
+// another computer clears the mark: reopening here must not insure it again
+await pg.evaluate(()=>{ PROT28["se-2001"]={sig:"signature", ins:"amount", insAmt:430, t:Date.now()-300000}; }); await W("/api/ship/insmark",{shipment_id:"se-2001",amount:0});
+await pg.evaluate(()=>{ $("orderInput").value="4300"; loadOrder(); }); await pg.waitForTimeout(1500);
+ok(await pg.evaluate(()=>{ const x=Q.list.find(y=>y.shipment_id==="se-2001"); x.ins_mark=430; const p=prot28("se-2001"); return p.ins==="none" && p.sig==="signature"; }),"mark cleared elsewhere: this page shows No insurance, signature pick kept");
+await pg.evaluate(()=>{ SH.oz=40; SH.box={name:"12x12x6",l:12,w:12,h:6}; return shipRates(); }); await pg.waitForTimeout(600);
+ok(last().insurance_provider==="none" && last().confirmation==="signature","and rates go out uninsured with the signature");
 await pg.evaluate(()=>openProtect()); await pg.waitForTimeout(500); { const t=await pg.locator(".mc-modal-open").last().innerText(); ok(!/Insure orders worth/i.test(t) && /signature at or above/i.test(t),"rules window: signature only"); }
 await b.close(); ok(!errs.length,"no page errors"); console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

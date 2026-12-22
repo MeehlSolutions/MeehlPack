@@ -57,7 +57,7 @@ async function boxValue33(env, s, list) {
   const own = lines(s).reduce((a, i) => a + val(i), 0), zero = lines(s).filter(i => !amt0(i.unit_price) && i.bundle_sku);
   if (!zero.length) return r33(own);
   const o = money33(list), gap = o.prod - o.items; if (!(gap > 0)) return r33(own);
-  const C = ((await kvGet(env, "costs", null)) || {}).items || {}, cost = i => { const u = String(i.sku || "").toUpperCase(), c = C[c27(u)] != null ? C[c27(u)] : C[u]; return c > 0 ? c * (i.quantity || 1) : NaN; };
+  const C = ((await kvGet(env, "costs", null)) || {}).items || {}, cost = i => { const u = String(i.sku || "").toUpperCase(), c = C[c27(u)] != null ? C[c27(u)] : C[u]; return c == null ? NaN : (+c || 0) * (i.quantity || 1);   /* $0 is a set cost, missing is not */ };
   const all = list.flatMap(x => lines(x)).filter(i => !amt0(i.unit_price) && i.bundle_sku).reduce((a, i) => a + cost(i), 0), mine = zero.reduce((a, i) => a + cost(i), 0);
   return all > 0 ? r33(own + gap * mine / all) : null;
 }
@@ -76,7 +76,7 @@ async function queuePaid33(env, raw, rows) {
     }
     if (boxes > 1) for (const x of g) { x.r.shipping_paid = paid; x.r.paid_boxes = boxes; }
   }
-  const marks = await insMarks28(env); for (const x of rows) if (marks[x.shipment_id]) x.ins_mark = marks[x.shipment_id].a;
+  const marks = await insMarks28(env); for (const x of rows) if (marks[x.shipment_id]) x.ins_mark = marks[x.shipment_id];
   return rows;
 }
 // Shipping analytics: the paid shipping of an order can sit on a box with no label in the range. Money of those boxes, by shipment id.
