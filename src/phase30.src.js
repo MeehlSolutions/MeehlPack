@@ -98,3 +98,10 @@ stockBadge=function(skus){ const t=_stockBadge30.apply(this, arguments);
   return t; };
 (function(){ const st=document.createElement("style"); st.textContent=".i30-held{background:#fff3cd;color:#664d03}.i30-warn{color:#b42318}.i30-wrap{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}.i30-loc{font-weight:700}.i29-chk{display:block;margin:10px 0;font-size:13.5px}.i29-x{max-width:150px}.i29-soon{opacity:.95}"; document.head.append(st); })();
 /* ---------- Phase 30 end ---------- */
+
+/* Phase 32 (Patrick, Dec 21: adding a box zeroed every box count): the supply editors open on a fresh copy of the
+   saved list, never on what this page happened to have. The server also keeps saved counts unless one was edited. */
+(function(){ const fresh=f=>function(){ const a=arguments, go=()=>f.apply(this,a); try{ return loadSupplies().then(go,go); }catch(e){ return go(); } };
+  if(typeof editBoxes==="function") editBoxes=fresh(editBoxes);
+  if(typeof editSuppliesPkg==="function") editSuppliesPkg=fresh(editSuppliesPkg);
+  if(typeof editSupplies==="function") editSupplies=fresh(editSupplies); })();

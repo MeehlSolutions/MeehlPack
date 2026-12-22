@@ -14,3 +14,4 @@ python3 tools/splice28b.py dist/_worker.js; node --check dist/_worker.js; echo B
 python3 tools/splice29.py dist/_worker.js; node --check dist/_worker.js; echo BUILD29_OK
 python3 tools/splice30.py dist/_worker.js; node --check dist/_worker.js; echo BUILD30_OK
 python3 tools/splice31.py dist/_worker.js; node --check dist/_worker.js; echo BUILD31_OK
+python3 tools/splice32.py dist/_worker.js; node --check dist/_worker.js; echo BUILD32_OK
