@@ -231,6 +231,20 @@ const cm=await pg.evaluate(async()=>{ const r=ivRows().find(x=>x.kind==="store"&
   const save=I29.log; I29.log=[{t:Date.now()-100*864e5, kind:"store", vid:r.vid, op:"set", qty:5, key:"c1"}]; const d=ivRows().find(x=>x.key===r.key).due; I29.log=save; return {d, c:!!(res.counted[r.vid]&&res.counted[r.vid].c)}; });
 ok(cm.c && cm.d===false, "a matching count is remembered and clears Count due ("+JSON.stringify(cm)+")");
 const UV=Object.keys(lib.m.items).find(v=>/COVER/.test(lib.m.items[v].s)); lib.m.items[UV].t=false; lib.m.items[UV].q=0; // not counted before the Receive page loads
+// Phase 33: low supplies sit behind a warning badge (no pop-up per label); a click off the order panel closes it
+const w33=await pg.evaluate(async()=>{ const out={};
+  warn33Low([{name:"Small box",count:3},{name:"Packing tape",count:1}]); const b=document.getElementById("warnBadge");
+  out.badge=b&&b.textContent; out.left=!!b && b.parentNode.firstChild===b; b.click(); await new Promise(r=>setTimeout(r,100));
+  const mo=document.querySelector(".mc-modal-open"); out.list=!!mo && /Small box/.test(mo.textContent) && /3 left/.test(mo.textContent); if(mo) mo.remove();
+  warn33Low([]); out.gone=!document.getElementById("warnBadge");
+  setMode("batch"); BT.view="list"; renderBoard(); await new Promise(r=>setTimeout(r,300));
+  const x=Q.list[0]; if(!x){ out.noOrder=true; return out; }
+  openDrawer(x); await new Promise(r=>setTimeout(r,200)); out.open=!!G.open;
+  document.querySelector(".g-drawer").click(); await new Promise(r=>setTimeout(r,80)); out.stayIn=!!G.open;
+  const hdr=document.querySelector("header")||document.body; hdr.click(); await new Promise(r=>setTimeout(r,120)); out.closed=!G.open;
+  return out; });
+ok(w33.badge==="⚠ 2" && w33.left && w33.list && w33.gone, "low supplies show as a ⚠ badge at the left of the header with a list behind it ("+JSON.stringify(w33)+")");
+ok(w33.noOrder || (w33.open && w33.stayIn && w33.closed), "a click inside the order panel keeps it; a click off it closes it ("+JSON.stringify(w33)+")");
 await pg.goto("http://t.local/receive"); await pg.waitForTimeout(1500);
 ok(await pg.evaluate(()=>typeof onhand!=="undefined" && onhand===true), "Receive page knows counts are on hand");
 // Receive page: an item the station wasn't counting is counted with what was received (no box to tick)
