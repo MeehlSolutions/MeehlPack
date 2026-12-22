@@ -408,12 +408,19 @@ async function saveKits(kits, op, reason, note){
   if(!kits.length) return;
   await call("/api/x/inv/adjust", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({key:B.key+"-k", reason, note, lines:kits.map(k=>{ const it=itemFor(k.l.vid); return {kind:"pp", id:it.sku, sku:it.sku, name:it.n, op, qty:k.qty}; })})});
 }
+function logReceived(lines, status, ref){
+  const t=Date.now();
+  const entries=lines.map(l=>{ const it=itemFor(l.vid); return {t, sku:it.sku, vid:l.vid, n:it.n, o:it.o, q:l.qty, s:status[l.vid], set:status[l.vid]==="set"?l.total:undefined, ref, who:MC.cfg.who||""}; });
+  for(const x of entries) logAdd(x);
+  if(kvOn) MC.post("/api/log/receive",{entries}).then(()=>{ loadShared(); MC.renderStats("stats"); }).catch(()=>{});
+}
 async function receiveAll(withLabels){
   if(busy) return;
   const lines=B.lines.filter(l=>l.qty>0);
   if(!lines.length) return say("warn","Scan something first.");
   const ref=B.ref||"";
   const status={}; // vid -> store|set|unlimited|saved
+  let kitsIn=false;
   if(liveOn!==false){
     busy=true; say("busy","Checking store stock…");
     try{
@@ -433,21 +440,22 @@ async function receiveAll(withLabels){
       if(inc.length||set.length||kits.length){
         say("busy","Updating stock…");
         B.key = B.key || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+Math.random().toString(16).slice(2)); saveB();
-        await saveKits(kits, "inc", "received", ref);
+        if(kits.length){ await saveKits(kits, "inc", "received", ref); kitsIn=true; await loadKits().catch(()=>{}); }
         for(let i=0;i<Math.max(inc.length,set.length);i+=25){
           await call("/api/stock/adjust", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({key:B.key+"-"+i, src:"recv", inc:inc.slice(i,i+25), set:set.slice(i,i+25)})});
         }
         for(const o of inc){ const lv=live.get(o.variantId); lv.qty=(lv.unlimited?0:(lv.qty||0))+o.quantity; lv.unlimited=false; }
         for(const o of set){ live.set(o.variantId,{unlimited:false, qty:o.quantity}); }
-        for(const k of kits) live.get(k.l.vid).qty+=k.qty;
       }
-    }catch(e){ busy=false; renderBatch(); say("bad", (e.userMsg||String(e.message||e))+" Nothing was printed and the batch is still here."); beep(false); return; }
+    }catch(e){ busy=false; const why=e.userMsg||String(e.message||e);
+      if(kitsIn){ // the kits are in: finish them now so a changed batch can't add them again. B.key stays for the rest.
+        const done=lines.filter(l=>isKit(l.vid)); logReceived(done, status, ref); const n=withLabels ? printLabels(done.filter(l=>l.labels>0).map(l=>[itemFor(l.vid), l.labels])) : 0;
+        B.lines=B.lines.filter(l=>!done.includes(l)); if(!lineOf(B.sel)) B.sel=B.lines[0]?B.lines[0].vid:null; saveB(); renderBatch(); preview(); renderLow();
+        say("bad", why+" The kits were added"+(n?" and their labels are printing":"")+". Everything else is still here: press Receive again."); beep(false); return; }
+      renderBatch(); say("bad", why+" Nothing was printed and the batch is still here."); beep(false); return; }
     busy=false;
   } else lines.forEach(l=>status[l.vid]="saved");
-  const t=Date.now();
-  const entries=lines.map(l=>{ const it=itemFor(l.vid); return {t, sku:it.sku, vid:l.vid, n:it.n, o:it.o, q:l.qty, s:status[l.vid], set:status[l.vid]==="set"?l.total:undefined, ref, who:MC.cfg.who||""}; });
-  for(const x of entries) logAdd(x);
-  if(kvOn) MC.post("/api/log/receive",{entries}).then(()=>{ loadShared(); MC.renderStats("stats"); }).catch(()=>{});
+  logReceived(lines, status, ref);
   const nLab = withLabels ? printBatch() : 0;
   const cnt=s=>lines.filter(l=>status[l.vid]===s).length;
   const parts=[];
@@ -480,7 +488,7 @@ function modeText(){
 // units waiting to ship that hold this item: its own orders plus pick and pack listings made with it (a Trickler
 // listing holds the Trickler, FX-123 and cover; the Standard/Ultimate kit is pre-built)
 function pendFor(vid){ if(!PEND) return 0;
-  if(isKit(vid)){ const t=vid.slice(-3), rx=new RegExp("^MS-(TRK|KIT)-"+t+"(-|$)"); return /^pp:MS-PK-(STD|ULT)$/.test(vid) ? Object.entries(PEND).reduce((a,[s,q])=>a+(rx.test(norm(s))?q:0),0) : 0; }
+  if(isKit(vid)){ const t=vid.slice(-3), rx=new RegExp("^MS-(TRK|KIT)-"+t+"(-|$)|^"+(t==="ULT"?"SQ3967115":"SQ5678124")+"$"); return /^pp:MS-PK-(STD|ULT)$/.test(vid) ? Object.entries(PEND).reduce((a,[s,q])=>a+(rx.test(norm(s))?q:0),0) : 0; }
   const me=items.get(vid); const ms=me?norm(me.sku):""; let n=0;
   for(const [raw,q] of Object.entries(PEND)){ const it=resolve(raw); if(!it) continue; if(it.vid===vid){ n+=q; continue; }
     const k=norm(it.sku); const rec=ms && !/^MS-TRK-PRE/.test(k) && CAT.k && (CAT.k[it.sku]||CAT.k[k]); if(!rec) continue;

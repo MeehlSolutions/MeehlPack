@@ -10,8 +10,9 @@ const STOCKLIB={ idFromName(){ return "main"; }, get(){ return { fetch:(u,init)=
 const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",PACK_KV,STOCKLIB};
 let fails=0; const ok=(c,m)=>{ if(!c) fails++; console.log((c?"PASS ":"FAIL ")+m); };
 const TRK="fcf42a62-c896-4e03-a0d3-6cccc95c9756", CVR="71c40c99-6788-44b2-9fe0-86a0aaa456dc", ULT="555a7cf0-7b6a-422d-b85d-0cd8a90c65ff", FXC="a026e61e-08eb-412a-8a65-d239a5ffa5c8", B2="4ff2d6b9-ef00-41f9-aae1-6acc3f753d4a";
-const sqs={[TRK]:"MS-TRK",[CVR]:"MS-TRK-COVER-BLK",[ULT]:"MS-TRK-ULT",[FXC]:"MS-TRK-FX123-CVR",[B2]:"MS-BRIDGE-ACCE-BRASS-RAW-2PK"};
-const SHIPS=[["se-1","4300","MS-TRK-ULT",2],["se-2","4301","MS-TRK-STD",1]].map(([id,n,sku,q])=>({shipment_id:id,shipment_number:n,shipment_status:"pending",created_at:"2026-12-18T21:50:05Z",ship_to:{name:"A",country_code:"US"},packages:[],items:[{sku,name:sku,quantity:q,unit_price:20}]}));
+const NEWV="11111111-2222-4333-8444-555555555555"; // a listing the station catalog doesn't have
+const sqs={[TRK]:"MS-TRK",[CVR]:"MS-TRK-COVER-BLK",[ULT]:"MS-TRK-ULT",[FXC]:"MS-TRK-FX123-CVR",[B2]:"MS-BRIDGE-ACCE-BRASS-RAW-2PK",[NEWV]:"MS-TRK-STD-CVR"};
+const SHIPS=[["se-1","4300","MS-TRK-ULT",2],["se-2","4301","MS-TRK-STD",1],["se-3","4302","SQ5678124",1]].map(([id,n,sku,q])=>({shipment_id:id,shipment_number:n,shipment_status:"pending",created_at:"2026-12-18T21:50:05Z",ship_to:{name:"A",country_code:"US"},packages:[],items:[{sku,name:sku,quantity:q,unit_price:20}]}));
 globalThis.fetch=async(u,init={})=>{ u=String(u); const J=(o,st=200)=>new Response(JSON.stringify(o),{status:st}); const INV="https://api.squarespace.com/1.0/commerce/inventory";
   if(u.startsWith(INV)){ const p=u.slice(INV.length); if(p==="/adjustments") return new Response(null,{status:204});
     const rows=Object.entries(sqs).map(([variantId,sku])=>({variantId,sku,descriptor:sku,isUnlimited:false,quantity:5}));
@@ -53,18 +54,20 @@ await enter("MS-TRK-ULT-FX123-CVR"); ok((await lines()).length===0 && /Trickler,
 await enter("SQ7382314"); ok((await lines()).length===0, "old pre-order code adds nothing");
 await enter("MS-TRK-ULT"); ok((await lines()).join()==="MS-PK-ULTx1", "the kit shelf label adds the Ultimate Kit");
 await pg.evaluate(()=>{ setQty(B.lines[0],3); renderBatch(); }); await enter("MS-TRK"); await enter("MS-TRK"); await pg.screenshot({path:D+"batch.png"});
-const t0=q(TRK); failAdjust=true; await pg.evaluate(()=>receiveAll(false)); ok(/still here/.test(await msg()) && (await lines()).length===2, "an outage halfway keeps the batch");
+const t0=q(TRK); failAdjust=true; await pg.evaluate(()=>receiveAll(false)); ok(/kits were added/.test(await msg()) && (await lines()).join()==="MS-TRKx2" && kits()["MS-PK-ULT"]===11, "an outage halfway: kits are in and off the batch, the rest stays: "+await msg());
+ok(await pg.evaluate(()=>live.get("pp:MS-PK-ULT").qty)===11, "the page shows the real kit count"); await enter("MS-TRK-COVER-BLK"); // editing the batch makes a new key
 await pg.evaluate(()=>receiveAll(false)); await pg.waitForTimeout(300);
-ok(kits()["MS-PK-ULT"]===11 && kits()["MS-PK-STD"]===22, "retry adds 3 kits once (8 -> "+kits()["MS-PK-ULT"]+")"); ok(q(TRK)===t0+2 && q(CVR)===5, "Tricklers +2, nothing else moves"); console.log(await msg());
+ok(kits()["MS-PK-ULT"]===11 && kits()["MS-PK-STD"]===22, "retry adds 3 kits once (8 -> "+kits()["MS-PK-ULT"]+")"); ok(q(TRK)===t0+2 && q(CVR)===6, "Tricklers +2, cover +1, nothing else moves"); console.log(await msg());
 ok(store.get("doc:invlog").some(e=>e.kind==="pp"&&e.id==="MS-PK-ULT"&&e.reason==="received"&&e.qty===3), "kit receipt is in the inventory history");
 // count
 await pg.evaluate(()=>setMode("count")); await enter("MS-PK-STD"); await enter("MS-TRK-COVER-BLK"); await pg.evaluate(()=>{ B.lines.forEach(l=>setQty(l,7)); renderBatch(); });
 await pg.evaluate(()=>countCheck()); await pg.waitForTimeout(200); const cells=await pg.locator("tr.line").allInnerTexts(); console.log(cells); await pg.screenshot({path:D+"count.png"});
-ok(cells.some(c=>/MS-PK-STD/.test(c)&&/22 → 7/.test(c)&&/\t1\t/.test(c)), "count shows kits 22 -> 7 with 1 waiting");
+ok(cells.some(c=>/MS-PK-STD/.test(c)&&/22 → 7/.test(c)&&/\t2\t/.test(c)), "count shows kits 22 -> 7 with 2 waiting (one under an old code)");
 await pg.evaluate(()=>countPush()); await pg.evaluate(()=>countPush()); await pg.waitForTimeout(300); ok(kits()["MS-PK-STD"]===7 && q(CVR)===7, "count sets the kit and the cover");
 // server rule
 const adj=o=>worker.fetch(new Request("http://t.local/api/stock/adjust",{method:"POST",headers:{cookie:ck,"x-pack-pin":"1234","content-type":"application/json"},body:JSON.stringify(o)}),env,{waitUntil(){}});
 const k0=q(TRK); const r=await adj({src:"recv",inc:[{variantId:ULT,quantity:4}],key:"oldpage-0001"}); ok(r.status===400 && q(TRK)===k0, "server refuses a listing from an old open page: "+(await r.json()).message);
+ok((await adj({src:"count",set:[{variantId:NEWV,quantity:4}],key:"oldpage-0002"})).status===400, "also one the catalog doesn't have");
 ok((await adj({src:"return",inc:[{variantId:ULT,quantity:1}],key:"rma-000001"})).status===200 && q(TRK)===k0+1, "a customer return of a listing still works");
 const ph=await open({width:390,height:844}); await ph.fill("#find","trickler"); await ph.screenshot({path:D+"phone.png"}); ok(await ph.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), "phone: nothing wider than the screen");
 await b.close(); console.log(fails?fails+" FAILED":"ALL PASS"); process.exit(fails?1:0);

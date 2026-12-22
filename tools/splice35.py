@@ -5,7 +5,10 @@ import sys
 p = sys.argv[1]; s = open(p).read()
 old = '  if (inc.length + set.length + dec.length > 50) return json({ error: "too_many", message: "50 lines max per push" }, 400);\n'
 new = old + '''  if (b.src === "recv" || b.src === "count") { // phase 35
-    const bad = [...inc, ...set].map(o => VSKU[o.variantId] || "").filter(u => /^MS-TRK-(STD|ULT|FX123|CVR|PRE)(-|$)/.test(u));
+    // SKU from the station catalog, else from the stock library (variants the catalog doesn't have)
+    const ids = [...inc, ...set].map(o => o.variantId), names = {};
+    if (await libOn(env)) for (const x of (await libCall(env, "get", { ids })).body.inventory || []) names[x.variantId] = x.sku;
+    const bad = ids.map(v => String(VSKU[v] || names[v] || "").toUpperCase()).filter(u => /^MS-TRK-(STD|ULT|FX123|CVR|PRE)(-|$)|^MS-KIT-(STD|ULT)$|^SQ3354348$/.test(u)); // same rule as isListing on the page
     if (bad.length) return json({ error: "listing", message: bad.join(", ") + (bad.length === 1 ? " is a store listing, not a part." : " are store listings, not parts.") + " Reload this page, then add the Trickler, the cover, the scale or the kit instead." }, 400);
   }
 '''
