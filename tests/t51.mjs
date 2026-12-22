@@ -114,7 +114,7 @@ await pg.reload(); await pg.waitForTimeout(2500); await pg.evaluate(()=>{ $("ord
 ok(/Insure \$430\.00/.test(await pg.evaluate(()=>{ const x=Q.list.find(y=>y.shipment_id==="se-2001"); return x&&x.ins_mark?"Insure "+money2(x.ins_mark):""; })),"mark is on the orders list after a refresh");
 // another computer clears the mark: reopening here must not insure it again
 await pg.evaluate(()=>{ PROT28["se-2001"]={sig:"signature", ins:"amount", insAmt:430, t:Date.now()-300000}; }); await W("/api/ship/insmark",{shipment_id:"se-2001",amount:0});
-await pg.evaluate(()=>{ $("orderInput").value="4300"; loadOrder(); }); await pg.waitForTimeout(1500);
+await pg.evaluate(()=>{ pendingSid="se-2001"; $("orderInput").value="4300"; loadOrder(); }); await pg.waitForTimeout(1500);
 ok(await pg.evaluate(()=>{ const x=Q.list.find(y=>y.shipment_id==="se-2001"); x.ins_mark=430; const p=prot28("se-2001"); return p.ins==="none" && p.sig==="signature"; }),"mark cleared elsewhere: this page shows No insurance, signature pick kept");
 await pg.evaluate(()=>{ SH.oz=40; SH.box={name:"12x12x6",l:12,w:12,h:6}; return shipRates(); }); await pg.waitForTimeout(600);
 ok(last().insurance_provider==="none" && last().confirmation==="signature","and rates go out uninsured with the signature");
