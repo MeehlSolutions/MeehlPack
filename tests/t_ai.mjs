@@ -1,4 +1,4 @@
-// Claude access: AI keys can look but not change anything; PIN guesses are limited. node tests/t_ai.mjs
+// Claude access: keys read only what's listed and change nothing directly; PIN guesses are limited. node tests/t_ai.mjs
 import { createRequire } from "module"; const require=createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const mod=await import(process.cwd()+"/dist/_worker.js?"+Date.now()); const worker=mod.default;
@@ -18,11 +18,11 @@ for(const [name,role,pin] of [["Tia","packer","1111"],["Mary","lead","2222"],["P
 let [st,r]=await R("/api/x/aikeys",{pin:"1111"}); ok(st===403,"packer can't open Claude access");
 [st]=await R("/api/x/aikeys",{pin:"2222",body:{action:"add",name:"X"}}); ok(st===403,"lead can't make a key");
 [st,r]=await R("/api/x/aikeys",{pin:"3333",body:{action:"add",name:"Claude"}}); const key=r.key, kid=r.keys&&r.keys[0].id; ok(st===200&&/^mk_[\w-]{43}$/.test(key||""),"admin makes a key");
-ok(!kv.get("aikeys").includes(key)&&!JSON.stringify(r.keys).includes('"h"'),"only a hash is stored, and it isn't sent to the page");
+const dump=()=>JSON.stringify([...insts.claude.st.m]); ok(!dump().includes(key)&&!JSON.stringify(r.keys).includes('"h')&&![...kv.values()].some(v=>v.includes(key)),"only a hash is stored, and it isn't sent to the page");
 [st,r]=await R("/api/x/aikeys",O); ok(!r.key&&r.keys.length===1&&!r.keys[0].last,"the key isn't shown again");
 ok((await R("/api/x/audit",O))[1].entries.some(e=>e.what==="Changed Claude access"&&e.who==="Pat"),"making a key is in the activity log");
 // ----- looking -----
-[st,r]=await R("/api/x/ai",{key}); ok(st===200&&r.name==="Claude"&&r.can==="look","key works and lists its lookups"); const paths=Object.keys(r.lookups);
+[st,r]=await R("/api/x/ai",{key}); ok(st===200&&r.name==="Claude"&&r.can==="look and change","key works and lists its lookups"); const paths=Object.keys(r.lookups);
 kv.set("supplies",JSON.stringify({items:[{id:"b1",name:"Box 1",count:42}],log:[]}));
 [st,r]=await R("/api/supplies",{key}); ok(st===200&&r.items[0].count===42,"reads box counts");
 const Q={"/api/x/inv/log":"?n=5","/api/ship/get":"?id=se-1","/api/ship/split":"?id=se-1","/api/ship/label":"?id=se-1","/api/ship/labels/for":"?id=se-1","/api/ship/track":"?id=se-1","/api/ship/customs":"?id=se-1","/api/ship/manifest/pdf":"?id=se-1","/api/ship/analytics":"?from=2026-12-01&to=2026-12-02","/api/ship/customer":"?q=smith","/api/history":"?order=1","/api/photo":"?order=1","/api/photo/img":"?key=photo:1:1","/api/setting":"?k=rules","/api/lookup":"?code=1234","/api/stock":"?ids=fcf42a62-c896-4e03-a0d3-6cccc95c9756","/api/x/po/preview":"?n=1","/api/x/pay":"?n=1"};
@@ -32,15 +32,15 @@ ok(!OUT.some(x=>!x.startsWith("GET")),"lookups never write to ShipStation or Squ
 ok(!(await R("/api/x/ai",{key}))[1].lookups["/api/x/staff"],"staff isn't on the list");
 // ----- not changing -----
 const no=[]; const src=(await import("fs")).readFileSync("dist/_worker.js","utf8").split("\n").filter(l=>!/^const (PAGE|RECV_PAGE|COMMON_JS) /.test(l)).join("\n");
-const all=[...new Set([...src.matchAll(/"(\/api\/[a-z0-9/-]+)"/g)].map(m=>m[1]))].filter(p=>!p.startsWith("/api/pub/")&&!p.endsWith("/")); OUT=[]; PUTS=[];
+const all=[...new Set([...src.matchAll(/"(\/api\/[a-z0-9/-]+)"/g)].map(m=>m[1]))].filter(p=>!p.startsWith("/api/pub/")&&!p.endsWith("/")&&!["/api/x/ai/do","/api/x/ai/req","/api/x/ai/undo"].includes(p)); OUT=[]; PUTS=[];
 for(const p of all) for(const method of ["POST","PUT","DELETE"]){ const [s]=await R(p,{key,method,body:{action:"add"}}); if(s!==403) no.push(method+" "+p+" "+s); }
-ok(all.length>80&&!no.length,"every change is refused ("+all.length+" routes)"+(no.length?": "+no.join(", "):"")); ok(!OUT.length&&!PUTS.length,"refused calls touch nothing");
+ok(all.length>80&&!no.length,"nothing can be changed directly, only through actions ("+all.length+" routes)"+(no.length?": "+no.join(", "):"")); ok(!OUT.length&&!PUTS.length,"refused calls touch nothing");
 const g=[]; for(const p of all) if(!paths.includes(p)){ const [s]=await R(p+(p==="/api/backorder"?"?dry=0":""),{key}); if(s!==403) g.push(p+" "+s); } ok(!g.length,"anything not listed is refused: "+(g.join(", ")||"staff, keys, backorder sweep, print jobs"));
 ok((await R("/",{key}))[0]===401,"a key can't open the pages");
 ok((await R("/api/supplies",{pin:key}))[0]===401,"a key doesn't work as a PIN"); ok((await R("/login",{body:{pin:key}}))[0]===401,"a key can't sign in");
 ok((await R("/api/supplies",{key:"mk_"+"A".repeat(43)}))[0]===401,"wrong key refused");
 [st,r]=await R("/api/x/aikeys",O); ok(r.keys[0].last===now,"last used shows");
-await R("/api/x/aikeys",{...O,body:{action:"off",id:kid}}); ok((await R("/api/supplies",{key}))[0]===401,"turned off: refused");
+await R("/api/x/aikeys",{...O,body:{action:"off",id:kid}}); ok((await R("/api/supplies",{key}))[0]===403,"turned off: refused");
 await R("/api/x/aikeys",{...O,body:{action:"on",id:kid}}); ok((await R("/api/supplies",{key}))[0]===200,"turned back on: works");
 await R("/api/x/aikeys",{...O,body:{action:"remove",id:kid}}); ok((await R("/api/supplies",{key}))[0]===401,"removed: refused");
 // ----- PIN guesses -----
@@ -60,7 +60,7 @@ now+=3*86400000; await insts.pinguard.alarm(); ok(!insts.pinguard.st.m.size,"old
 Date.now=realNow;
 // ----- page -----
 const b=await chromium.launch(); const errs=[]; const ck=(await login("123456",S))[1];
-for(const [w,h,shot] of [[1400,950,"/tmp/ai-d.png"],[390,844,"/tmp/ai-m.png"]]){ kv.delete("aikeys");
+for(const [w,h,shot] of [[1400,950,"/tmp/ai-d.png"],[390,844,"/tmp/ai-m.png"]]){ insts.claude.st.m.clear();
   const pg=await b.newPage({viewport:{width:w,height:h},deviceScaleFactor:1}); pg.on("pageerror",e=>errs.push(e.message));
   await pg.route("**/*", async rt=>{ const q=rt.request(), u=q.url(); if(!u.startsWith("http://t.local")) return rt.fulfill({contentType:"application/javascript",body:""});
     const x=await worker.fetch(new Request(u,{method:q.method(),headers:Object.assign({},q.headers(),{cookie:ck}),body:q.postData()||undefined}),env,{waitUntil(){}}); rt.fulfill({status:x.status,headers:Object.fromEntries(x.headers),body:Buffer.from(await x.arrayBuffer())}); });
