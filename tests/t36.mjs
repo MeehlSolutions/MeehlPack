@@ -1,8 +1,10 @@
 import { createRequire } from "module"; const require=createRequire("/node-tools/node_modules/");
 const { chromium } = require("playwright"); const fs=require("fs");
-const worker=(await import("/mnt/project-files/pack-station/_worker.js?"+Date.now())).default;
+const mod=await import("/mnt/project-files/pack-station/_worker.js?"+Date.now()); const worker=mod.default;
 const kv=new Map(); const PACK_KV={ async get(k,t){ const v=kv.get(k); return v==null?null:(t==="json"?JSON.parse(v):v); }, async put(k,v){ kv.set(k,v); }, async delete(k){kv.delete(k);}, async list(o){ return {keys:[...kv.keys()].filter(k=>k.startsWith(o.prefix||"")).map(name=>({name}))}; } };
-const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",RESEND_API_KEY:"re_test",PACK_KV};
+const pqm=new Map(), pq=new mod.PrintQueue({storage:{ async get(k){ return pqm.get(k); }, async put(k,v){ pqm.set(k,structuredClone(v)); }, async getAlarm(){ return 1; }, async setAlarm(){} }}); // counts wrong PINs
+const PRINTQ={ idFromName:n=>n, get:()=>({ fetch:(u,i)=>pq.fetch(new Request(u,i)) }) };
+const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",RESEND_API_KEY:"re_test",PACK_KV,PRINTQ};
 globalThis.fetch=async(u,init={})=>{ u=String(u); const J=(o,st=200)=>new Response(JSON.stringify(o),{status:st});
   if(u.includes("squarespace.com")) return J({result:[],inventory:[],products:[],pagination:{hasNextPage:false}});
   if(u.includes("shipstation")) return J({shipments:[],orders:[],labels:[],total:0,pages:0});
@@ -89,7 +91,7 @@ const cv=ck.split(";")[0];
 x=await R("/",{headers:{cookie:cv}}); ok(x.status===200&&/Meehl Pack Station/.test(await x.text()),"cookie opens the station");
 x=await R("/",{headers:{cookie:cv.slice(0,-3)+"abc"}}); ok(x.status===401,"tampered cookie refused");
 await W("/api/x/staff",{action:"update",id:ids.Mary,off:true}); x=await R("/",{headers:{cookie:cv}}); ok(x.status===401,"turned-off person's device is signed out");
-for(let i=0;i<8;i++) await R("/login",{method:"POST",headers:{"cf-connecting-ip":"9.9.9.9"},body:JSON.stringify({pin:"1111"})});
+for(let i=0;i<8;i++) await R("/login",{method:"POST",headers:{"cf-connecting-ip":"9.9.9.9"},body:JSON.stringify({pin:String(9000+i)})});
 x=await R("/login",{method:"POST",headers:{"cf-connecting-ip":"9.9.9.9"},body:JSON.stringify({pin:"1234"})}); ok(x.status===429,"locked after 8 wrong PINs");
 [st,r]=await W("/api/x/team/mypin",{old:"0000",pin:"5656"},"5555"); ok(st===400,"wrong current PIN refused");
 [st,r]=await W("/api/x/team/mypin",{old:"5555",pin:"6666"},"5555"); ok(st===400,"can't take another person's PIN");
