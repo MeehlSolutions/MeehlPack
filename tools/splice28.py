@@ -22,10 +22,16 @@ if old in s:
     s = s.replace(old, new)
 assert s.count(new) == 2, "applyProtect28 calls"
 # audit log names the split
-s = rep(s, '"/api/ship/buy": "Bought label", ', '"/api/ship/buy": "Bought label", "/api/ship/split": "Split order", ', what="audit paths")
+if '"/api/ship/split": "Split order"' not in s:   # splice34 may have put its own line in between
+    s = rep(s, '"/api/ship/buy": "Bought label", ', '"/api/ship/buy": "Bought label", "/api/ship/split": "Split order", ', what="audit paths")
 # split endpoint
 s = rep(s, '    if (p === "/api/ship/rates" && req.method === "POST") {',
         '    if (p === "/api/ship/split") return await split28(env, req, url);\n    if (p === "/api/ship/rates" && req.method === "POST") {', what="split route")
+
+# mark a package for insurance
+if '/api/ship/insmark") return' not in s:
+    s = rep(s, '    if (p === "/api/ship/split") return', '    if (p === "/api/ship/insmark") return await insMark28(env, req);\n    if (p === "/api/ship/split") return', what="insmark route")
+s = rep(s, '"/api/ship/split": "Split order", ', '"/api/ship/split": "Split order", "/api/ship/insmark": "Marked for insurance", ', what="insmark audit")
 
 # station page
 i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)

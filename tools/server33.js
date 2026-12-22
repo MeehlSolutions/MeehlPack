@@ -48,7 +48,18 @@ async function guardNote33(env, s, amt, g) {
 // Shipping paid to show on one box's screen. Only a box that carries $0 or holds a bundle part needs the lookup.
 async function paid33(env, s) {
   if (money(s.shipping_paid) > 0 && !(s.items || []).some(i => i.bundle_sku)) return { shipping_paid: money(s.shipping_paid) };
-  const list = await boxes33(env, s); return { shipping_paid: money33(list).paid, paid_boxes: list.length > 1 ? list.length : undefined };
+  const list = await boxes33(env, s); return { shipping_paid: money33(list).paid, paid_boxes: list.length > 1 ? list.length : undefined, box_value: await boxValue33(env, s, list) };
+}
+// What the products in this box are worth, for the insurance amount. Bundle parts are priced $0, so what the customer paid
+// for the bundle is shared over its parts by product cost. null when a part has no cost set: the packer types the amount.
+async function boxValue33(env, s, list) {
+  const lines = x => (x.items || []).filter(i => (i.sku || i.name) && !(i.unit_price < 0)); const val = i => amt0(i.unit_price) * (i.quantity || 1);
+  const own = lines(s).reduce((a, i) => a + val(i), 0), zero = lines(s).filter(i => !amt0(i.unit_price) && i.bundle_sku);
+  if (!zero.length) return r33(own);
+  const o = money33(list), gap = o.prod - o.items; if (!(gap > 0)) return r33(own);
+  const C = ((await kvGet(env, "costs", null)) || {}).items || {}, cost = i => { const u = String(i.sku || "").toUpperCase(), c = C[c27(u)] != null ? C[c27(u)] : C[u]; return c == null ? NaN : (+c || 0) * (i.quantity || 1);   /* $0 is a set cost, missing is not */ };
+  const all = list.flatMap(x => lines(x)).filter(i => !amt0(i.unit_price) && i.bundle_sku).reduce((a, i) => a + cost(i), 0), mine = zero.reduce((a, i) => a + cost(i), 0);
+  return all > 0 ? r33(own + gap * mine / all) : null;
 }
 // Orders list: raw = the pending shipments, rows = their summaries (same order). A box whose paid sibling already
 // shipped isn't in the pending list, so that amount comes from the shipping history the cron keeps (ana:ship).
@@ -65,6 +76,7 @@ async function queuePaid33(env, raw, rows) {
     }
     if (boxes > 1) for (const x of g) { x.r.shipping_paid = paid; x.r.paid_boxes = boxes; }
   }
+  const marks = await insMarks28(env); for (const x of rows) if (marks[x.shipment_id]) x.ins_mark = marks[x.shipment_id];
   return rows;
 }
 // Shipping analytics: the paid shipping of an order can sit on a box with no label in the range. Money of those boxes, by shipment id.

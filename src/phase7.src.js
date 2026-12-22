@@ -48,7 +48,7 @@ function gCell(k, x){
   else if(k==="total"){ td.textContent=x.total?money2(x.total):""; td.style.textAlign="right"; }
   else if(k==="stock"){ const os=orderStock(x); td.append(os==="ready"?el("span","tag ok","In stock"):os==="back"?el("span","tag warn","Backorder"):os==="untracked"?el("span","tag","Not tracked"):el("span","bt-sub","…")); }
   else if(k==="tags"){ const t=el("div","qtags"); if(x.hold) t.append(el("span","tag","On hold")); if(x.international) t.append(typeof invTag==="function"?invTag(x):el("span","tag warn","International"));
-    if(x.notes) t.append(el("span","tag warn","📝 Note")); if(x.gift) t.append(el("span","tag warn","🎁 Gift"));
+    if(x.notes) t.append(el("span","tag warn","📝 Note")); if(x.gift) t.append(el("span","tag warn","🎁 Gift")); if(x.ins_mark) t.append(el("span","tag ok","🛡 Insure "+money2(x.ins_mark)));
     if(typeof mates==="function"){ const m=mates(x); if(m.length) t.append(el("span","tag","Same address as "+m.map(y=>"#"+y.number).join(", "))); }
     if(typeof addrIssues==="function"){ const ai=addrIssues(x.ship_to, x.international); if(ai.length) t.append(el("span","tag "+(ai.some(a=>a.bad)?"bad":"warn"),"⚠ "+ai.map(a=>a.t).join("; "))); }
     if(typeof isLate==="function" && isLate(x)) t.append(el("span","tag bad","Late"));
