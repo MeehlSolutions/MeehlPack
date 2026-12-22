@@ -31,19 +31,29 @@ globalThis.fetch=async(u,init={})=>{ u=String(u); const J=(o,st=200)=>new Respon
 let fails=0; const ok=(c,m)=>{ if(!c) fails++; console.log((c?"PASS ":"FAIL ")+m); };
 const W=async(path,body)=>{ const r=await worker.fetch(new Request("http://t.local"+path,body?{method:"POST",headers:{"x-pack-pin":"1234"},body:JSON.stringify(body)}:{headers:{"x-pack-pin":"1234"}}),env,{waitUntil(){}}); return [r.status, await r.json()]; };
 const last=()=>PUTS[PUTS.length-1];
-// ----- server: rules (order value 250 + 180 = 430: insured by the $300 rule, no signature under $1000) -----
-let [st,r]=await W("/api/ship/rates",{shipment_id:"se-2001",weight_oz:40,dims:{l:12,w:12,h:6}});
-ok(st===200 && r.protect && r.protect.insured===430 && r.protect.ins_mode==="rule" && !r.protect.signature,"auto: insured for $430 by the rule, no signature ("+JSON.stringify(r.protect)+")");
-ok(last().insurance_provider==="carrier" && last().packages[0].insured_value.amount===430 && last().confirmation==="none","shipment sent with insurance, no confirmation");
-[st,r]=await W("/api/ship/rates",{shipment_id:"se-2001",weight_oz:40,dims:{l:12,w:12,h:6},protect:{sig:"adult",ins:"none"}});
-ok(st===200 && r.protect.signature==="adult" && !r.protect.insured && last().confirmation==="adult_signature" && last().insurance_provider==="none" && last().packages[0].insured_value.amount===0,"override: adult signature, insurance off");
+// ----- server: insurance only when marked; an old insOver rule and insurance left on the order are ignored -----
+const RT=x=>W("/api/ship/rates",Object.assign({shipment_id:"se-2001",weight_oz:40,dims:{l:12,w:12,h:6}},x||{}));
+const insured=()=>last().packages.reduce((a,p)=>a+p.insured_value.amount,0);
+SHIPS[0].insurance_provider="carrier"; SHIPS[0].packages[0].insured_value.amount=430;
+let [st,r]=await RT();
+ok(st===200 && r.protect && !r.protect.insured && last().insurance_provider==="none" && insured()===0,"$430 order, not marked: no insurance, and what the old rule left on it is taken off ("+JSON.stringify(r.protect)+")");
+[st,r]=await W("/api/ship/insmark",{shipment_id:"se-2001",amount:430}); ok(st===200 && r.amount===430,"mark saved");
+[st,r]=await RT(); ok(r.protect.insured===430 && last().insurance_provider==="carrier" && insured()===430,"marked: insured for $430 even when the page sends nothing (batch, other computer)");
+[st,r]=await RT({protect:{sig:"adult",ins:"none"}});
+ok(st===200 && r.protect.signature==="adult" && !r.protect.insured && last().confirmation==="adult_signature" && last().insurance_provider==="none" && insured()===0,"No insurance on the page wins over the mark; adult signature");
 ok(r.rates[0].amount===9.1+3.5,"price includes the signature fee ("+r.rates[0].amount+")");
-[st,r]=await W("/api/ship/rates",{shipment_id:"se-2001",weight_oz:40,dims:{l:12,w:12,h:6},protect:{sig:"signature",ins:"amount",insAmt:1200}});
-ok(r.protect.signature==="signature" && r.protect.insured===1200 && r.protect.ins_mode==="manual" && last().packages[0].insured_value.amount===1200,"override: signature + insure for $1200");
-[st,r]=await W("/api/ship/rates",{shipment_id:"se-2001",weight_oz:40,dims:{l:12,w:12,h:6},protect:{sig:"none",ins:"auto"}});
-ok(last().confirmation==="none" && r.protect.insured===430 && !r.protect.signature,"No signature clears the one left from before; insurance back on the rule");
-[st,r]=await W("/api/ship/rates",{shipment_id:"se-2001",weight_oz:40,dims:{l:12,w:12,h:6},protect:{sig:"bogus",ins:"amount",insAmt:-5}});
-ok(st===200 && r.protect.ins_mode==="rule" && !r.protect.sig_mode,"bad override values fall back to the rules");
+[st,r]=await RT({protect:{sig:"signature",ins:"amount",insAmt:1200}});
+ok(r.protect.signature==="signature" && r.protect.insured===1200 && insured()===1200,"signature + insure for $1200");
+[st,r]=await W("/api/ship/insmark",{shipment_id:"se-2001",amount:0}); [st,r]=await RT({protect:{sig:"none",ins:"amount",insAmt:-5}});
+ok(st===200 && !r.protect.insured && last().confirmation==="none","mark cleared, bad amount: uninsured, no signature");
+await W("/api/ship/insmark",{shipment_id:"se-2999",amount:300}); [st,r]=await RT({protect:{also:["se-2999"]}});
+ok(r.protect.insured===300,"a marked order sharing the box keeps its insurance"); await W("/api/ship/insmark",{shipment_id:"se-2999",amount:0});
+await Promise.all([["se-2901",50],["se-2902",60]].map(([id,a])=>W("/api/ship/insmark",{shipment_id:id,amount:a}))); ok(kv.has("ins:m:se-2901")&&kv.has("ins:m:se-2902"),"two marks saved at once are both kept");
+[st,r]=await W("/api/ship/insmark",{shipment_id:"x",amount:5}); ok(st===400,"bad id refused");
+kv.set("set:protect", JSON.stringify({insOver:300, sigOver:400, adultOver:0, provider:"carrier"})); [st,r]=await RT();
+ok(r.protect.signature==="signature" && r.protect.sig_mode==="rule" && !r.protect.insured,"signature rule still works by itself");
+kv.set("set:protect", JSON.stringify({sigOver:1000, adultOver:0, provider:"carrier"}));
+[st,r]=await RT({protect:{sig:"none"}}); ok(last().confirmation==="none","signature cleared again");
 // batch rate with two boxes splits the manual amount
 [st,r]=await W("/api/ship/batchrate",{shipment_id:"se-2001",packages:[{oz:20,l:8,w:8,h:6},{oz:20,l:8,w:8,h:6}],protect:{sig:"auto",ins:"amount",insAmt:500}});
 ok(st===200 && last().packages.length===2 && last().packages.every(p=>p.insured_value.amount===250) && r.protect.insured===500,"batch: $500 insurance split over 2 boxes");
@@ -78,10 +88,12 @@ const D="/tmp/t51/"; fs.mkdirSync(D,{recursive:true});
 await pg.evaluate(()=>{ $("orderInput").value="4300"; loadOrder(); }); await pg.waitForTimeout(2000);
 ok(await pg.evaluate(()=>!!SH && SH.sid==="se-2001"),"order 4300 open");
 ok(await pg.locator("#shipView .prot28 select").count()===2,"signature + insurance pickers shown");
+ok(await pg.evaluate(()=>document.querySelectorAll("#shipView .prot28 select")[1].value==="none"),"insurance starts at No insurance");
 ok(await pg.locator("#shipView button:has-text('Split order')").count()===1,"Split order button shown");
 await pg.selectOption("#shipView .prot28 select >> nth=0","adult"); await pg.waitForTimeout(200);
 await pg.selectOption("#shipView .prot28 select >> nth=1","amount"); await pg.waitForTimeout(200);
 ok(await pg.evaluate(()=>{ const i=document.querySelector("#shipView .prot28 input"); return i && !i.hidden && +i.value===430; }),"Insure for… fills in the order value ($430)");
+ok(JSON.parse(kv.get("ins:m:se-2001")||"{}").a===430,"picking Insure for… saves the mark");
 await pg.evaluate(()=>{ SH.oz=40; SH.box={name:"12x12x6",l:12,w:12,h:6}; renderShip(); }); await pg.evaluate(()=>shipRates()); await pg.waitForTimeout(1200);
 ok(last() && last().confirmation==="adult_signature" && last().packages[0].insured_value.amount===430,"rates sent with the order's choice");
 const hint=await pg.locator("#shipView .prot28").innerText();
@@ -98,4 +110,13 @@ await pg.click(".mc-modal-open button:text-is('Split order')"); await pg.waitFor
 ok(SPLITS.length===1 && SPLITS[0].body.shipments[0].items[0].item_id==="12" && SPLITS[0].body.shipments[0].items[0].quantity===2,"page split moved 2 Bergers");
 ok(await pg.evaluate(()=>!!order && order.sid==="se-2001" && /Box 1 of 2/.test(order.who)),"order reopens as box 1 of 2: "+await pg.evaluate(()=>order&&order.who));
 await pg.screenshot({path:D+"after.png", fullPage:true});
+await pg.reload(); await pg.waitForTimeout(2500); await pg.evaluate(()=>{ $("orderInput").value="4300"; loadOrder(); }); await pg.waitForTimeout(1500);
+ok(/Insure \$430\.00/.test(await pg.evaluate(()=>{ const x=Q.list.find(y=>y.shipment_id==="se-2001"); return x&&x.ins_mark?"Insure "+money2(x.ins_mark):""; })),"mark is on the orders list after a refresh");
+// another computer clears the mark: reopening here must not insure it again
+await pg.evaluate(()=>{ PROT28["se-2001"]={sig:"signature", ins:"amount", insAmt:430, t:Date.now()-300000}; }); await W("/api/ship/insmark",{shipment_id:"se-2001",amount:0});
+await pg.evaluate(()=>{ pendingSid="se-2001"; $("orderInput").value="4300"; loadOrder(); }); await pg.waitForTimeout(1500);
+ok(await pg.evaluate(()=>{ const x=Q.list.find(y=>y.shipment_id==="se-2001"); x.ins_mark=430; const p=prot28("se-2001"); return p.ins==="none" && p.sig==="signature"; }),"mark cleared elsewhere: this page shows No insurance, signature pick kept");
+await pg.evaluate(()=>{ SH.oz=40; SH.box={name:"12x12x6",l:12,w:12,h:6}; return shipRates(); }); await pg.waitForTimeout(600);
+ok(last().insurance_provider==="none" && last().confirmation==="signature","and rates go out uninsured with the signature");
+await pg.evaluate(()=>openProtect()); await pg.waitForTimeout(500); { const t=await pg.locator(".mc-modal-open").last().innerText(); ok(!/Insure orders worth/i.test(t) && /signature at or above/i.test(t),"rules window: signature only"); }
 await b.close(); ok(!errs.length,"no page errors"); console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

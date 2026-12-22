@@ -150,7 +150,7 @@ function renderBoard(){
       const who=el("div"); who.append(el("div",null,(x.ship_to&&x.ship_to.name)||""), el("div","bt-sub",[x.ship_to&&x.ship_to.city, x.ship_to&&x.ship_to.state, x.international&&x.ship_to?x.ship_to.country:""].filter(Boolean).join(", ")));
       const items=el("div"); x.items.forEach(i=>items.append(el("div",null,i.qty+" × "+(CAT.i[itemSku(i)]?itemName(itemSku(i))+(itemOpt(itemSku(i))?" · "+itemOpt(itemSku(i)):""):i.name))));
       const tags=el("div","qtags"); const os=orderStock(x); if(os==="ready") tags.append(el("span","tag ok","In stock")); else if(os==="back") tags.append(el("span","tag warn","Backorder")); if(x.hold) tags.append(el("span","tag","On hold")); if(x.international) tags.append(typeof invTag==="function"?invTag(x):el("span","tag warn","International"));
-      if(x.notes) tags.append(el("span","tag warn","📝 Note")); if(x.gift) tags.append(el("span","tag warn","🎁 Gift"));
+      if(x.notes) tags.append(el("span","tag warn","📝 Note")); if(x.gift) tags.append(el("span","tag warn","🎁 Gift")); if(x.ins_mark) tags.append(el("span","tag ok","🛡 Insure "+money2(x.ins_mark)));
       if(typeof mates==="function"){ const m=mates(x); if(m.length) tags.append(el("span","tag","Same address as "+m.map(y=>"#"+y.number).join(", "))); }
       if(typeof addrIssues==="function"){ const ai=addrIssues(x.ship_to, x.international); if(ai.length) tags.append(el("span","tag "+(ai.some(a=>a.bad)?"bad":"warn"),"⚠ "+ai.map(a=>a.t).join("; "))); }
       items.append(tags);

@@ -4,24 +4,39 @@
 // - Split: move some items of an order into a new ShipStation shipment (POST /v2/shipments/{id}/split). Each shipment then
 //   gets its own label; ShipStation keeps both linked to the store order, so Squarespace still gets each tracking number.
 const SIG28 = { none: "none", delivery: "delivery", signature: "signature", adult: "adult_signature" };
-// ov: { sig: "auto"|"none"|"delivery"|"signature"|"adult", ins: "auto"|"none"|"amount", insAmt: number }
+// ov: { sig: "auto"|"none"|"delivery"|"signature"|"adult", ins: "none"|"amount", insAmt: number, also: [shipment ids sharing the box] }
+// Insurance (Patrick, Dec 21 2026: "insurance should not be the default. We should only be insuring packages that are marked"):
+// only a shipment somebody marked is insured. The mark is saved (KV ins:m:<shipment>, one key each so saves can't overwrite each other), so it holds after a refresh, on another
+// computer and in batch. Anything else rates with insurance off, including amounts the old value rule left on the order.
+async function insMarkOf28(env, id) { return +((await kvGet(env, "ins:m:" + id, null)) || {}).a || 0; }
+// every mark, for the orders list: {shipment id: amount}
+async function insMarks28(env) {
+  const out = {}; if (!env.PACK_KV) return out; let cursor;
+  do { const r = await env.PACK_KV.list({ prefix: "ins:m:", cursor }); for (const k of r.keys) { const id = k.name.slice(6); out[id] = (k.metadata && +k.metadata.a) || await insMarkOf28(env, id); } cursor = r.list_complete === false ? r.cursor : null; } while (cursor);
+  return out;
+}
+async function insMark28(env, req) {
+  if (req.method !== "POST") return json({ error: "method" }, 405);
+  if (!env.PACK_KV) return json({ error: "kv_not_configured" }, 501);
+  const b = await req.json().catch(() => ({})); if (!/^se-\d+$/.test(b.shipment_id || "")) return json({ error: "bad_id" }, 400);
+  const amt = Math.min(50000, Math.max(0, Math.round((+b.amount || 0) * 100) / 100)), k = "ins:m:" + b.shipment_id;
+  if (amt > 0) await env.PACK_KV.put(k, JSON.stringify({ a: amt, t: Date.now(), who: (whoOf(req) || {}).name || "" }), { expirationTtl: 180 * 86400, metadata: { a: amt } });
+  else await env.PACK_KV.delete(k);
+  return json({ ok: true, amount: amt });
+}
 async function applyProtect28(env, s, upd, ov) {
   const pr = (await kvGet(env, "set:protect", null)) || {};
   ov = ov && typeof ov === "object" ? ov : {};
   const v = orderValue(s); const out = { value: v };
-  const ins = +pr.insOver, sig = +pr.sigOver, adult = +pr.adultOver;
+  const sig = +pr.sigOver, adult = +pr.adultOver;
   const prov = ["carrier", "shipsurance", "third_party"].includes(pr.provider) ? pr.provider : "carrier";
   const n = Math.max(1, (upd.packages || []).length);
   const setIns = total => { upd.insurance_provider = prov; const each = Math.round(total / n * 100) / 100; upd.packages = (upd.packages || []).map(p => Object.assign({}, p, { insured_value: { currency: "usd", amount: each } })); out.insured = Math.round(each * n * 100) / 100; };
-  const insAmt = Math.min(50000, Math.round((+ov.insAmt || 0) * 100) / 100);
-  if (ov.ins === "none") { upd.insurance_provider = "none"; upd.packages = (upd.packages || []).map(p => Object.assign({}, p, { insured_value: { currency: "usd", amount: 0 } })); out.ins_mode = "off"; }
-  else if (ov.ins === "amount" && insAmt > 0) { setIns(insAmt); out.ins_mode = "manual"; }
-  else if (ins > 0 && v >= ins && v > 0) { setIns(v); out.ins_mode = "rule"; }
-  else if (upd.insurance_provider && upd.insurance_provider !== "none") {
-    // left on the order (by ShipStation or an earlier rate): report it so the screen shows what the label will carry
-    const have = (upd.packages || []).reduce((a, p) => a + money(p.insured_value), 0);
-    if (have > 0) { out.insured = Math.round(have * 100) / 100; out.ins_mode = "order"; }
-  }
+  let insAmt = ov.ins === "amount" ? +ov.insAmt || 0 : ov.ins === "none" ? 0 : await insMarkOf28(env, s.shipment_id);
+  for (const id of (Array.isArray(ov.also) ? ov.also : []).slice(0, 8)) if (id !== s.shipment_id) insAmt += await insMarkOf28(env, id);   // orders sharing this box
+  insAmt = Math.min(50000, Math.round(Math.max(0, insAmt) * 100) / 100);
+  if (insAmt > 0) { setIns(insAmt); out.ins_mode = "marked"; }
+  else { upd.insurance_provider = "none"; upd.packages = (upd.packages || []).map(p => Object.assign({}, p, { insured_value: { currency: "usd", amount: 0 } })); out.ins_mode = "off"; }
   const sm = Object.prototype.hasOwnProperty.call(SIG28, ov.sig) ? ov.sig : "auto";
   if (sm !== "auto") { upd.confirmation = SIG28[sm]; out.sig_mode = "manual"; }
   else if (adult > 0 && v >= adult) { upd.confirmation = "adult_signature"; out.sig_mode = "rule"; }
