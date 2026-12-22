@@ -143,14 +143,14 @@ renderStock=function(){ _renderStock4(); const v=$("stockView"); if(!v) return; 
 // ----- 4. insurance + signature rules -----
 let PROTECT=null;
 function openProtect(){
-  const go2=(p)=>{ const v=Object.assign({insOver:300, sigOver:1000, adultOver:0, provider:"carrier", on:false}, p||{});
+  const go2=(p)=>{ const v=Object.assign({sigOver:1000, adultOver:0, provider:"carrier", on:false}, p||{});
     const {box,close}=modal("Insurance and signature", 520);
-    box.append(el("p","hint","Applied when you get rates, so the price you see already includes them. Order value = item prices on the order. Set 0 to turn a rule off."));
+    box.append(el("p","hint","Signature rules are applied when you get rates, so the price you see already includes them. Order value = item prices on the order. Set 0 to turn a rule off. Insurance is never added by itself: mark a package with “Insure for…” on the Pack screen."));
     const mk=(t,k)=>{ const i=el("input","qin"); i.type="number"; i.min="0"; i.value=v[k]; i.style.width="140px"; box.append(lblEl(t), i); return i; };
-    const ins=mk("Insure orders worth at least ($)","insOver"), sig=mk("Require a signature at or above ($)","sigOver"), ad=mk("Require an adult signature at or above ($)","adultOver");
+    const sig=mk("Require a signature at or above ($)","sigOver"), ad=mk("Require an adult signature at or above ($)","adultOver");
     const pv=el("select","bt-sel"); [["carrier","Carrier insurance (UPS / FedEx declared value, USPS insurance)"],["shipsurance","ShipStation insurance (Shipsurance), if turned on in your account"]].forEach(([a,b])=>pv.append(new Option(b,a))); pv.value=v.provider; box.append(lblEl("Insurance from"), pv);
     const save=el("button","btn","Save"); save.type="button";
-    save.onclick=()=>{ PROTECT={insOver:Math.max(0,+ins.value||0), sigOver:Math.max(0,+sig.value||0), adultOver:Math.max(0,+ad.value||0), provider:pv.value};
+    save.onclick=()=>{ PROTECT={sigOver:Math.max(0,+sig.value||0), adultOver:Math.max(0,+ad.value||0), provider:pv.value};
       apiJ("/api/setting?k=protect",{value:PROTECT}).then(()=>{ close(); MC.toast("Saved. New rates use these rules.","ok"); }).catch(e=>MC.toast(errMsg(e),"bad")); };
     box.append(rowOf(save,cancelBtn(close))); };
   if(PROTECT) return go2(PROTECT);

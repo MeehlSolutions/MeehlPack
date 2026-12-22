@@ -50,6 +50,10 @@ SHIPS[0].shipment_status="label_purchased"; kv.set("ana:ship",JSON.stringify({"s
 [st,r]=await W("/api/ship/get?id=se-3"); ok(r.shipment.shipping_paid===55&&r.shipment.paid_boxes===3,"Pack screen: $55 for 3 boxes");
 [st,r]=await W("/api/ship/rates",{shipment_id:"se-3",weight_oz:80,dims:{l:12,w:12,h:6}}); ok(r.shipping_paid===55,"rates: $55");
 [st,r]=await W("/api/x/pay?sid=se-3&n=4312"); ok(r.ss&&r.ss.shipping_paid===55&&r.ss.amount_paid===1524.98,"payment details: whole order");
+// ----- insurance amount offered for one box of a bundle -----
+kv.set("costs",JSON.stringify({items:{"AND-FX123":600,"MS-KIT-ULT":100,"MS-TRK":300}}));
+[st,r]=await W("/api/ship/get?id=se-3"); ok(r.shipment.box_value===440.99&&r.shipment.ins_mark===0,"Trickler box's share by cost: 30% of $1,469.98 ("+r.shipment.box_value+")");
+kv.set("costs",JSON.stringify({items:{"MS-TRK":300}})); [st,r]=await W("/api/ship/get?id=se-3"); ok(r.shipment.box_value===null,"a part has no cost: no amount offered");
 // ----- analytics: money box has no label in the range -----
 const day="2026-12-20"; const L=(sid,c)=>({d:day,sd:day,car:"ups",cid:"se-5298013",svc:"ups_ground",c,ins:0,v:false,sid,ret:false});
 kv.set("ana:ship",JSON.stringify({"se-1":{n:"4312",p:55,a:1524.98,tx:0,s:0,nm:"Jo",cc:"US"},"se-2":{n:"4312",p:0,a:0,tx:0,s:0,nm:"Jo",cc:"US"},"se-3":{n:"4312",p:0,a:0,tx:0,s:0,nm:"Jo",cc:"US"},"se-4":{n:"4311",p:10.5,a:35.5,tx:0,s:25,nm:"Jo",cc:"US"},"se-6":{n:"W12",p:0,a:0,tx:0,s:0,nm:"Al",cc:"US"}}));
