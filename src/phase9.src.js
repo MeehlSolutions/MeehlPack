@@ -82,24 +82,29 @@ async function anCatchUp(){
 function anCompute(D){
   const ships=D.ships||{}; const L=D.labels||[];
   const PK=D.pkg||{}; const S={pkg:0, pkgN:0, labels:0, voids:0, voidAmt:0, spend:0, ins:0, prod:0, charged:0, dom:{charged:0, cost:0, n:0}, intl:{cost:0,n:0}, free:{cost:0,n:0}, ret:{cost:0,n:0}, byDay:{}, carriers:{}, losses:[], orders:0};
-  const bySid={};
+  // ShipStation puts an order's money on one of its boxes and $0 on the rest: judge each order as a whole
+  const oKey=(sh,sid)=>sh&&sh.n?sh.n+"|"+(sh.nm||""):"s:"+sid; const oPaid={};
+  for(const [sid,sh] of Object.entries(ships).concat(Object.entries(D.rest||{}))){ if(!sh) continue; const k=oKey(sh,sid); const o=oPaid[k]||(oPaid[k]={p:0, any:false, seen:new Set()});
+    if(sh.s>0||sh.p>0||sh.a>0) o.any=true; const m=(sh.a||0)+"|"+(sh.p||0)+"|"+(sh.tx||0); if(sh.a>0&&o.seen.has(m)) continue; o.seen.add(m); o.p+=sh.p||0; }
+  const byOrd={}, seenSid=new Set();
   for(const x of L){
     if(x.v){ S.voids++; S.voidAmt+=x.c+x.ins; continue; }
     const cost=(x.c||0)+(x.ins||0); S.labels++; if(PK[x.id]){ S.pkg+=PK[x.id]; S.pkgN++; } S.spend+=cost; S.ins+=x.ins||0;
     const sh=x.sid?ships[x.sid]:null;
-    const kind = x.ret ? "ret" : sh && sh.cc && sh.cc!=="US" ? "intl" : sh && (/^R\d/.test(String(sh.n)) || (sh.s===0 && sh.p===0)) ? "free" : "dom";
+    const kind = x.ret ? "ret" : sh && sh.cc && sh.cc!=="US" ? "intl" : sh && (/^R\d/.test(String(sh.n)) || !oPaid[oKey(sh,x.sid)].any) ? "free" : "dom";
     if(kind!=="dom"){ S[kind].cost+=cost; S[kind].n++; }
     const day=S.byDay[x.d]||(S.byDay[x.d]={spend:0, charged:0, n:0}); day.spend+=cost; day.n++;
-    if(x.sid && !x.ret){ const o=bySid[x.sid]||(bySid[x.sid]={sh, cost:0, labs:[], kind, d:x.d}); o.cost+=cost; o.labs.push(x); }
+    if(x.sid && !x.ret){ const k=oKey(sh,x.sid); const o=byOrd[k]||(byOrd[k]={sh, k, cost:0, labs:[], kind, d:x.d, p:0, s:0, seen:new Set()}); o.cost+=cost; o.labs.push(x);
+      if(sh && !seenSid.has(x.sid)){ seenSid.add(x.sid); o.s+=sh.s||0; const m=(sh.a||0)+"|"+(sh.p||0)+"|"+(sh.tx||0); if(!(sh.a>0&&o.seen.has(m))){ o.seen.add(m); o.p+=sh.p||0; day.charged+=sh.p||0; } } }
     const cn=carrName(x); const C=S.carriers[cn]||(S.carriers[cn]={n:0, spend:0, svc:{}}); C.n++; C.spend+=cost;
     const V=C.svc[x.svc]||(C.svc[x.svc]={n:0, spend:0, transit:[], ontime:0, withEst:0, pb:0, deliv:0}); V.n++; V.spend+=cost;
     for(const T of [C, V]){ if(!T.transit) Object.assign(T,{transit:[], ontime:0, withEst:0, pb:0, deliv:0});
       if(x.dd && !x.ret && kind!=="intl"){ T.deliv++; const b=bizBetween(x.sd||x.d, x.dd); if(b!=null) T.transit.push(b); if(x.ed){ T.withEst++; if(x.dd<=x.ed) T.ontime++; } }
       if(x.pb) T.pb++; }
   }
-  for(const o of Object.values(bySid)){ S.orders++; const sh=o.sh; if(!sh) continue;
-    S.prod+=sh.s||0; S.charged+=sh.p||0; const day=S.byDay[o.d]; if(day) day.charged+=sh.p||0;
-    if(o.kind==="dom"){ S.dom.charged+=sh.p||0; S.dom.cost+=o.cost; S.dom.n++; const loss=o.cost-(sh.p||0); if(loss>0.5) S.losses.push({n:sh.n, nm:sh.nm, paid:sh.p||0, cost:o.cost, loss, svc:o.labs.map(l=>svcTxt(l.svc)).join(", "), d:o.d}); } }
+  for(const o of Object.values(byOrd)){ S.orders++; const sh=o.sh; if(!sh) continue;
+    S.prod+=o.s; S.charged+=o.p;   // money of the boxes shipped in this range, so ranges still add up
+    if(o.kind==="dom"){ S.dom.charged+=o.p; S.dom.cost+=o.cost; S.dom.n++; const paid=oPaid[o.k].p, loss=o.cost-paid; if(loss>0.5) S.losses.push({n:sh.n, nm:sh.nm, paid, cost:o.cost, loss, svc:o.labs.map(l=>svcTxt(l.svc)).join(", "), d:o.d}); } }
   S.losses.sort((a,b)=>b.loss-a.loss);
   return S;
 }
