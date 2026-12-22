@@ -18,3 +18,4 @@ python3 tools/splice32.py dist/_worker.js; node --check dist/_worker.js; echo BU
 python3 tools/splice33.py dist/_worker.js; node --check dist/_worker.js; echo BUILD33_OK
 python3 tools/splice34.py dist/_worker.js; node --check dist/_worker.js; echo BUILD34_OK
 python3 tools/splice_fedex.py dist/_worker.js; node --check dist/_worker.js; echo BUILD_FEDEX_OK
+python3 tools/splice35.py dist/_worker.js; node --check dist/_worker.js; echo BUILD35_OK

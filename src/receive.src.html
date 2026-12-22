@@ -226,11 +226,38 @@ function resolve(code){
   const s=c.replace(/[^A-Z0-9]/g,""); if(codeIndex.has(s)) return items.get(codeIndex.get(s));
   return null;
 }
+/* Trickler listings (MS-TRK-STD, MS-TRK-FX123-CVR, pre-orders...) are ways to buy, not things on the shelf. They stay in
+   the system for orders, but can't be searched, received or counted here: that would add to their parts by mistake.
+   What does arrive: the Trickler, the scale, the cover and the two pre-built kits. (Patrick, Dec 21) */
+const isListing = sku => /^MS-TRK-(STD|ULT|FX123|CVR|PRE)(-|$)|^MS-KIT-(STD|ULT)$|^SQ3354348$/.test(norm(sku));
+// pre-built kits are counted by the station (/api/prepack), not by the store: vid "pp:<sku>"
+const isKit = vid => String(vid).startsWith("pp:");
+const KIT_FOR = {"MS-TRK-STD":"MS-PK-STD","MS-KIT-STD":"MS-PK-STD","MS-TRK-ULT":"MS-PK-ULT","MS-KIT-ULT":"MS-PK-ULT"}; // the kit shelf labels carry the listing SKU
+async function loadKits(){
+  const r=await call("/api/prepack");
+  for(const d of r.defs||[{sku:"MS-PK-STD",name:"Standard Kit (pre-packed)"},{sku:"MS-PK-ULT",name:"Ultimate Kit (pre-packed)"}]){
+    const vid="pp:"+d.sku; indexItem({vid, sku:d.sku, n:d.name, o:"Pre-packed kit", codes:[], find:"Trickler kit"});
+    live.set(vid,{unlimited:false, qty:(r.counts||{})[d.sku]||0});
+  }
+}
+// what a scanned or typed code means on this page: {it} to add, {no} = a listing, with what to receive instead
+function receivable(it){
+  if(!it || !isListing(it.sku)) return {it};
+  const k=norm(it.sku), kit=items.get("pp:"+KIT_FOR[k]); if(kit) return {it:kit};
+  const parts=["the Trickler"]; if(/-STD/.test(k)) parts.push("the Standard Kit"); if(/-ULT/.test(k)) parts.push("the Ultimate Kit");
+  if(/-FX123/.test(k)) parts.push("the FX-123 scale"); if(/-CVR/.test(k)) parts.push("the cover");
+  return {no: it.sku+" is a store listing, not a part. Add what's actually here: "+parts.join(", ")+"."};
+}
+function dropListings(){ // a batch saved before this rule may still hold listings
+  const n=B.lines.length; B.lines=B.lines.filter(l=>!isListing(itemFor(l.vid).sku)); if(B.lines.length===n) return 0;
+  B.key=null; if(!lineOf(B.sel)) B.sel=B.lines[0]?B.lines[0].vid:null; saveB(); return n-B.lines.length;
+}
 function search(q){
   const words=norm(q).split(/\s+/).filter(Boolean); if(!words.length) return [];
   const out=[];
   for(const it of items.values()){
-    const hay=norm(it.n+" "+it.o+" "+it.sku+" "+(it.codes||[]).join(" "));
+    if(isListing(it.sku)) continue;
+    const hay=norm(it.n+" "+it.o+" "+it.sku+" "+(it.codes||[]).join(" ")+" "+(it.find||""));
     if(words.every(w=>hay.includes(w))) out.push(it);
   }
   return out.sort((a,b)=> (a.n+a.o).localeCompare(b.n+b.o)).slice(0,40);
@@ -275,7 +302,10 @@ async function boot(){
     const p=await call("/api/ping"); liveOn=!!p.stock; kvOn=!!p.kv; onhand=!!p.onhand; connErr=""; renderMode();
     if(kvOn) MC.loadBarcodes().then(()=>preview());
     if(kvOn){ MC.get("/api/codes").then(r=>{ for(const [c,v] of Object.entries(r.codes||{})) codeIndex.set(norm(c),v); }).catch(()=>{}); loadShared(); MC.renderStats("stats"); }
-    if(liveOn){ const all=await call("/api/stock/all"); applyInventory(all.inventory); renderBatch(); renderLow(); }
+    if(kvOn) await loadKits();
+    if(liveOn){ const all=await call("/api/stock/all"); applyInventory(all.inventory); }
+    const gone=dropListings(); renderBatch(); preview(); renderLow();
+    if(gone) say("warn", gone+" Trickler listing"+(gone===1?" was":"s were")+" taken off this batch. Add the Trickler, the cover, the scale or the kit instead.");
   }catch(e){ connErr=e.userMsg||String(e.message||e); renderMode(); if(liveOn!==false) say("bad", "Store connection problem: "+connErr); }
   doHashPrint();
 }
@@ -351,6 +381,7 @@ function renderBatch(flash){
     t.append(r);
   }
   c.append(t);
+  if(B.lines.some(l=>isKit(l.vid))) c.append(el("p","hint","Kits: this adds finished kits to the kit count and leaves loose parts alone. If you just built them from parts on the shelf, use Inventory > Stock > Build new instead, which takes the parts out."));
   if(onhand && B.lines.some(l=>{ const lv=live.get(l.vid); return lv&&lv.unlimited; }))
     c.append(el("p","hint","Items the station wasn't counting yet start their count with what you receive. Whether Squarespace shows a number or Unlimited is set separately in Inventory."));
   else if(B.lines.some(l=>{ const lv=live.get(l.vid); return lv&&lv.unlimited&&l.track; }))
@@ -367,6 +398,16 @@ function preview(){ const pv=$("pv"); pv.textContent=""; const l=B.sel&&lineOf(B
 
 /* ---------- receive ---------- */
 let busy=false;
+async function readStock(lines){
+  const ids=lines.map(l=>l.vid).filter(v=>!isKit(v));
+  for(let i=0;i<ids.length;i+=50){ const r=await call("/api/stock?ids="+ids.slice(i,i+50).join(",")); applyInventory(r.inventory); }
+  if(ids.length<lines.length) await loadKits();
+}
+// kit counts live in the station. Same batch key on a retry, so a kit is never added twice.
+async function saveKits(kits, op, reason, note){
+  if(!kits.length) return;
+  await call("/api/x/inv/adjust", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({key:B.key+"-k", reason, note, lines:kits.map(k=>{ const it=itemFor(k.l.vid); return {kind:"pp", id:it.sku, sku:it.sku, name:it.n, op, qty:k.qty}; })})});
+}
 async function receiveAll(withLabels){
   if(busy) return;
   const lines=B.lines.filter(l=>l.qty>0);
@@ -376,27 +417,29 @@ async function receiveAll(withLabels){
   if(liveOn!==false){
     busy=true; say("busy","Checking store stock…");
     try{
-      const ids=lines.map(l=>l.vid);
-      for(let i=0;i<ids.length;i+=50){ const r=await call("/api/stock?ids="+ids.slice(i,i+50).join(",")); applyInventory(r.inventory); }
-      const inc=[], set=[];
+      await readStock(lines);
+      const inc=[], set=[], kits=[];
       // Start tracking: the shelf count still holds units for orders sold but not shipped yet, so leave room for them
       // (same rule as Count). Shipping takes nothing out for these orders later.
       if(!onhand && lines.some(l=>{ const lv=live.get(l.vid); return lv && lv.unlimited && l.track; })){ const p=await call("/api/pending"); PEND=p.qty||{}; }
       for(const l of lines){
         const lv=live.get(l.vid);
         if(!lv){ status[l.vid]="saved"; continue; }
+        if(isKit(l.vid)){ kits.push({l, qty:l.qty}); status[l.vid]="store"; continue; }
         if(lv.unlimited && onhand){ inc.push({variantId:l.vid, quantity:l.qty}); status[l.vid]="store"; } // received stock is always counted (Patrick, Dec 20); the station starts the count
         else if(lv.unlimited){ if(l.track){ set.push({variantId:l.vid, quantity:onhand ? l.total : Math.max(0, l.total-pendFor(l.vid))}); status[l.vid]="set"; } else status[l.vid]="unlimited"; }
         else { inc.push({variantId:l.vid, quantity:l.qty}); status[l.vid]="store"; }
       }
-      if(inc.length||set.length){
-        say("busy","Updating Squarespace…");
+      if(inc.length||set.length||kits.length){
+        say("busy","Updating stock…");
         B.key = B.key || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+Math.random().toString(16).slice(2)); saveB();
+        await saveKits(kits, "inc", "received", ref);
         for(let i=0;i<Math.max(inc.length,set.length);i+=25){
           await call("/api/stock/adjust", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({key:B.key+"-"+i, src:"recv", inc:inc.slice(i,i+25), set:set.slice(i,i+25)})});
         }
         for(const o of inc){ const lv=live.get(o.variantId); lv.qty=(lv.unlimited?0:(lv.qty||0))+o.quantity; lv.unlimited=false; }
         for(const o of set){ live.set(o.variantId,{unlimited:false, qty:o.quantity}); }
+        for(const k of kits) live.get(k.l.vid).qty+=k.qty;
       }
     }catch(e){ busy=false; renderBatch(); say("bad", (e.userMsg||String(e.message||e))+" Nothing was printed and the batch is still here."); beep(false); return; }
     busy=false;
@@ -427,7 +470,7 @@ function modeSeg(){
 }
 function setMode(m){
   if(MODE===m || busy) return;
-  saveB(); MODE=m; store.set("recvMode", m); B=loadB()||{ref:"",lines:[],sel:null}; cChecked=false; countConfirm=false; PEND=null;
+  saveB(); MODE=m; store.set("recvMode", m); B=loadB()||{ref:"",lines:[],sel:null}; dropListings(); cChecked=false; countConfirm=false; PEND=null;
   modeText(); renderBatch(); preview();
   say("idle", m==="count" ? "Count: scan every unit on the shelf, or scan once and type the total." : "Receive: each scan adds 1."); $("find").focus();
 }
@@ -436,7 +479,9 @@ function modeText(){
 }
 // units waiting to ship that hold this item: its own orders plus pick and pack listings made with it (a Trickler
 // listing holds the Trickler, FX-123 and cover; the Standard/Ultimate kit is pre-built)
-function pendFor(vid){ if(!PEND) return 0; const me=items.get(vid); const ms=me?norm(me.sku):""; let n=0;
+function pendFor(vid){ if(!PEND) return 0;
+  if(isKit(vid)){ const t=vid.slice(-3), rx=new RegExp("^MS-(TRK|KIT)-"+t+"(-|$)"); return /^pp:MS-PK-(STD|ULT)$/.test(vid) ? Object.entries(PEND).reduce((a,[s,q])=>a+(rx.test(norm(s))?q:0),0) : 0; }
+  const me=items.get(vid); const ms=me?norm(me.sku):""; let n=0;
   for(const [raw,q] of Object.entries(PEND)){ const it=resolve(raw); if(!it) continue; if(it.vid===vid){ n+=q; continue; }
     const k=norm(it.sku); const rec=ms && !/^MS-TRK-PRE/.test(k) && CAT.k && (CAT.k[it.sku]||CAT.k[k]); if(!rec) continue;
     if(/^MS-TRK-/.test(k) && !/^(MS-TRK|AND-FX123|MS-TRK-COVER-BLK)$/.test(ms)) continue;
@@ -444,7 +489,7 @@ function pendFor(vid){ if(!PEND) return 0; const me=items.get(vid); const ms=me?
   return n; }
 function countPlan(l){
   const lv=live.get(l.vid); if(!cChecked || !lv) return null;
-  const pend=pendFor(l.vid), to=onhand ? l.qty : Math.max(0, l.qty-pend);
+  const pend=pendFor(l.vid), to=onhand||isKit(l.vid) ? l.qty : Math.max(0, l.qty-pend);
   return {from: lv.unlimited ? "Unlimited" : lv.qty, to, pend, same: !lv.unlimited && lv.qty===to, unl: lv.unlimited};
 }
 function renderCount(c, flash){
@@ -497,8 +542,7 @@ async function countCheck(){
   if(!B.lines.length) return say("warn","Scan something first.");
   busy=true; say("busy","Reading store stock and open orders…");
   try{
-    const ids=B.lines.map(l=>l.vid);
-    for(let i=0;i<ids.length;i+=50){ const r=await call("/api/stock?ids="+ids.slice(i,i+50).join(",")); applyInventory(r.inventory); }
+    await readStock(B.lines);
     const p=await call("/api/pending"); PEND=p.qty||{};
     cChecked=true; countConfirm=false; busy=false; renderBatch();
     const n=B.lines.filter(l=>{ const x=countPlan(l); return x && !x.same; }).length;
@@ -510,10 +554,11 @@ async function countPush(){
   const rows=B.lines.map(l=>({l, p:countPlan(l)})).filter(x=>x.p && !x.p.same);
   if(!rows.length) return say("ok","Nothing to change.");
   if(!countConfirm){ countConfirm=true; renderBatch(); say("warn","Press again to set "+rows.length+" item"+(rows.length===1?"":"s")+" in the store."); return; }
-  busy=true; say("busy","Updating Squarespace…");
+  busy=true; say("busy","Updating stock…");
   B.key = B.key || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+Math.random().toString(16).slice(2)); saveB();
-  const set=rows.map(x=>({variantId:x.l.vid, quantity:x.p.to}));
+  const set=rows.filter(x=>!isKit(x.l.vid)).map(x=>({variantId:x.l.vid, quantity:x.p.to}));
   try{
+    await saveKits(rows.filter(x=>isKit(x.l.vid)).map(x=>({l:x.l, qty:x.p.to})), "set", "count", B.ref||"");
     for(let i=0;i<set.length;i+=25) await call("/api/stock/adjust", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({key:B.key+"-c"+i, src:"count", inc:[], set:set.slice(i,i+25)})});
   }catch(e){ busy=false; countConfirm=false; renderBatch(); say("bad", (e.userMsg||String(e.message||e))+" The count is still here."); beep(false); return; }
   busy=false; countFinish(rows.map(x=>x.l.vid));
@@ -575,7 +620,7 @@ function renderLow(){
   const ul=$("lowList"); ul.textContent="";
   if(!liveOn){ ul.append(el("li",null,"Needs the store connection.")); return; }
   const n=parseInt($("lowN").value,10); const lim=isNaN(n)?2:n;
-  const rows=[...live.entries()].filter(([v,x])=>!x.unlimited && x.qty<=lim).map(([v,x])=>({it:itemFor(v), q:x.qty})).sort((a,b)=>a.q-b.q || a.it.n.localeCompare(b.it.n));
+  const rows=[...live.entries()].filter(([v,x])=>!x.unlimited && x.qty<=lim && !isListing(itemFor(v).sku)).map(([v,x])=>({it:itemFor(v), q:x.qty})).sort((a,b)=>a.q-b.q || a.it.n.localeCompare(b.it.n));
   if(!rows.length){ ul.append(el("li",null,"Nothing tracked is at or below "+lim+".")); return; }
   for(const r of rows){ const li=el("li"); li.append(el("span",null,r.it.n+(r.it.o?" · "+r.it.o:"")), el("span","q"+(r.q<=0?" zero":""), String(r.q)), el("span","s",r.it.sku)); ul.append(li); }
 }
@@ -615,12 +660,14 @@ let unknownCode=null;
 function teach(it){
   if(!unknownCode) return; const code=unknownCode; unknownCode=null;
   addCode(code, it.vid);
-  MC.post("/api/codes",{code, vid:it.vid, sku:it.sku}).then(()=>MC.toast("Learned: "+code+" = "+it.sku+" (all stations)","ok")).catch(()=>MC.toast("Learned "+code+" on this computer only","ok"));
+  if(isKit(it.vid)) MC.toast("Learned "+code+" on this computer only","ok");
+  else MC.post("/api/codes",{code, vid:it.vid, sku:it.sku}).then(()=>MC.toast("Learned: "+code+" = "+it.sku+" (all stations)","ok")).catch(()=>MC.toast("Learned "+code+" on this computer only","ok"));
   const local=(()=>{ try{ return JSON.parse(store.get("taught"))||{}; }catch(e){ return {}; } })(); local[norm(code)]=it.vid; store.set("taught", JSON.stringify(local));
 }
 function pickCode(code){
   code=String(code||"").trim(); if(!code) return;
-  const it=resolve(code);
+  const {it,no}=receivable(resolve(code));
+  if(no){ clearFind(); say("bad",no); beep(false); return; }
   if(it){ clearFind(); addOne(it); return; }
   const r=search(code);
   if(r.length===1){ clearFind(); addOne(r[0]); return; }
