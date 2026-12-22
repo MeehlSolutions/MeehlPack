@@ -1,0 +1,45 @@
+// FedEx pickups: ShipStation's FedEx account has no US pickups, so the Pickups tab offers a drop-off instead.
+// node tests/tfedex.mjs
+import { createRequire } from "module"; const require=createRequire(import.meta.url);
+const { chromium } = require("playwright");
+const worker=(await import(process.cwd()+"/dist/_worker.js?"+Date.now())).default;
+const kv=new Map(); const PACK_KV={ async get(k,t){ const v=kv.get(k); return v==null?null:(t==="json"?JSON.parse(v):v); }, async put(k,v){ kv.set(k,v); }, async delete(k){kv.delete(k);}, async list(o){ return {keys:[...kv.keys()].filter(k=>k.startsWith(o.prefix||"")).map(name=>({name}))}; } };
+const env={PACK_PIN:"1234",SQUARESPACE_API_KEY:"k",SHIPSTATION_API_KEY:"s",PACK_KV};
+const day=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Los_Angeles"}).format(new Date());
+const L=(n,cid,car)=>({t:Date.now(),order:"43"+n,label_id:"se-"+n,tracking:"TRK"+n,carrier_id:cid,carrier:car,service:car+"_x",cost:9});
+const FX=[L(11,"se-5298014","fedex_walleted"),L(12,"se-5298014","fedex_walleted")], UP=[L(21,"se-5298013","ups")], US=[L(31,"se-5298012","usps")];
+kv.set("set:pickup",JSON.stringify({name:"Tia Meehl",email:"a@b.co",phone:"5035550100"}));
+const code={"se-11":"fedex_walleted","se-12":"fedex_walleted","se-21":"ups","se-31":"usps","se-41":"fedex"}; const posts=[];
+globalThis.fetch=async(u,init={})=>{ u=String(u); const J=(o,st=200)=>new Response(JSON.stringify(o),{status:st}); let x;
+  if(u.endsWith("/pickups")&&init.method==="POST"){ posts.push(JSON.parse(init.body)); return J({pickup_id:"pik_1",confirmation_number:"C1",carrier_id:"se-5298013"}); }
+  if((x=u.match(/\/labels\/(se-\d+)$/))) return J({label_id:x[1],carrier_code:code[x[1]]});
+  return J({shipments:[],labels:[],pickups:[],warehouses:[],inventory:[],products:[],result:[],pagination:{hasNextPage:false},total:0,pages:0}); };
+let fails=0; const ok=(c,m)=>{ if(!c) fails++; console.log((c?"PASS ":"FAIL ")+m); };
+const st=new Date(Date.now()+3600000).toISOString(), en=new Date(Date.now()+7200000).toISOString();
+const book=async ids=>{ const r=await worker.fetch(new Request("http://t.local/api/ship/pickup",{method:"POST",headers:{"x-pack-pin":"1234"},body:JSON.stringify({label_ids:ids,start:st,end:en})}),env,{waitUntil(){}}); return [r.status,await r.json()]; };
+let [s,r]=await book(["se-11","se-12"]); ok(s===400&&r.error==="fedex_no_pickup"&&!posts.length,"FedEx from ShipStation: refused before anything is sent. "+r.message);
+[s,r]=await book(["se-21"]); ok(s===200&&posts.length===1,"UPS still books");
+[s,r]=await book(["se-31"]); ok(s===200&&posts.length===2,"USPS still books");
+[s,r]=await book(["se-41"]); ok(s===200&&posts.length===3,"a FedEx account of our own would still book");
+const b=await chromium.launch(); const errs=[];
+const ck=(await worker.fetch(new Request("http://t.local/login",{method:"POST",body:JSON.stringify({pin:"1234"})}),env)).headers.get("set-cookie").split(";")[0];
+const open=async(labels,vp)=>{ kv.set("labels:"+day,JSON.stringify(labels)); kv.delete("pickups");
+  const pg=await b.newPage({viewport:vp||{width:1300,height:900},timezoneId:"America/Los_Angeles"}); pg.on("pageerror",e=>errs.push(e.message));
+  await pg.route("**/*", async rt=>{ const q=rt.request(), u=q.url(); if(!u.startsWith("http://t.local")) return rt.fulfill({body:""});
+    const r=await worker.fetch(new Request(u,{method:q.method(),headers:Object.assign({},q.headers(),{cookie:ck}),body:q.postData()||undefined}),env,{waitUntil(){}});
+    rt.fulfill({status:r.status,headers:Object.fromEntries(r.headers),body:Buffer.from(await r.arrayBuffer())}); });
+  await pg.addInitScript(()=>{ if(window!==window.top) return; localStorage.setItem("packPin","1234"); localStorage.setItem("mcCfg",JSON.stringify({who:"Owner"})); });
+  await pg.goto("http://t.local/"); await pg.waitForTimeout(2000);
+  await pg.evaluate(()=>{ BT.view="pickup"; PU.data=null; PU.eod=null; setMode("batch"); }); await pg.waitForTimeout(1200); return pg; };
+const txt=pg=>pg.locator("#batchView").innerText();
+let pg=await open([...FX,...US,...UP]); let t=await txt(pg);
+ok(/Schedule UPS pickup/i.test(t),"opens on UPS, not FedEx, when both have labels");
+await pg.locator("#batchView .qchip",{hasText:"FedEx"}).click(); await pg.waitForTimeout(300); t=await txt(pg);
+ok(/Drop these off at FedEx/.test(t)&&!/Schedule FedEx/i.test(t)&&/Copy 2 tracking numbers/i.test(t),"FedEx: drop-off info, no Schedule button");
+if(process.env.SHOT) await pg.screenshot({path:process.env.SHOT,fullPage:true});
+await pg.locator("#batchView .qchip",{hasText:"UPS"}).click(); await pg.waitForTimeout(300); ok(/Schedule UPS pickup/i.test(await txt(pg)),"UPS screen unchanged");
+await pg.evaluate(()=>{ BT.view="eod"; BT.eod=null; renderBoard(); }); await pg.waitForTimeout(900); t=await txt(pg);
+ok(/Drop-off info/i.test(t)&&/Schedule pickup/i.test(t),"End of day: FedEx says Drop-off info, UPS says Schedule pickup"); await pg.close();
+pg=await open([...FX,...US]); ok(/Schedule USPS pickup/i.test(await txt(pg)),"FedEx + USPS opens on USPS"); await pg.close();
+pg=await open(FX,{width:390,height:800}); ok(/Drop these off at FedEx/.test(await txt(pg))&&await pg.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"FedEx only, on a phone: fits"); await pg.close();
+await b.close(); ok(!errs.length,"no page errors "+errs.join("; ")); console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);
