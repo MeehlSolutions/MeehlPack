@@ -220,10 +220,10 @@ const h4=r.holds.find(h=>h.order==="5004"); ok(st===200 && h4 && h4.queued && h4
 [st,r]=await W("/api/x/inv2/hold",{vid:BER, sku:"BER-HT", sq:"26714", name:"Berger", qty:1, who:"Old", until:"2020-01-01"});
 [st,r]=await W("/api/x/inv2/hold"); ok(!r.holds.some(h=>h.who==="Old"), "a hold past its end date is gone");
 ok(log().some(e=>e.op==="hold" && /Held 2/.test(e.note)) && log().some(e=>e.op==="hold" && /Released/.test(e.note)), "holds are in the history");
-// 16. the FX-123 scale ships in its own carton: its box leaves the supplies list once, other boxes stay
-J("supplies",{items:[{id:"a1",name:"FX-123 box",box:"FX-123 box",count:0,low:10},{id:"a2",name:"Trickler box",box:"Trickler box",count:40,low:10}],log:[]}); kv.delete("sup:ownbox1");
+// 16. the FX-123 scale ships in its own carton: its box stays on the list, marked not counted once (phase 36, see t56)
+J("supplies",{items:[{id:"a1",name:"FX-123 box",box:"FX-123 box",count:0,low:10},{id:"a2",name:"Trickler box",box:"Trickler box",count:40,low:10}],log:[]}); kv.delete("sup:ownbox2");
 await cron(); [st,r]=await W("/api/x/inv/all?pending=0");
-ok(r.supplies.length===1 && r.supplies[0].name==="Trickler box" && kv.get("sup:ownbox1"), "FX-123 box is off the supplies list, Trickler box stays ("+r.supplies.map(x=>x.name).join(", ")+")");
+ok(r.supplies.length===2 && r.supplies[0].nt===true && !r.supplies[1].nt && kv.get("sup:ownbox2"), "FX-123 box stays on the supplies list, marked not counted; Trickler box still counted");
 // ===== phase 31: received stock is always counted =====
 // 17. a PO receipt on an item the station wasn't counting starts its count (Squarespace stays Unlimited: box not ticked)
 ok(q(KSTD)==="unl", "MS-KIT-STD starts out not counted ("+q(KSTD)+")");

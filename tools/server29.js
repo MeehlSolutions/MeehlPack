@@ -91,14 +91,14 @@ invLogAdd = async function (env, entries) {
 
 // ----- auto sync: ticked items go to Squarespace every 20 minutes (cron runs every 2) -----
 // Patrick, Dec 20: "FX123 boxes are the boxes they come in so we don't need to worry about them" when ordering boxes.
-// The scale ships in its maker's carton, so it isn't a supply to count or reorder. One time: take it off the list.
-// (The FX-123 box preset stays for rates: size and weight.)
+// Dec 21: "we need to be able to like not track stock so we don't get an error for it... the box needs to be there, and
+// included in recipes". So the row stays and is marked nt (not tracked) once; Packaging > Boxes > Count stock changes it.
 const OWNBOX30 = /^fx-?123 box$/i;
-async function supOwnBox30(env) {
-  if (!env.PACK_KV || (await kvGet(env, "sup:ownbox1", null))) return null;
+async function supOwnBox36(env) {
+  if (!env.PACK_KV || (await kvGet(env, "sup:ownbox2", null))) return null;
   const st = await kvGet(env, "supplies", null); let n = 0;
-  if (st && Array.isArray(st.items)) { const keep = st.items.filter(it => !(OWNBOX30.test(String(it.box || "")) || OWNBOX30.test(String(it.name || "")))); n = st.items.length - keep.length; if (n) { st.items = keep; await kvPut(env, "supplies", st); } }
-  await kvPut(env, "sup:ownbox1", { t: Date.now(), n }); return n;
+  if (st && Array.isArray(st.items)) { for (const it of st.items) if (!it.nt && (OWNBOX30.test(String(it.box || "")) || OWNBOX30.test(String(it.name || "")))) { it.nt = true; n++; } if (n) await kvPut(env, "supplies", st); }
+  await kvPut(env, "sup:ownbox2", { t: Date.now(), n }); return n;
 }
 // One time (Dec 21): a supplies editor save from a page with an old or empty list put counts back or dropped rows
 // (Patrick: "Where did all of the boxes that I had already counted in inventory go?"). The history still has every
@@ -175,7 +175,7 @@ async function autoPush29(env) {
   try { await recvFix31(env); } catch (e) { console.log("recvFix31", e && e.message); }
   try { await skuFix32(env); } catch (e) { console.log("skuFix32", e && e.message); }
   try { await supFix33(env); } catch (e) { console.log("supFix33", e && e.message); }
-  try { await supOwnBox30(env); } catch (e) { console.log("supOwnBox30", e && e.message); }
+  try { await supOwnBox36(env); } catch (e) { console.log("supOwnBox36", e && e.message); }
   if (!env.PACK_KV || !env.SQUARESPACE_API_KEY || !(await onhand27(env))) return { skip: true };
   const last = await kvGet(env, "push29", null); if (last && Date.now() - last.at < 20 * 60e3) return { skip: true };
   const ov = await sqOv28(env); const vids = Object.keys(ov).filter(v => ov[v] === true);

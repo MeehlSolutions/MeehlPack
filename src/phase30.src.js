@@ -131,7 +131,7 @@ function warn33Paint(){ try{
   b.textContent="⚠ "+n; b.title=n+" supply item"+(n===1?"":"s")+" running low. Click to see the list."; b.setAttribute("aria-label",b.title);
 }catch(e){} }
 function warn33Low(list){ WARN33.low=(Array.isArray(list)?list:[]).map(x=>({name:String(x.name||""), count:Math.round((+x.count||0)*10)/10})); warn33Paint(); }
-function warn33Sup(){ if(typeof SUP!=="undefined" && Array.isArray(SUP.items)) warn33Low(SUP.items.filter(it=>it.low && it.count<=it.low)); }
+function warn33Sup(){ if(typeof SUP!=="undefined" && Array.isArray(SUP.items)) warn33Low(SUP.items.filter(supLow)); }
 function warn33Open(){
   const m=modal("Things to look at", 520); const box=m.box, close=m.close;
   box.append(el("p","hint","Supplies at or below their warning level. Counts come down with each label."));
