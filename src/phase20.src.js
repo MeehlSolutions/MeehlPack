@@ -188,6 +188,14 @@ function ivRow(r){
   return row;
 }
 
+// Phase 37: a kit added takes one 8x8x6 box off (it's boxed when it goes on the shelf). A count that only fixes a mistake
+// shouldn't, so there's a tick, shown while the kit count is going up.
+function kitBoxTick(sku, up){
+  if(!/^MS-PK-(STD|ULT)$/.test(String(sku||"").toUpperCase())) return null;
+  const lb=el("label"); lb.style.cssText="display:flex;gap:8px;align-items:center"; const c=el("input"); c.type="checkbox"; c.checked=true; c.className="kb37"; const t=el("span"); lb.append(c,t);
+  const draw=()=>{ const n=up(); lb.style.display=n>0?"flex":"none"; t.textContent="Newly packed kits: take "+n+" 8x8x6 box"+(n===1?"":"es")+" off"; }; draw();
+  return {el:lb, draw, on:()=>up()>0 && c.checked, set:v=>{ c.checked=v; }};
+}
 // ----- one item: add / remove / set count / start tracking / make Unlimited -----
 function ivAdjust(r, start){
   const {box,close}=modal("Adjust: "+r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), 560);
@@ -203,7 +211,7 @@ function ivAdjust(r, start){
   let m=modes.some(x=>x[0]===start)?start:modes[0][0];
   const seg=el("div","qchips"); box.append(seg);
   const body=el("div","iv-form"); box.append(body);
-  const msg=el("div","iv-prev"); const go=el("button","btn","Save"); go.type="button"; let keySig="", saveKey="";
+  const msg=el("div","iv-prev"); const go=el("button","btn","Save"); go.type="button"; let keySig="", saveKey="", kb=null;
   function draw(){
     seg.textContent=""; modes.forEach(([k,t])=>{ const b=el("button","qchip"+(m===k?" on":""),t); b.type="button"; b.onclick=()=>{ m=k; draw(); }; seg.append(b); });
     body.textContent="";
@@ -217,7 +225,9 @@ function ivAdjust(r, start){
     body.append(lblEl(qlab), qi, lblEl("Reason"), rs, lblEl("Note"), nt);
     if((m==="track"||m==="add") && !r.tracked && ivOH()) body.append(el("p","hint","The station starts counting this item from now on. Whether Squarespace shows a number or Unlimited is separate: that's the \"Squarespace tracks stock\" box, and it stays Unlimited unless you tick it."));
     else if(m==="track" && !r.back) body.append(el("p","hint","The stock library counts this item from now on and the website sells out at 0. Leave it Unlimited if you order it in after each sale."));
-    const prev=()=>{
+    kb=r.kind==="pp"&&(m==="add"||m==="set")?kitBoxTick(r.id,()=>m==="add"?(+qi.value||0):qi.value===""?0:(+qi.value||0)-r.qty):null;
+    if(kb){ body.append(kb.el); rs.onchange=()=>kb.set(!/^(found|returned)$/.test(rs.value)); }
+    const prev=()=>{ if(kb) kb.draw();
       const n=+qi.value; const ok=qi.value!=="" && n>=0 && (r.kind==="sup"||Number.isInteger(n)) && (m==="set"||m==="track"||n>0);
       go.disabled=!ok; go.textContent="Save";
       if(!ok){ msg.textContent=qi.value===""?"":"Type a whole number."; return; }
@@ -238,7 +248,7 @@ function ivAdjust(r, start){
       else line={op:"set",qty:r.kind==="store"&&!ivOH()?Math.max(0,n-(r.pend||0)):n}; }
     const note=m==="unl"?"":$("ivNote").value.trim();
     if(reason==="other" && !note){ MC.toast("Add a short note when the reason is Other","bad"); $("ivNote").focus(); return; }
-    Object.assign(line,{kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), before:r.tracked?r.qty:null});
+    Object.assign(line,{kind:r.kind, vid:r.vid, id:r.id, sku:r.sku, name:r.name+(r.opt&&r.kind==="store"?" · "+r.opt:""), before:r.tracked?r.qty:null}); if(kb) line.box=kb.on();
     const sig=JSON.stringify([reason,note,line]); if(sig!==keySig){ keySig=sig; saveKey=ivKey(); }
     go.disabled=true; go.textContent="Saving…";
     try{ const res=await apiJ("/api/x/inv/adjust",{key:saveKey, reason, note, lines:[line]}); ivApplied(res.entries||[]); close(); MC.toast("Saved: "+r.name+" "+ivLastTxt(res.entries&&res.entries[0]).split(" · ")[1],"ok"); }
@@ -277,12 +287,13 @@ async function ivSaveCounts(){
   const l=el("div","iv-hist"); lines.forEach(x=>l.append(el("div",null,x.name+": "+ivNum(x.before)+" → "+ivNum(x.qty)+(x._r.pend&&!ivOH()?" (counted "+x._n+", "+x._r.pend+" waiting to ship)":""))));
   const rs=el("select","bt-sel"); ["count","found","lost","damaged","other"].forEach(k=>{ const o=el("option",null,ivReasonTxt(k)); o.value=k; rs.append(o); });
   const nt=el("input","txt"); nt.placeholder="Note (optional, e.g. year-end count)"; nt.maxLength=200;
-  const go=el("button","btn buy","Save "+lines.length); go.type="button";
+  const kits=lines.filter(x=>x.kind==="pp" && /^MS-PK-(STD|ULT)$/.test(x.id) && x.qty>x.before), kb=kits.length?kitBoxTick(kits[0].id,()=>kits.reduce((a,x)=>a+x.qty-x.before,0)):null;
+  const go=el("button","btn buy","Save "+lines.length); go.type="button"; if(kb) l.append(kb.el);
   box.append(l, lblEl("Reason"), rs, lblEl("Note"), nt, rowOf(go, cancelBtn(close)));
   let done=0, keys=[], fixed=null;
   go.onclick=async()=>{
     if(rs.value==="other" && !nt.value.trim()){ MC.toast("Add a short note when the reason is Other","bad"); return; }
-    if(!fixed){ fixed={reason:rs.value, note:nt.value.trim()}; rs.disabled=true; nt.disabled=true; }
+    if(!fixed){ fixed={reason:rs.value, note:nt.value.trim()}; rs.disabled=true; nt.disabled=true; if(kb){ kits.forEach(x=>x.box=kb.on()); kb.el.querySelector("input").disabled=true; } }
     go.disabled=true; go.textContent="Saving…";
     try{ for(let i=done;i<lines.length;i+=50){ const part=lines.slice(i,i+50).map(({_r,_n,...x})=>x); const b=i/50; keys[b]=keys[b]||ivKey();
         const res=await apiJ("/api/x/inv/adjust",{key:keys[b], reason:fixed.reason, note:fixed.note, lines:part}); ivApplied(res.entries||[]); done+=part.length;

@@ -15,4 +15,5 @@ rep('if (!it) return json({ error: "bad_id" }, 400);\n      const n = +b.n;', 'i
 rep('message: "That supply item isn\'t set up any more." }, 400);\n', 'message: "That supply item isn\'t set up any more." }, 400);\n          if (it.nt) return json({ error: "not_tracked", message: it.name + " isn\'t counted. Tick Count stock in Packaging > Boxes to count it." }, 400);\n')
 rep("    if (d) { it.count = Math.max(0,", "    if (d && it.nt) cost += -d * (+it.cost || 0); // its cost still counts, its stock doesn't\n    else if (d) { it.count = Math.max(0,")
 rep("low: st.items.filter(it => it.low && it.count <= it.low)", "low: st.items.filter(it => !it.nt && it.low && it.count <= it.low)")
+rep("if (c0 != null && isFinite(c0) && r2(n.count - c0))", "if (!n.nt && c0 != null && isFinite(c0) && r2(n.count - c0))") # an old page can't change an uncounted box
 open(p, "w").write(s); print("spliced phase36")

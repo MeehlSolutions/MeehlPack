@@ -78,7 +78,7 @@ function pkgCard(){
   }
   return c;
 }
-async function saveSupplyList(list, remove){ const r=await apiJ("/api/supplies",{action:"save", items:list, remove:remove||[], who:MC.cfg.who||""}); SUP.items=r.items; return r.items; }
+async function saveSupplyList(list, remove){ const r=await apiJ("/api/supplies",{action:"save", items:list, remove:remove||[], who:MC.cfg.who||""}); SUP.items=r.items; if(typeof warn33Sup==="function") warn33Sup(); return r.items; }
 function editBoxes(){
   const m=modal("Boxes", 980); const items=(SUP.items||[]).map(x=>Object.assign({},x));
   const rows=BOXES.map(B=>{ const it=items.find(x=>x.box && norm(x.box)===norm(B.name))||{}; return {orig:B.name, name:B.name, l:B.l, w:B.w, h:B.h, tare:B.tare||"", skus:B.skus||"", count:it.count??0, count0:it.id?it.count:null, low:it.low??10, cost:it.cost??"", lead:it.lead??14, nt:it.id?!!it.nt:/^fx-?123 box$/i.test(B.name)}; });

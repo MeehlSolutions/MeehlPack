@@ -34,6 +34,7 @@ ok(r.low.map(x=>x.name).join()==="8x8x6", "FX-123 box isn't in the low list, a r
 [st,r]=await W("/api/supplies",{action:"save",items:[Object.assign(row("fx-123-box"),{nt:false})]}); ok(!row("fx-123-box").nt, "counting can be turned back on");
 await cron(); ok(!row("fx-123-box").nt, "and the one-time mark doesn't undo that");
 await W("/api/supplies",{action:"save",items:[Object.assign(row("fx-123-box"),{nt:true})]});
+await W("/api/supplies",{action:"save",items:[Object.assign({},row("fx-123-box"),{nt:undefined,count:4,count0:0})]}); ok(row("fx-123-box").count===0 && row("fx-123-box").nt, "an old editor page can't change its number");
 // ----- page -----
 const b=await chromium.launch(); const errs=[];
 const ck=(await worker.fetch(new Request("http://t.local/login",{method:"POST",body:JSON.stringify({pin:"1234"})}),env)).headers.get("set-cookie").split(";")[0];
@@ -58,6 +59,7 @@ ok(await cks.count()===3 && await cks.nth(0).isChecked() && !(await cks.nth(1).i
 await pg.screenshot({path:"/tmp/t56-edit.png"});
 await cks.nth(2).uncheck(); await pg.click("button:text-is('Save boxes')"); await pg.waitForTimeout(900);
 ok(row("8x8x6").nt && row("8x8x6").count===5 && row("fx-123-box").nt && row("trickler-box").count===122 && !row("trickler-box").nt, "unticking another box stops counting it; its number and the other counts stay");
+ok(await pg.locator("#warnBadge").count()===0, "the warning badge updates right after saving");
 await pg.click("button:text-is('Add or edit boxes')"); await pg.waitForTimeout(900); await cks.nth(2).check(); await pg.click("button:text-is('Save boxes')"); await pg.waitForTimeout(900);
 ok(!row("8x8x6").nt && row("8x8x6").count===5, "ticking it again brings the count back");
 await pg.click("button:text-is('Packing recipes')").catch(()=>{}); await pg.waitForTimeout(300);
