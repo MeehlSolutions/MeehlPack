@@ -28,6 +28,7 @@ kv.set("supplies",JSON.stringify({items:[{id:"b1",name:"Box 1",count:42}],log:[]
 const Q={"/api/x/inv/log":"?n=5","/api/ship/get":"?id=se-1","/api/ship/split":"?id=se-1","/api/ship/label":"?id=se-1","/api/ship/labels/for":"?id=se-1","/api/ship/track":"?id=se-1","/api/ship/customs":"?id=se-1","/api/ship/manifest/pdf":"?id=se-1","/api/ship/analytics":"?from=2026-12-01&to=2026-12-02","/api/ship/customer":"?q=smith","/api/history":"?order=1","/api/photo":"?order=1","/api/photo/img":"?key=photo:1:1","/api/setting":"?k=rules","/api/lookup":"?code=1234","/api/stock":"?ids=fcf42a62-c896-4e03-a0d3-6cccc95c9756","/api/x/po/preview":"?n=1","/api/x/pay":"?n=1"};
 OUT=[]; PUTS=[]; const bad=[]; for(const p of paths){ const [s,b]=await R(p+(Q[p]||""),{key}); if([401,403,405].includes(s)||(s===404&&b.error==="not_found"&&!["/api/photo/img","/api/x/po/preview","/api/lookup"].includes(p))||s>=500) bad.push(p+" "+s+" "+JSON.stringify(b).slice(0,90)); }
 ok(!bad.length,"every listed lookup answers ("+paths.length+")"+(bad.length?": "+bad.join(" | "):""));
+kv.set("po:batches",JSON.stringify([{id:"PO1",t:1,people:[{n:"7",em:"a@example.com",tok:"PO1.SECRET",s:{}}]}])); [st,r]=await R("/api/x/po/batches",{key}); ok(st===200&&r.batches[0]&&r.batches[0].people[0].n==="7"&&!JSON.stringify(r).includes("SECRET")&&JSON.stringify((await R("/api/x/po/batches",O))[1]).includes("SECRET"),"release links in pre-order batches stay hidden from keys"); ok(!PUTS.some(k=>/^cost/.test(k)),"lookups don't touch costs");
 ok(!OUT.some(x=>!x.startsWith("GET")),"lookups never write to ShipStation or Squarespace"); console.log("     station keys written by lookups:",[...new Set(PUTS)].join(", ")||"none");
 ok(!(await R("/api/x/ai",{key}))[1].lookups["/api/x/staff"],"staff isn't on the list");
 // ----- not changing -----
@@ -56,6 +57,9 @@ for(let i=0;i<9;i++) await R("/api/ping",{pin:String(5000+i),ip:S,cookie:tiaCk})
 now+=16*60000; ok((await R("/api/ping",{pin:"1111",ip:A}))[0]===200,"opens again after 15 minutes");
 for(let i=0;i<8;i++) await R("/api/ping",{pin:String(8000+i),ip:A}); now+=16*60000; [st,r]=await R("/api/ping",{pin:"1111",ip:A}); ok(st===429&&/44 minutes/.test(r.message),"second lock lasts an hour");
 for(let i=0;i<9;i++) await R("/api/ping",{pin:String(8000+i),ip:"2001:db8:1:2::"+i}); ok((await R("/api/ping",{pin:"1111",ip:"2001:db8:1:2::ff"}))[0]===429,"IPv6 neighbours count together");
+ok((await R("/api/ping",{pin:"1111",ip:"2001:db8:1:3::1"}))[0]===200,"another IPv6 network isn't locked");
+for(let i=0;i<9;i++) await R("/api/ping",{pin:String(8100+i),ip:"2001:db8::"+(i+1)}); ok((await R("/api/ping",{pin:"1111",ip:"2001:db8::ffff"}))[0]===429&&(await R("/api/ping",{pin:"1111",ip:"2001:db8:0:0:9::1"}))[0]===429,"also when the address is written short");
+for(let i=0;i<9;i++) await R("/login",{body:{pin:String(4000+i)},ip:"6.6.6.6",cookie:tiaCk}); ok((await R("/login",{body:{pin:"1111"},ip:"6.6.6.6",cookie:tiaCk}))[0]===200&&(await login("1111","6.6.6.6"))[0]===200,"wrong sign-ins on a signed-in device lock neither its own PIN nor the shop");
 now+=3*86400000; await insts.pinguard.alarm(); ok(!insts.pinguard.st.m.size,"old records are cleaned up"); ok(!kv.has("lf:"+A),"no KV counters left");
 Date.now=realNow;
 // ----- page -----

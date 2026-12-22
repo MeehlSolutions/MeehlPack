@@ -176,6 +176,11 @@ function aiGate(req, url) {
   if (req.method === "POST" && AI_POST.has(url.pathname)) return null;
   return json({ error: "ai_not_here", message: "A key can't do this directly. GET /api/x/ai lists what it can look up and the actions for POST /api/x/ai/do." }, 403);
 }
+// The release links in pre-order emails work without signing in, so their tokens never go to a key
+async function aiRedact(req, url, res) {
+  const w = whoOf(req); if (!w || !w.ai || !url.pathname.startsWith("/api/x/po/") || !(res.headers.get("content-type") || "").includes("json")) return res;
+  return new Response(JSON.stringify(await res.json(), (k, v) => k === "tok" ? undefined : v), { status: res.status, headers: res.headers });
+}
 async function aiApi(req, env, w, b) {
   if (!w || w.ai || w.role !== "admin") return json({ error: "role", message: "Only an Admin can manage Claude's access." }, 403);
   if (!env.PRINTQ) return json({ error: "not_configured", message: "Claude access needs the PRINTQ binding." }, 501);
@@ -220,7 +225,11 @@ async function pinGuardClean(st) {
   for (const [k, r] of await st.list({ prefix: "p:" })) if (now - r.t > 2 * 86400000) await st.delete(k); else left++;
   if (left) await st.setAlarm(now + 86400000);
 }
-function pinIp(req) { const ip = req.headers.get("cf-connecting-ip") || "x"; return ip.includes(":") ? ip.split(":").slice(0, 4).join(":") : ip; } // IPv6: one home or office is a /64
+function pinIp(req) { // IPv6: one home or office is a /64, so its first four groups, written out in full
+  const ip = req.headers.get("cf-connecting-ip") || "x"; if (!ip.includes(":")) return ip;
+  const [h, t] = ip.toLowerCase().split("%")[0].split("::"), a = h ? h.split(":") : [], z = t ? t.split(":") : [], g = t === undefined ? a : [...a, ...Array(Math.max(0, 8 - a.length - z.length - (/\./.test(ip) ? 1 : 0))).fill("0"), ...z];
+  return g.slice(0, 4).map(x => x.replace(/^0+(?=.)/, "")).join(":");
+}
 async function pinGuard(req, env, pin, fail, uid) {
   if (!env.PRINTQ) return 0;
   try { const r = await env.PRINTQ.get(env.PRINTQ.idFromName("pinguard")).fetch("https://pin/pinguard", { method: "POST", body: JSON.stringify({ key: uid ? "u:" + uid : pinIp(req), pin: clip(pin, 40), fail: !!fail }) }); return (await r.json()).until || 0; }
