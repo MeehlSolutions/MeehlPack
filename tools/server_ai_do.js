@@ -27,7 +27,7 @@ async function aiItems(env, ctx, w, pend) {
   const d = await aiGet(env, ctx, w, "/api/x/inv/all" + (pend ? "" : "?pending=0")), out = [], defs = d.prepack.defs || AI_PACKS, counts = d.prepack.counts || {};
   for (const x of d.inventory) out.push({ kind: "store", id: x.variantId, sku: x.sku || VSKU[x.variantId] || "", name: x.descriptor || x.sku, have: x.unlimited ? null : x.qty, waiting: pend ? (d.pending || {})[x.sku] : undefined });
   for (const k of new Set([...defs.map(x => x.sku), ...Object.keys(counts)])) out.push({ kind: "pp", id: k, sku: k, name: (defs.find(x => x.sku === k) || {}).name || k, have: counts[k] || 0 });
-  for (const x of d.supplies || []) out.push({ kind: "sup", id: x.id, sku: x.id, name: x.name, have: x.count || 0 });
+  for (const x of d.supplies || []) out.push({ kind: "sup", id: x.id, sku: x.id, name: x.name, have: x.nt ? null : x.count || 0, nt: !!x.nt });
   if (d.invErr) out.err = d.invErr;
   out.defs = defs; return out;
 }
@@ -61,7 +61,7 @@ const AI_ACT = {
     async plan(c, a) {
       if (!a.lines.length || a.lines.length > 50) throw aiErr("Send 1 to 50 lines.");
       const items = await c.items(), lines = [], sum = [];
-      for (const l of a.lines) { const it = aiFind(items, l.item); if (!(l.qty >= 0)) throw aiErr("Quantities can't be negative. Use op remove.");
+      for (const l of a.lines) { const it = aiFind(items, l.item); if (it.nt) throw aiErr(it.name + " isn't counted. set_supply with count_stock true starts counting it."); if (!(l.qty >= 0)) throw aiErr("Quantities can't be negative. Use op remove.");
         const op = { add: "inc", remove: "dec", count: "set" }[l.op], to = l.op === "count" ? l.qty : it.have == null ? null : it.have + (l.op === "add" ? l.qty : -l.qty);
         lines.push(Object.assign({ kind: it.kind, op, qty: l.qty, sku: it.sku, name: it.name, before: it.have }, it.kind === "store" ? { vid: it.id } : { id: it.id }));
         sum.push(it.name + aiKindTxt[it.kind] + ": " + (it.have == null ? "not counted" : it.have) + " → " + (to == null ? (l.op === "add" ? "+" : "−") + l.qty : Math.round(to * 100) / 100)); }
@@ -163,9 +163,10 @@ const AI_ACT = {
   set_item: { ok: true, what: "Change one item's settings: reorder point and amount, lead days, buffer, count schedule, vendor, shelf.", args: { sku: aiS("SKU"), reorder_point: aiI("Reorder at"), reorder_qty: aiI("Order this many"), lead_days: aiI("Days to arrive"), buffer: aiI("Kept back from the website"), count_every_days: aiI("Count every this many days"), vendor: aiS("Vendor"), shelf: aiS("Shelf") }, need: ["sku"],
     async plan(c, a) { const sku = a.sku.trim().toUpperCase(), was = ((await c.get("/api/x/inv2/cfg")).cfg || {})[sku], cfg = Object.assign({}, was); for (const [k, f] of Object.entries({ reorder_point: "rp", reorder_qty: "rq", lead_days: "lead", buffer: "buf", count_every_days: "every", vendor: "vendor", shelf: "loc" })) if (a[k] != null) cfg[f] = a[k];
       return { path: "/api/x/inv2/cfg", body: { sku, sq: cfg.sq, cfg }, cmp: { path: "/api/x/inv2/cfg", pick: ["cfg", sku], was }, n: 0, sum: "Settings of " + sku + "\n" + Object.keys(a).filter(k => k !== "sku").map(k => k.replace(/_/g, " ") + ": " + a[k]).join("\n") }; } },
-  set_supply: { ok: true, what: "Add a shipping supply or box, or change its settings. Its count is changed with adjust_counts.", args: { id: aiS("Existing supply id. Leave out for a new one"), name: aiS("Name"), low: aiN("Warn at this many"), box: aiS("Box preset it's used for"), per_label: aiN("Used per label"), lead_days: aiI("Days to arrive"), unit: aiS("Unit"), cost: aiN("Cost each"), count: aiN("Starting count, new ones only") }, need: [],
+  set_supply: { ok: true, what: "Add a shipping supply or box, or change its settings. Its count is changed with adjust_counts.", args: { id: aiS("Existing supply id. Leave out for a new one"), name: aiS("Name"), low: aiN("Warn at this many"), box: aiS("Box preset it's used for"), per_label: aiN("Used per label"), lead_days: aiI("Days to arrive"), unit: aiS("Unit"), cost: aiN("Cost each"), count: aiN("Starting count, new ones only"), count_stock: aiB("false = comes with the product: kept for recipes and rates, never counted or shown as low") }, need: [],
     async plan(c, a) { const was = a.id ? ((await c.get("/api/supplies")).items || []).find(x => x.id === a.id) : null; if (a.id && !was) throw aiErr("No supply " + a.id + ".", "not_found", 404); if (!was && !a.name) throw aiErr("A new supply needs a name.");
       const it = Object.assign({}, was || { count: a.count || 0 }); for (const [k, f] of Object.entries({ name: "name", low: "low", box: "box", per_label: "perLabel", lead_days: "lead", unit: "unit", cost: "cost" })) if (a[k] != null) it[f] = a[k];
+      if (a.count_stock != null) it.nt = !a.count_stock;
       return { path: "/api/supplies", body: { action: "save", items: [it], who: c.w.name }, n: 0, sum: (was ? "Change supply " + was.name : "Add supply " + a.name) + "\n" + Object.keys(a).filter(k => k !== "id" && !(was && k === "count")).map(k => k.replace(/_/g, " ") + ": " + a[k]).join("\n") }; } },
   change_setting: { ok: true, what: "Change a station setting: rules, customs, lowstock, pickup, protect, reorder, mail or recipes. Read it first with /api/setting?k=...", args: { setting: aiE(["rules", "customs", "lowstock", "pickup", "protect", "reorder", "mail", "recipes"], "Which"), value: { description: "The whole new value, in the same form as it is now" } }, need: ["setting", "value"],
     async plan(c, a) { const path = "/api/setting?k=" + a.setting, was = (await c.get(path)).value; if (JSON.stringify(a.value).length > 19000) throw aiErr("That's too long."); if (was != null && a.value != null && (typeof was !== typeof a.value || Array.isArray(was) !== Array.isArray(a.value))) throw aiErr("Keep the same form as the current value (" + (Array.isArray(was) ? "a list" : typeof was === "object" ? "an object" : "a " + typeof was) + ").");

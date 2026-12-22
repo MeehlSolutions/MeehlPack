@@ -49,7 +49,8 @@ function ivRows(){
   }
   const defs=(d.prepack&&Array.isArray(d.prepack.defs))?d.prepack.defs:(typeof DEF_PACKS!=="undefined"?DEF_PACKS:[]);
   for(const k of defs){ const q=(d.prepack.counts||{})[k.sku]||0; rows.push({key:"p:"+k.sku, kind:"pp", id:k.sku, sku:k.sku, name:k.name, opt:"Pre-packed kit (kept by the station)", tracked:true, qty:q, pend:ivOH()?(pend.get(norm(k.sku))||0):0, shelf:q, avail:ivOH()?q-(pend.get(norm(k.sku))||0):undefined, cost:ivCanCost()?prCostOf(k.sku).c:null, last:last[k.sku]||null, inCat:true}); }
-  for(const s of d.supplies||[]){ rows.push({key:"u:"+s.id, kind:"sup", id:s.id, sku:"", name:s.name, opt:"Packing supply"+(s.low?" · low at "+s.low:""), tracked:true, qty:+s.count||0, pend:0, shelf:+s.count||0, low:+s.low||0, cost:null, last:last[s.id]||null, inCat:true}); }
+  for(const s of d.supplies||[]){ const nt=!!s.nt; // nt: comes with the product, not counted (phase 36)
+    rows.push({key:"u:"+s.id, kind:"sup", id:s.id, sku:"", name:s.name, nt, opt:"Packing supply"+(nt?" · comes with the product, not counted":s.low?" · low at "+s.low:""), tracked:!nt, qty:nt?null:+s.count||0, pend:0, shelf:nt?null:+s.count||0, low:nt?0:+s.low||0, cost:null, last:last[s.id]||null, inCat:true}); }
   return rows;
 }
 const ivLowAt=()=>typeof LOWSTOCK!=="undefined"?LOWSTOCK:2;
@@ -171,6 +172,7 @@ function ivRow(r){
     ivValCell(r), el("div","iv-last bt-sub",ivLastTxt(r.last)));
   const a=el("div","iv-act");
   if(r.combo){ a.append(el("span","bt-sub","Count its parts")); row.append(a); return row; }
+  if(r.nt){ row.append(a); return row; } // turned back on in Packaging > Boxes (Count stock)
   if(IV.count){
     if(r.tracked){ const i=el("input","qin iv-cnt"); i.type="number"; i.min="0"; i.step=r.kind==="sup"?"any":"1"; i.inputMode="decimal"; i.placeholder=ivNum(r.shelf); i.value=IV.counted[r.key]!=null?IV.counted[r.key]:""; i.dataset.k=r.key; i.setAttribute("aria-label","Counted on shelf: "+r.name);
       i.oninput=()=>{ if(i.value==="") delete IV.counted[r.key]; else IV.counted[r.key]=i.value; const sb=document.querySelector(".iv-save b"); const n=Object.keys(IV.counted).length; if(sb){ sb.textContent=n?n+" count"+(n===1?"":"s")+" typed":"Type counts to save"; sb.nextSibling.disabled=!n; } diff(); };
@@ -314,7 +316,7 @@ function ivDownload(name, rows){
 }
 function ivCsv(){
   const rows=ivSorted(ivRows().filter(r=>ivSecOf(r)===IV.sec && ivFilterOk(r,IV.f) && ivMatch(r,IV.q)));
-  ivDownload("inventory-"+new Date().toISOString().slice(0,10)+".csv", [["Item","Option","SKU","Squarespace SKU","Type","Store stock","Waiting to ship","On shelf","Unit cost","Value","Last change"]].concat(rows.map(r=>[r.name,r.opt,r.sku,r.sqSku||"",r.kind==="store"?"Store":r.kind==="pp"?"Kit":"Supply",r.tracked?r.qty:"Unlimited",r.pend||0,r.tracked?r.shelf:"",r.cost==null?"":r.cost,r.cost!=null&&r.tracked?Math.round(r.cost*r.shelf*100)/100:"",ivLastTxt(r.last)])));
+  ivDownload("inventory-"+new Date().toISOString().slice(0,10)+".csv", [["Item","Option","SKU","Squarespace SKU","Type","Store stock","Waiting to ship","On shelf","Unit cost","Value","Last change"]].concat(rows.map(r=>[r.name,r.opt,r.sku,r.sqSku||"",r.kind==="store"?"Store":r.kind==="pp"?"Kit":"Supply",r.tracked?r.qty:r.nt?"Not counted":"Unlimited",r.pend||0,r.tracked?r.shelf:"",r.cost==null?"":r.cost,r.cost!=null&&r.tracked?Math.round(r.cost*r.shelf*100)/100:"",ivLastTxt(r.last)])));
 }
 
 // ===== Pricing & margin (Leads and Admins; Patrick, Dec 19: "I want this to be my pricing sheet as well") =====

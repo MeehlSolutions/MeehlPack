@@ -42,21 +42,21 @@ function pkgCard(){
   if(SUP.items==null){ c.append(el("p","hint","Loading…")); loadSupplies(); return c; }
   if(!PKG.rec){ c.append(el("p","hint","Loading…")); loadRecipes(); return c; }
   const items=SUP.items||[];
-  const low=items.filter(it=>it.low && it.count<=it.low);
+  const low=items.filter(supLow);
   if(low.length){ const nb=el("div","note-box"); nb.append(el("b",null,"Running low: "), document.createTextNode(low.map(it=>it.name+" ("+(Math.round(it.count*10)/10)+" left)").join(", "))); c.append(nb); }
   const seg=el("div","seg"); seg.style.marginTop="10px";
   [["boxes","Boxes"],["supplies","Supplies"],["recipes","Packing recipes"]].forEach(([k,t])=>{ const b=el("button",null,t); b.type="button"; b.setAttribute("aria-pressed",String(PKG.tab===k)); b.onclick=()=>{ PKG.tab=k; store.set("pkgTab",k); renderStock(); }; seg.append(b); });
   c.append(seg);
   const t=el("div","bt-table pkg-t"); t.style.marginTop="10px";
-  const stockBtns=it=>{ const a=el("div","row"); a.style.cssText="flex-wrap:wrap;gap:6px"; if(!it) return a;
+  const stockBtns=it=>{ const a=el("div","row"); a.style.cssText="flex-wrap:wrap;gap:6px"; if(!it || it.nt) return a;
     const r=el("button","btn ghost sm","+ Received"); r.type="button"; r.onclick=()=>supQty(it,"adjust");
     const n=el("button","btn ghost sm","Count"); n.type="button"; n.onclick=()=>supQty(it,"set"); a.append(r,n); return a; };
-  const qty=it=>{ const b=el("b",null,it?String(Math.round(it.count*10)/10):"–"); if(it && it.low && it.count<=it.low) b.style.color="var(--bad)"; return b; };
+  const qty=it=>{ if(it && it.nt) return el("span","tag","Not counted"); const b=el("b",null,it?String(Math.round(it.count*10)/10):"–"); if(supLow(it)) b.style.color="var(--bad)"; return b; };
   if(PKG.tab==="boxes"){
     const h=el("div","bt-row bt-h"); ["Box","Size","Empty weight","On hand","Warn at","Cost","",""].forEach(s=>h.append(el("span",null,s))); t.append(h);
     BOXES.forEach(B=>{ const it=items.find(x=>x.box && norm(x.box)===norm(B.name)); const r=el("div","bt-row");
       const nm=el("div"); nm.append(el("b",null,B.name)); const users=(PKG.rec.items||[]).filter(x=>x.boxes.some(b=>b.box===B.name)).length; nm.append(el("div","bt-sub",users?"In "+users+" recipe"+(users===1?"":"s"):"Picked at packing"));
-      r.append(nm, el("span",null,dimTxt(B)), el("span",null,B.tare?MC.fmtOz(B.tare):"–"), qty(it), el("span",null,it&&it.low?String(it.low):"–"), el("span",null,it&&it.cost?money2(it.cost):"–"), stockBtns(it), el("span"));
+      r.append(nm, el("span",null,dimTxt(B)), el("span",null,B.tare?MC.fmtOz(B.tare):"–"), qty(it), el("span",null,it&&it.low&&!it.nt?String(it.low):"–"), el("span",null,it&&it.cost?money2(it.cost):"–"), stockBtns(it), el("span"));
       t.append(r); });
     const ed=el("button","btn","Add or edit boxes"); ed.type="button"; ed.onclick=editBoxes; c.append(t, rowOf(ed));
   } else if(PKG.tab==="supplies"){
@@ -81,14 +81,16 @@ function pkgCard(){
 async function saveSupplyList(list, remove){ const r=await apiJ("/api/supplies",{action:"save", items:list, remove:remove||[], who:MC.cfg.who||""}); SUP.items=r.items; return r.items; }
 function editBoxes(){
   const m=modal("Boxes", 980); const items=(SUP.items||[]).map(x=>Object.assign({},x));
-  const rows=BOXES.map(B=>{ const it=items.find(x=>x.box && norm(x.box)===norm(B.name))||{}; return {orig:B.name, name:B.name, l:B.l, w:B.w, h:B.h, tare:B.tare||"", skus:B.skus||"", count:it.count??0, count0:it.id?it.count:null, low:it.low??10, cost:it.cost??"", lead:it.lead??14}; });
+  const rows=BOXES.map(B=>{ const it=items.find(x=>x.box && norm(x.box)===norm(B.name))||{}; return {orig:B.name, name:B.name, l:B.l, w:B.w, h:B.h, tare:B.tare||"", skus:B.skus||"", count:it.count??0, count0:it.id?it.count:null, low:it.low??10, cost:it.cost??"", lead:it.lead??14, nt:it.id?!!it.nt:/^fx-?123 box$/i.test(B.name)}; });
   const wrap=el("div");
   const draw=()=>{ wrap.textContent="";
-    const h=el("div","bt-row bt-h pkg-e"); ["Name","L","W","H","Empty oz","On hand","Warn at","Cost each","Lead days",""].forEach(s=>h.append(el("span",null,s))); wrap.append(h);
+    const h=el("div","bt-row bt-h pkg-e"); ["Name","L","W","H","Empty oz","Count stock","On hand","Warn at","Cost each","Lead days",""].forEach(s=>h.append(el("span",null,s))); wrap.append(h);
     rows.forEach((r,i)=>{ const row=el("div","bt-row pkg-e");
       const inp=(k,txt)=>{ const x=el("input","bt-oz"); x.type=txt?"text":"number"; x.step="any"; x.value=r[k]??""; x.style.width="100%"; if(txt) x.style.textAlign="left"; x.oninput=()=>{ r[k]=txt?x.value:x.value; }; return x; };
       const rm=el("button","btn ghost sm","✕"); rm.type="button"; rm.title="Remove this box"; rm.onclick=()=>{ rows.splice(i,1); draw(); };
-      row.append(inp("name",true),inp("l"),inp("w"),inp("h"),inp("tare"),inp("count"),inp("low"),inp("cost"),inp("lead"),rm); wrap.append(row); });
+      const ck=el("input"); ck.type="checkbox"; ck.checked=!r.nt; ck.style.justifySelf="center"; ck.setAttribute("aria-label","Count stock of "+(r.name||"this box")); ck.title="Untick for a box that comes with the product: size, weight and recipes stay, but it isn't counted and never shows as low."; ck.onchange=()=>{ r.nt=!ck.checked; draw(); };
+      const cn=inp("count"), lw=inp("low"), ld=inp("lead"); if(r.nt) [cn,lw,ld].forEach(x=>{ x.disabled=true; x.type="text"; x.value="–"; });
+      row.append(inp("name",true),inp("l"),inp("w"),inp("h"),inp("tare"),ck,cn,lw,inp("cost"),ld,rm); wrap.append(row); });
     const add=el("button","btn ghost sm","+ Add a box"); add.type="button"; add.onclick=()=>{ rows.push({name:"",l:"",w:"",h:"",tare:"",count:0,low:10,cost:"",lead:14}); draw(); setTimeout(()=>{ const ins=wrap.querySelectorAll(".pkg-e input[type=text]"); const last=ins[ins.length-1]; if(last) last.focus(); },30); };
     wrap.append(add); };
   const err=el("div","err"); err.hidden=true;
@@ -101,7 +103,7 @@ function editBoxes(){
       const pr=await apiJ("/api/presets",{presets}); BOXES=pr.presets||presets; store.set("boxPresets",JSON.stringify(BOXES));
       // box stock rows: one supply row per box (renames keep their stock)
       const others=items.filter(x=>!x.box);
-      const boxItems=good.map(r=>{ const old=items.find(x=>x.box && (norm(x.box)===norm(r.orig||"") || norm(x.box)===norm(r.name)))||{}; return Object.assign({}, old, {id:old.id||supId(r.name), name:String(r.name).trim(), box:String(r.name).trim(), count:+r.count||0, count0:old.id?r.count0:null, low:+r.low||0, cost:+r.cost||0, lead:+r.lead||0, perLabel:0, unit:"boxes"}); });
+      const boxItems=good.map(r=>{ const old=items.find(x=>x.box && (norm(x.box)===norm(r.orig||"") || norm(x.box)===norm(r.name)))||{}; return Object.assign({}, old, {id:old.id||supId(r.name), name:String(r.name).trim(), box:String(r.name).trim(), count:+r.count||0, count0:old.id?r.count0:null, low:+r.low||0, cost:+r.cost||0, lead:+r.lead||0, perLabel:0, unit:"boxes", nt:!!r.nt}); });
       const kept=new Set(boxItems.map(x=>x.id)); /* phase 32: only boxes taken off here leave the list */
       await saveSupplyList(boxItems.concat(others.map(x=>Object.assign({},x,{count0:x.count}))), items.filter(x=>x.box && !kept.has(x.id)).map(x=>x.id));
       // renamed boxes: keep recipes pointing at them
@@ -109,7 +111,7 @@ function editBoxes(){
       if(ch) await saveRecipes(PKG.rec);
       PROFILES=null; m.close(); renderStock(); MC.toast("Boxes saved","ok");
     }catch(e){ save.disabled=false; err.textContent=errMsg(e); err.hidden=false; } };
-  m.box.append(el("p","hint","Sizes in inches, weights in ounces. Empty weight is added to the scale weight if you set it. On hand drops by one each time a label uses that box."), wrap, err, rowOf(save, cancelBtn(m.close)));
+  m.box.append(el("p","hint","Sizes in inches, weights in ounces. Empty weight is added to the scale weight if you set it. On hand drops by one each time a label uses that box. Untick Count stock for a box that comes with the product (like the FX-123): it still works in recipes and rates, but is never counted or shown as low."), wrap, err, rowOf(save, cancelBtn(m.close)));
   draw();
 }
 function editSuppliesPkg(){
@@ -188,7 +190,7 @@ renderStock=(function(prev){ return function(){ prev(); const v=$("stockView"); 
 (function(){ const s=document.createElement("style"); s.textContent=
   ".pkg-t .bt-row{grid-template-columns:minmax(160px,1.4fr) 140px 110px 80px 80px 90px minmax(170px,1fr) 0;cursor:default;align-items:center}"+
   ".pkg-t .bt-row.pkg-r{grid-template-columns:minmax(180px,1.2fr) minmax(200px,1.4fr) minmax(200px,1.4fr) 0}"+
-  ".pkg-e{grid-template-columns:1.6fr repeat(3,64px) 80px 80px 74px 80px 74px 40px!important;cursor:default!important;align-items:center}"+
+  ".pkg-e{grid-template-columns:1.6fr repeat(3,64px) 80px 66px 80px 74px 80px 74px 40px!important;cursor:default!important;align-items:center}"+
   ".pkg-s{grid-template-columns:1.6fr 110px 80px 74px 90px 90px 74px 40px!important;cursor:default!important;align-items:center}"+
   ".pkg-re{grid-template-columns:minmax(200px,1fr) minmax(260px,1.3fr) minmax(260px,1.3fr) 80px!important;cursor:default!important;align-items:start}"+
   ".pkg-bu{grid-template-columns:200px 1fr!important;cursor:default!important;align-items:start}"+

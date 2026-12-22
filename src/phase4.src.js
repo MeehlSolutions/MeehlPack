@@ -12,6 +12,8 @@ const money0 = v => "$"+Math.round(+v||0).toLocaleString();
 
 // ----- 7. supplies (boxes, tape, labels) -----
 const SUP={items:null, log:[], err:""};
+// Phase 36 (Patrick, Dec 21): a box that comes with the product (FX-123) keeps its size, weight and recipes but isn't counted: nt = not tracked
+const supLow=it=>!!it && !it.nt && it.low>0 && it.count<=it.low;
 function loadSupplies(){ return apiJ("/api/supplies").then(r=>{ SUP.items=r.items||[]; SUP.log=r.log||[]; if(mode==="stock") renderStock(); }).catch(e=>{ SUP.err=errMsg(e); SUP.items=[]; }); }
 function supDefaults(){ return BOXES.filter(b=>!/^fx-?123 box$/i.test(b.name)).map(b=>({name:b.name, box:b.name, count:0, low:10, perLabel:0, lead:14, unit:"boxes"})).concat([{name:"Packing tape", box:"", count:0, low:6, perLabel:0.05, lead:7, unit:"rolls"},{name:"4×6 shipping labels", box:"", count:0, low:200, perLabel:1, lead:7, unit:"labels"}]); }
 function suppliesCard(){
@@ -22,13 +24,13 @@ function suppliesCard(){
   if(SUP.err) c.append(el("div","err",SUP.err));
   if(!SUP.items.length){ c.append(el("p","hint","Not set up yet. Press Set up, then type how many of each box you have.")); return c; }
   const t=el("div");
-  SUP.items.forEach(it=>{ const r=el("div","bt-low"); r.style.gridTemplateColumns="70px 1fr auto"; const lowNow=it.low && it.count<=it.low;
-    const n=el("b",null,String(Math.round(it.count*10)/10)); if(lowNow) n.style.color="var(--bad)";
-    const mid=el("div"); mid.append(el("div",null,it.name), el("div","bt-sub",(it.box?"Used when a label uses \""+it.box+"\"":it.perLabel?it.perLabel+" "+(it.unit||"")+" per label":"Manual only")+(it.low?" · warn at "+it.low:"")+(lowNow?" · LOW":"")));
+  SUP.items.forEach(it=>{ const r=el("div","bt-low"); r.style.gridTemplateColumns="70px 1fr auto"; const lowNow=supLow(it);
+    const n=el("b",null,it.nt?"–":String(Math.round(it.count*10)/10)); if(lowNow) n.style.color="var(--bad)";
+    const mid=el("div"); mid.append(el("div",null,it.name), el("div","bt-sub",(it.box?"Used when a label uses \""+it.box+"\"":it.perLabel?it.perLabel+" "+(it.unit||"")+" per label":"Manual only")+(it.nt?" · not counted":it.low?" · warn at "+it.low:"")+(lowNow?" · LOW":"")));
     const acts=el("div","row"); acts.style.flexWrap="wrap";
     const add=el("button","btn ghost sm","+ Received"); add.type="button"; add.onclick=()=>supQty(it,"adjust");
     const set=el("button","btn ghost sm","Count"); set.type="button"; set.onclick=()=>supQty(it,"set");
-    acts.append(add,set); r.append(n,mid,acts); t.append(r); });
+    if(!it.nt) acts.append(add,set); r.append(n,mid,acts); t.append(r); });
   c.append(t); return c;
 }
 function supQty(it, kind){
@@ -74,7 +76,7 @@ function reorderRows(){
     const st=!tracked?"untracked": daysLeft<=lead?"now": daysLeft<=lead+14?"soon":"ok";
     out.push({sku, name:itemName(sku)+(itemOpt(sku)?" · "+itemOpt(sku):""), sold, perWk:rate*7, on, daysLeft, want, st}); }
   // supplies from their own usage log (last 30 days)
-  for(const it of SUP.items||[]){ const used=-(SUP.log||[]).filter(l=>l.id===it.id && l.d<0 && Date.now()-l.t<30*864e5).reduce((a,l)=>a+l.d,0); if(!used) continue;
+  for(const it of SUP.items||[]){ if(it.nt) continue; const used=-(SUP.log||[]).filter(l=>l.id===it.id && l.d<0 && Date.now()-l.t<30*864e5).reduce((a,l)=>a+l.d,0); if(!used) continue;
     const rate=used/30, dl=rate>0?it.count/rate:Infinity, ld=it.lead||7;
     out.push({sku:"supply", name:it.name+" (supply)", sold:used, perWk:rate*7, on:it.count, daysLeft:dl, want:Math.max(0,Math.ceil(rate*(ld+30)-it.count)), st:(dl<=ld || (it.low && it.count<=it.low))?"now":dl<=ld+14?"soon":"ok", supply:true}); }
   const ord={now:0, soon:1, ok:2, untracked:3}; return out.sort((a,b)=>ord[a.st]-ord[b.st] || (a.daysLeft??1e9)-(b.daysLeft??1e9) || b.perWk-a.perWk);
