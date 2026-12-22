@@ -40,7 +40,7 @@ function supQty(it, kind){
   box.append(el("p","hint",kind==="set"?"How many are on the shelf right now.":"How many just came in. They're added to the count."), n, rowOf(go,cancelBtn(close))); setTimeout(()=>n.focus(),50);
 }
 function editSupplies(){
-  const list=(SUP.items&&SUP.items.length?SUP.items:supDefaults()).map(x=>Object.assign({},x));
+  const list=(SUP.items&&SUP.items.length?SUP.items:supDefaults()).map(x=>Object.assign({},x,x.id?{count0:x.count}:{})); const gone=[]; /* phase 32: a save changes a count only when it was edited here, and removes only rows removed here */
   const {box,close}=modal("Shipping supplies", 820);
   const draw=()=>{ box.querySelectorAll(".sup-ed").forEach(x=>x.remove());
     const wrap=el("div","sup-ed"); wrap.style.cssText="display:grid;gap:8px";
@@ -49,12 +49,12 @@ function editSupplies(){
       const inp=(k,type,w)=>{ const x=el("input","bt-oz"); x.type=type||"number"; x.step="any"; x.value=it[k]??""; x.style.width=w||"100%"; x.oninput=()=>{ it[k]=type==="text"?x.value:+x.value; }; return x; };
       const nm=inp("name","text"); nm.style.textAlign="left";
       const bx=el("select","bt-sel sm"); bx.append(new Option("(none)","")); BOXES.forEach(b=>bx.append(new Option(b.name,b.name))); bx.value=it.box||""; bx.onchange=()=>{ it.box=bx.value; };
-      const rm=el("button","btn ghost sm","✕"); rm.type="button"; rm.onclick=()=>{ list.splice(i,1); draw(); };
+      const rm=el("button","btn ghost sm","✕"); rm.type="button"; rm.onclick=()=>{ if(it.id) gone.push(it.id); list.splice(i,1); draw(); };
       r.append(nm,bx,inp("count"),inp("low"),inp("perLabel"),inp("lead"),rm); wrap.append(r); });
     const add=el("button","btn ghost sm","Add a supply"); add.type="button"; add.onclick=()=>{ list.push({name:"",box:"",count:0,low:0,perLabel:0,lead:7,unit:""}); draw(); };
     wrap.append(add); box.insertBefore(wrap, box.lastElementChild); };
   const save=el("button","btn","Save"); save.type="button";
-  save.onclick=()=>apiJ("/api/supplies",{action:"save", items:list.filter(x=>x.name), who:MC.cfg.who||""}).then(r=>{ SUP.items=r.items; close(); renderStock(); MC.toast("Supplies saved","ok"); }).catch(e=>MC.toast(errMsg(e),"bad"));
+  save.onclick=()=>apiJ("/api/supplies",{action:"save", items:list.filter(x=>x.name), remove:gone, who:MC.cfg.who||""}).then(r=>{ SUP.items=r.items; close(); renderStock(); MC.toast("Supplies saved","ok"); }).catch(e=>MC.toast(errMsg(e),"bad"));
   box.append(el("p","hint","Box rows come off by one each time a label is bought with that box preset. \"Per label\" takes that much off every label (tape ≈ 0.05 roll, 1 label). Lead days = how long a reorder takes to arrive."), rowOf(save,cancelBtn(close)));
   draw();
 }

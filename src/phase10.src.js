@@ -78,10 +78,10 @@ function pkgCard(){
   }
   return c;
 }
-async function saveSupplyList(list){ const r=await apiJ("/api/supplies",{action:"save", items:list, who:MC.cfg.who||""}); SUP.items=r.items; return r.items; }
+async function saveSupplyList(list, remove){ const r=await apiJ("/api/supplies",{action:"save", items:list, remove:remove||[], who:MC.cfg.who||""}); SUP.items=r.items; return r.items; }
 function editBoxes(){
   const m=modal("Boxes", 980); const items=(SUP.items||[]).map(x=>Object.assign({},x));
-  const rows=BOXES.map(B=>{ const it=items.find(x=>x.box && norm(x.box)===norm(B.name))||{}; return {orig:B.name, name:B.name, l:B.l, w:B.w, h:B.h, tare:B.tare||"", skus:B.skus||"", count:it.count??0, low:it.low??10, cost:it.cost??"", lead:it.lead??14}; });
+  const rows=BOXES.map(B=>{ const it=items.find(x=>x.box && norm(x.box)===norm(B.name))||{}; return {orig:B.name, name:B.name, l:B.l, w:B.w, h:B.h, tare:B.tare||"", skus:B.skus||"", count:it.count??0, count0:it.id?it.count:null, low:it.low??10, cost:it.cost??"", lead:it.lead??14}; });
   const wrap=el("div");
   const draw=()=>{ wrap.textContent="";
     const h=el("div","bt-row bt-h pkg-e"); ["Name","L","W","H","Empty oz","On hand","Warn at","Cost each","Lead days",""].forEach(s=>h.append(el("span",null,s))); wrap.append(h);
@@ -101,8 +101,9 @@ function editBoxes(){
       const pr=await apiJ("/api/presets",{presets}); BOXES=pr.presets||presets; store.set("boxPresets",JSON.stringify(BOXES));
       // box stock rows: one supply row per box (renames keep their stock)
       const others=items.filter(x=>!x.box);
-      const boxItems=good.map(r=>{ const old=items.find(x=>x.box && (norm(x.box)===norm(r.orig||"") || norm(x.box)===norm(r.name)))||{}; return Object.assign({}, old, {id:old.id||supId(r.name), name:String(r.name).trim(), box:String(r.name).trim(), count:+r.count||0, low:+r.low||0, cost:+r.cost||0, lead:+r.lead||0, perLabel:0, unit:"boxes"}); });
-      await saveSupplyList(boxItems.concat(others));
+      const boxItems=good.map(r=>{ const old=items.find(x=>x.box && (norm(x.box)===norm(r.orig||"") || norm(x.box)===norm(r.name)))||{}; return Object.assign({}, old, {id:old.id||supId(r.name), name:String(r.name).trim(), box:String(r.name).trim(), count:+r.count||0, count0:old.id?r.count0:null, low:+r.low||0, cost:+r.cost||0, lead:+r.lead||0, perLabel:0, unit:"boxes"}); });
+      const kept=new Set(boxItems.map(x=>x.id)); /* phase 32: only boxes taken off here leave the list */
+      await saveSupplyList(boxItems.concat(others.map(x=>Object.assign({},x,{count0:x.count}))), items.filter(x=>x.box && !kept.has(x.id)).map(x=>x.id));
       // renamed boxes: keep recipes pointing at them
       let ch=false; for(const r of good){ if(r.orig && r.orig!==r.name.trim()){ (PKG.rec.items||[]).forEach(x=>x.boxes.forEach(b=>{ if(b.box===r.orig){ b.box=r.name.trim(); ch=true; } })); if(PKG.rec.boxUse&&PKG.rec.boxUse[r.orig]){ PKG.rec.boxUse[r.name.trim()]=PKG.rec.boxUse[r.orig]; delete PKG.rec.boxUse[r.orig]; ch=true; } } }
       if(ch) await saveRecipes(PKG.rec);
@@ -113,7 +114,7 @@ function editBoxes(){
 }
 function editSuppliesPkg(){
   const m=modal("Supplies", 900); const items=(SUP.items||[]).map(x=>Object.assign({},x));
-  const rows=items.filter(x=>!x.box); const boxRows=items.filter(x=>x.box);
+  const rows=items.filter(x=>!x.box).map(x=>Object.assign(x,{count0:x.count})); const boxRows=items.filter(x=>x.box).map(x=>Object.assign(x,{count0:x.count})); const had32=rows.map(x=>x.id);
   if(!rows.length) rows.push({name:"Packing tape", unit:"feet", count:0, low:200, perLabel:0, cost:0, lead:7},{name:"Bubble wrap", unit:"feet", count:0, low:50, perLabel:0, cost:0, lead:7},{name:"4×6 shipping labels", unit:"labels", count:0, low:200, perLabel:1, cost:0, lead:7});
   const wrap=el("div");
   const draw=()=>{ wrap.textContent="";
@@ -128,7 +129,7 @@ function editSuppliesPkg(){
   const save=el("button","btn","Save supplies"); save.type="button";
   save.onclick=async()=>{ const good=rows.filter(r=>String(r.name).trim()).map(r=>Object.assign({}, r, {id:r.id||supId(r.name), name:String(r.name).trim(), box:"", count:+r.count||0, low:+r.low||0, perLabel:+r.perLabel||0, cost:+r.cost||0, lead:+r.lead||0}));
     const ids=good.map(r=>r.id); if(new Set(ids).size!==ids.length){ err.textContent="Two supplies have the same name."; err.hidden=false; return; }
-    save.disabled=true; try{ await saveSupplyList(boxRows.concat(good)); m.close(); renderStock(); MC.toast("Supplies saved","ok"); }catch(e){ save.disabled=false; err.textContent=errMsg(e); err.hidden=false; } };
+    save.disabled=true; try{ await saveSupplyList(boxRows.concat(good), had32.filter(id=>id && !ids.includes(id))); m.close(); renderStock(); MC.toast("Supplies saved","ok"); }catch(e){ save.disabled=false; err.textContent=errMsg(e); err.hidden=false; } };
   m.box.append(el("p","hint","Use any unit you like (feet of tape, sheets, each). “Every label” takes that much off with every label, whatever is in the box (e.g. 1 shipping label). Use Packing recipes for supplies that depend on the product."), wrap, err, rowOf(save, cancelBtn(m.close)));
   draw();
 }

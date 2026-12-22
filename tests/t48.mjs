@@ -285,4 +285,22 @@ ok(q(TRK)===tk0-1, "ShipStation's first Trickler product (SQ5865384) comes off t
 ships["se-81"]=S("se-81","5081",MAN,"label_purchased",now-600e3,[it("ZZ-UNKNOWN-2",1)]); labels.push(L("se-81",now)); J("shipdec:cron",{at:0,idle:false}); await cron();
 [st,r]=await W("/api/x/inv2/cfg"); ok(r.unmatched && r.unmatched.length===2 && kv.has("unm:se-80") && kv.has("unm:se-81"), "each shipment keeps its own record ("+(r.unmatched&&r.unmatched.length)+")"); r.unmatched=r.unmatched.filter(u=>u.number==="5080");
 ok(r.unmatched && r.unmatched.length===1 && r.unmatched[0].sku==="ZZ-UNKNOWN-1" && r.unmatched[0].qty===2, "the unknown code is listed, invoice lines are not ("+JSON.stringify(r.unmatched)+")");
+// Phase 32: adding a box in the Boxes editor must not zero the other counts or drop rows (Patrick, Dec 21)
+const supNow=()=>{ const d=store.get("doc:supplies"); return d||JSON.parse(kv.get("supplies")); };
+J("supplies",{items:[{id:"small-box",name:"Small box",box:"Small box",count:40,low:10},{id:"big-box",name:"Big box",box:"Big box",count:25,low:10},{id:"packing-tape",name:"Packing tape",box:"",count:7,low:2}],log:[]});
+// an editor whose page had no list: every box at 0, no count0, the tape row not sent
+[st,r]=await W("/api/supplies",{action:"save",items:[{id:"small-box",name:"Small box",box:"Small box",count:0,low:10},{id:"big-box",name:"Big box",box:"Big box",count:0,low:12},{name:"New box",box:"New box",count:0,low:10}]});
+{ const m=Object.fromEntries(r.items.map(x=>[x.id,x])); ok(st===200 && m["small-box"].count===40 && m["big-box"].count===25 && m["big-box"].low===12 && m["packing-tape"] && m["packing-tape"].count===7 && m["new-box"], "a save from a page with no list keeps every count and row, adds the new box, takes the setting change ("+JSON.stringify(r.items.map(x=>[x.id,x.count]))+")"); }
+// an edited count applies as a difference; a removed row goes only when named
+[st,r]=await W("/api/supplies",{action:"save",items:[{id:"small-box",name:"Small box",box:"Small box",count:45,count0:38,low:10}],remove:["new-box"]});
+{ const m=Object.fromEntries(r.items.map(x=>[x.id,x])); ok(m["small-box"].count===47 && !m["new-box"] && m["big-box"] && m["packing-tape"], "an edited count moves by what was typed (38 to 45 on a saved 40 = 47); only the named row is removed"); }
+// one time: counts a save had zeroed come back from the count history, less the labels since; a dropped row returns
+now+=60e3;
+await W("/api/x/inv/adjust",{reason:"count", key:"cnt-0000-0090", lines:[{kind:"sup", id:"small-box", op:"set", qty:60, name:"Small box"},{kind:"sup", id:"big-box", op:"set", qty:30, name:"Big box"},{kind:"sup", id:"packing-tape", op:"set", qty:9, name:"Packing tape"}]});
+{ const d=supNow(); now+=60e3; d.log.push({t:now,id:"small-box",d:-1,what:"label #1"},{t:now,id:"small-box",d:-1,what:"label #2"}); d.items=d.items.filter(x=>x.id!=="packing-tape").map(x=>Object.assign(x,{count:0})); d.items.push({id:"brand-new",name:"Brand new",box:"Brand new",count:0,low:10}); store.set("doc:supplies",d); kv.set("supplies",JSON.stringify(d)); }
+kv.delete("supfix1"); now+=60e3; await cron();
+{ const m=Object.fromEntries(supNow().items.map(x=>[x.id,x])); ok(m["small-box"].count===58 && m["big-box"].count===30 && m["packing-tape"] && m["packing-tape"].count===9 && m["brand-new"] && m["brand-new"].count===0, "zeroed counts are back (60 counted - 2 labels = 58, 30), the dropped tape row is back at 9, the new box stays ("+JSON.stringify(supNow().items.map(x=>[x.id,x.count]))+")"); }
+[st,r]=await W("/api/x/inv2/supfix"); ok(r.fix && r.fix.n===3, "the fix reports 3 rows ("+(r.fix&&r.fix.n)+")");
+ok(log().filter(e=>e.src==="supfix").length===3, "history shows each one put back");
+kv.delete("supfix1"); now+=60e3; await cron(); { const m=Object.fromEntries(supNow().items.map(x=>[x.id,x])); ok(m["small-box"].count===58 && m["big-box"].count===30, "running it again changes nothing"); }
 console.log(fails?"FAILED "+fails:"ALL PASS"); process.exit(fails?1:0);

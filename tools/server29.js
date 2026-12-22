@@ -100,6 +100,36 @@ async function supOwnBox30(env) {
   if (st && Array.isArray(st.items)) { const keep = st.items.filter(it => !(OWNBOX30.test(String(it.box || "")) || OWNBOX30.test(String(it.name || "")))); n = st.items.length - keep.length; if (n) { st.items = keep; await kvPut(env, "supplies", st); } }
   await kvPut(env, "sup:ownbox1", { t: Date.now(), n }); return n;
 }
+// One time (Dec 21): a supplies editor save from a page with an old or empty list put counts back or dropped rows
+// (Patrick: "Where did all of the boxes that I had already counted in inventory go?"). The history still has every
+// count. For each supply counted since Dec 20: the last count, plus what labels and receipts changed after it, is what
+// the count should be. A row that is gone comes back; a count that differs is put right. Box presets with no row come
+// back at 0. Nothing else is touched. KV supfix1 holds the report.
+async function supFix33(env) {
+  if (!env.PACK_KV || (await kvGet(env, "supfix1", null))) return null;
+  const st = await kvGet(env, "supplies", null); if (!st || !Array.isArray(st.items)) { await kvPut(env, "supfix1", { t: Date.now(), n: 0, none: true }); return 0; }
+  st.log = st.log || []; const T0 = Date.parse("2026-12-20T08:00:00Z"), t = Date.now(), r2 = v => Math.round(v * 100) / 100;
+  const sid = n => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
+  const presets = await kvGet(env, "presets", null); const boxOf = {}; for (const p of Array.isArray(presets) ? presets : []) if (p && p.name && !OWNBOX30.test(p.name)) boxOf[sid(p.name)] = p.name;
+  const last = {}; for (const e of await kvGet(env, "invlog", [])) if (e.kind === "sup" && e.id && e.op === "set" && e.t >= T0 && e.after != null) last[e.id] = e;
+  const byId = {}; for (const it of st.items) byId[it.id] = it; const done = [], entries = [];
+  const full = st.log.length >= 600 ? st.log[0].t : 0; // the supplies log only goes back this far
+  for (const [id, S] of Object.entries(last)) {
+    if (OWNBOX30.test(String(S.name || ""))) continue;
+    const want = Math.max(0, r2(S.after + st.log.filter(l => l.id === id && l.t > S.t && !/^(removed|restored)/.test(l.what || "")).reduce((a, l) => a + (+l.d || 0), 0)));
+    const it = byId[id];
+    if (!it) { const box = boxOf[id] || ""; const n = { id, name: clip(S.name || box || id, 60), count: want, low: box ? 10 : 0, box, perLabel: 0, lead: box ? 14 : 7, unit: box ? "boxes" : "", cost: 0 }; st.items.push(n); byId[id] = n;
+      done.push({ id, name: n.name, before: null, after: want }); st.log.push({ t, id, d: want, what: "restored", who: "Station" }); }
+    else if (r2(it.count) !== want && !(full && full > S.t)) { const before = it.count; it.count = want; done.push({ id, name: it.name, before, after: want }); st.log.push({ t, id, d: r2(want - before), what: "restored", who: "Station" }); }
+    else continue;
+    const d = done[done.length - 1];
+    entries.push({ t, key: "supfix1-" + id, who: "Station", kind: "sup", id, name: clip(d.name, 120), op: "set", qty: want, before: d.before, after: want, reason: "count", src: "supfix", note: "Put back from the count on " + dayKey(new Date(S.t)) + (d.before == null ? " (the row had been dropped by a supplies save)" : " (a supplies save had changed it)") });
+  }
+  for (const [id, name] of Object.entries(boxOf)) if (!byId[id] && !st.items.some(x => x.box && sid(x.box) === id)) { st.items.push({ id, name, count: 0, low: 10, box: name, perLabel: 0, lead: 14, unit: "boxes", cost: 0 }); done.push({ id, name, before: null, after: 0, nocount: true }); }
+  if (done.length) { st.log = st.log.slice(-600); await kvPut(env, "supplies", st); if (entries.length) await invLogAdd(env, entries); }
+  await kvPut(env, "supfix1", { t, n: done.length, items: done.slice(0, 200) });
+  return done.length;
+}
 // One time (Dec 21): receipts from Dec 20 on that never reached the count. The Receive page left a not-counted item
 // alone unless "Switch to count" was ticked, and a PO receipt skipped not-counted lines. Each missed receipt is added
 // once (the stock library remembers the key), and the history says where it came from.
@@ -144,6 +174,7 @@ async function counted31(env, marks) { // marks: [{ k, c?, f? }]
 async function autoPush29(env) {
   try { await recvFix31(env); } catch (e) { console.log("recvFix31", e && e.message); }
   try { await skuFix32(env); } catch (e) { console.log("skuFix32", e && e.message); }
+  try { await supFix33(env); } catch (e) { console.log("supFix33", e && e.message); }
   try { await supOwnBox30(env); } catch (e) { console.log("supOwnBox30", e && e.message); }
   if (!env.PACK_KV || !env.SQUARESPACE_API_KEY || !(await onhand27(env))) return { skip: true };
   const last = await kvGet(env, "push29", null); if (last && Date.now() - last.at < 20 * 60e3) return { skip: true };
@@ -274,6 +305,7 @@ async function x29(req, env, url, w, b) {
       await counted31(env, ks.map(k => ({ k, c: Date.now(), f: Date.now() }))); return json({ ok: true, n: ks.length, counted: await kvGet(env, "counted", {}) });
     }
     if (op === "recvfix" && req.method === "GET") return json({ fix: await kvGet(env, "recvfix1", null) });
+    if (op === "supfix" && req.method === "GET") return json({ fix: await kvGet(env, "supfix1", null) });
     if (op === "skufix" && req.method === "GET") return json({ fix: await kvGet(env, "skufix1", null) });
     if (op === "hold") {
       const all = await kvGet(env, "holds", {});
