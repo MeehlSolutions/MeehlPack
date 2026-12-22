@@ -55,6 +55,7 @@ const aiAdjUndo = entries => { // the opposite change, not the old number, so sa
   return l.length ? { type: "adjust", lines: l } : null; };
 const aiAdjOut = r => ({ items: (r.entries || []).map(e => ({ item: e.sku || e.id, name: e.name, before: e.before, after: e.after })), squarespace: r.pushed });
 const aiDims = { weight_oz: aiN("Total weight in ounces"), length: aiN("Box length, inches"), width: aiN("Box width, inches"), height: aiN("Box height, inches") };
+const aiKitBox = (id, n) => KITS37.test(id) ? "\n" + n + " × " + KITBOX37 + " box comes off the box count" : "";
 const AI_ACT = {
   adjust_counts: { what: "Change counts of products, kits, shipping supplies or boxes: add, remove, or count (set to the number on the shelf).",
     args: { lines: aiL({ item: aiS(AI_ITEM), op: aiE(["add", "remove", "count"], "count sets the number"), qty: aiN("How many") }, ["item", "op", "qty"], "One line per item, 50 at most"), reason: aiE(["received", "found", "returned", "count", "damaged", "sample", "lost", "personal", "other"], "Why"), note: aiS("Short note for the history. Needed when the reason is other") }, need: ["lines", "reason"],
@@ -80,16 +81,16 @@ const AI_ACT = {
     } },
   check_in_kits: { what: "Add kits that are already packed and on the shelf. Part counts aren't touched (use build_kits when parts were used now).", args: { kit: aiS("Kit SKU, such as MS-PK-STD"), qty: aiI("How many"), note: aiS("Note") }, need: ["kit", "qty"],
     async plan(c, a) { const it = await c.kit(a.kit); if (!(a.qty > 0 && a.qty <= 500)) throw aiErr("1 to 500 kits.");
-      return { path: "/api/x/inv/adjust", body: { reason: "found", note: "Checked in kits" + (a.note ? ": " + a.note : ""), key: c.key, lines: [{ kind: "pp", id: it.id, op: "inc", qty: a.qty, sku: it.sku, name: it.name }] }, n: 1, sum: "Check in " + a.qty + " × " + it.name + " (" + it.have + " → " + (it.have + a.qty) + ")", undo: r => aiAdjUndo(r.entries), out: aiAdjOut }; } },
+      return { path: "/api/x/inv/adjust", body: { reason: "found", note: "Checked in kits" + (a.note ? ": " + a.note : ""), key: c.key, lines: [{ kind: "pp", id: it.id, op: "inc", qty: a.qty, sku: it.sku, name: it.name, box: true }] }, n: 1, sum: "Check in " + a.qty + " × " + it.name + " (" + it.have + " → " + (it.have + a.qty) + ")" + aiKitBox(it.id, a.qty), undo: r => aiAdjUndo(r.entries), out: aiAdjOut }; } },
   build_kits: { what: "Record kits just packed from loose parts: kits go up and their counted parts come off.", args: { kit: aiS("Kit SKU, such as MS-PK-ULT"), qty: aiI("How many kits"), use: aiSL("When a part has a choice (such as the cup's handle color), the SKU used") }, need: ["kit", "qty"],
     async plan(c, a) {
       const items = await c.items(), it = await c.kit(a.kit), def = items.defs.find(d => d.sku === it.id); if (!def) throw aiErr("That kit has no parts list."); if (!(a.qty > 0 && a.qty <= 500)) throw aiErr("1 to 500 kits.");
-      const use = (a.use || []).map(s => s.toUpperCase()), lines = [{ kind: "pp", id: it.id, op: "inc", qty: a.qty, sku: it.sku, name: it.name }], sum = ["Build " + a.qty + " × " + it.name + " (" + it.have + " → " + (it.have + a.qty) + "). Parts used:"];
+      const use = (a.use || []).map(s => s.toUpperCase()), lines = [{ kind: "pp", id: it.id, op: "inc", qty: a.qty, sku: it.sku, name: it.name, box: true }], sum = ["Build " + a.qty + " × " + it.name + " (" + it.have + " → " + (it.have + a.qty) + "). Parts used:"];
       for (const p of def.parts) { let sku = p.sku; if (p.any) { sku = p.any.find(s => use.includes(s.toUpperCase())); if (!sku) throw aiErr("Say which one was used for " + (p.label || "a part") + ", in use: " + p.any.join(" or ")); }
         const x = items.find(y => y.kind === "store" && y.sku && c27(y.sku) === c27(sku)), q = p.q * a.qty;
         if (!x || x.have == null) { sum.push(q + " × " + sku + " (not counted, left alone)"); continue; }
         const same = lines.find(l => l.vid === x.id); if (same) same.qty += q; else lines.push({ kind: "store", vid: x.id, op: "dec", qty: q, sku: x.sku, name: x.name, before: x.have }); sum.push(q + " × " + x.name + " (" + x.have + " → " + (x.have - q) + ")"); }
-      return { path: "/api/x/inv/adjust", body: { reason: "kit", note: "Built " + a.qty + " × " + it.name, key: c.key, lines }, n: 1, sum: sum.join("\n"), undo: r => aiAdjUndo(r.entries), out: aiAdjOut };
+      return { path: "/api/x/inv/adjust", body: { reason: "kit", note: "Built " + a.qty + " × " + it.name, key: c.key, lines }, n: 1, sum: sum.join("\n") + aiKitBox(it.id, a.qty), undo: r => aiAdjUndo(r.entries), out: aiAdjOut };
     } },
   hold_stock: { what: "Hold stock for an order or a customer.", args: { item: aiS(AI_ITEM), qty: aiI("How many"), order: aiS("Order number"), for: aiS("Customer or person"), until: aiS("YYYY-MM-DD"), note: aiS("Note") }, need: ["item", "qty"],
     async plan(c, a) { const it = aiFind(await c.items(), a.item); if (it.kind !== "store") throw aiErr("Only store products can be held."); if (!a.order && !a.for) throw aiErr("Say which order or customer it's for.");
