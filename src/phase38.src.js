@@ -39,7 +39,7 @@ function renderFw(v){
   const nw=xBtn("New update",()=>fwNew(),""); if(!lead){ nw.disabled=true; nw.title="Needs a Lead or Admin"; } c.append(rowOf(nw));
   if(!FW.s.rels.length){ c.append(el("p","hint","No updates yet. New update starts with the updater link and the steps from the owner's manual filled in.")); return; }
   const t=el("div","bt-table x-fw"), h=el("div","bt-row bt-h"); ["Version","Status","Started","Emailed","Opened","Clicked"].forEach(s=>h.append(el("span",null,s))); t.append(h);
-  FW.s.rels.forEach(r=>{ const k=r.c, row=el("div","bt-row"), pct=n=>k.sent?n+" ("+Math.round(n*100/k.sent)+"%)":"–"; row.tabIndex=0; row.setAttribute("role","button"); row.onclick=()=>{ FW.ppl=null; if(r.st==="draft"){ if(lead) fwOpen(r); else MC.toast("Drafts need a Lead or Admin","bad"); } else { FW.open=r.id; fwDraw(); } }; row.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); row.onclick(); } };
+  FW.s.rels.forEach(r=>{ const k=r.c, row=el("div","bt-row"), pct=n=>k.sent?n+" ("+Math.round(n*100/k.sent)+"%)":"–"; row.tabIndex=0; row.setAttribute("role","button"); row.onclick=()=>{ FW.ppl=null; FW.off=new Set(); if(r.st==="draft"){ if(lead) fwOpen(r); else MC.toast("Drafts need a Lead or Admin","bad"); } else { FW.open=r.id; fwDraw(); } }; row.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); row.onclick(); } };
     row.append(el("b",null,r.ver||"No version yet"), stTag(FW_ST,r.st), el("span","bt-sub",fmtDT(r.start||r.ed||r.t)+" · "+(r.sentBy||r.by||"")), el("span",null,r.st==="draft"?"–":k.sent+" of "+k.n), el("span",null,pct(k.o)), el("span",null,pct(k.c))); t.append(row); });
   c.append(t);
 }

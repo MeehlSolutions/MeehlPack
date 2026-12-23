@@ -97,9 +97,15 @@ async function fwDO(st, req) {
   const vals = async p => [...(await st.list({ prefix: p })).values()], rel = b.rid ? await st.get("r:" + b.rid) : null, qk = em => "q:" + b.rid + ":" + em;
   if (b.op === "state") {
     const rs = (await vals("r:")).sort((x, y) => y.t - x.t);
-    for (const r of rs.slice(0, 20)) { const c = r.c = { n: 0, wait: 0, sent: 0, fail: 0, out: 0, unsure: 0, o: 0, c: 0 }; for (const q of await vals("q:" + r.id + ":")) { c.n++; c[q.st === "busy" ? "wait" : q.st]++; if (q.o) c.o++; if (q.c) c.c++; } }
-    return J({ rels: rs.slice(0, 20), out: await vals("x:"), inc: await vals("i:"), cfg: Object.assign({ daily: 80 }, await st.get("cfg")), today: (await st.get("d:" + b.day)) || 0, hold: (await st.get("hold")) === b.day });
+    for (const r of rs) { const c = r.c = { n: 0, wait: 0, sent: 0, fail: 0, out: 0, unsure: 0, o: 0, c: 0 }; for (const q of await vals("q:" + r.id + ":")) { c.n++; c[q.st === "busy" ? "wait" : q.st]++; if (q.o) c.o++; if (q.c) c.c++; } }
+    return J({ rels: rs, out: await vals("x:"), inc: await vals("i:"), cfg: Object.assign({ daily: 80 }, await st.get("cfg")), today: (await st.get("d:" + b.day)) || 0, hold: (await st.get("hold")) === b.day });
   }
+  if (b.op === "live") return J({ sending: (await vals("r:")).some(r => r.st === "sending"), cfg: Object.assign({ daily: 80 }, await st.get("cfg")), hold: (await st.get("hold")) === b.day });
+  // One count for both kinds of email: d: firmware, p: pre-orders. Room is checked and taken in the same step
+  const num = async k => (await st.get(k)) || 0, add = async (k, n) => st.put(k, Math.max(0, (await num(k)) + n)), preN = async () => Math.max(await num("p:" + b.day), b.pre || 0);
+  const drop = async x => { for (let i = 0; i < x.ems.length; i++) await st.delete("m:" + x.id + ":" + i); await st.delete("b:" + x.id); };
+  if (b.op === "take") { const p = await preN(), f = await num("d:" + b.day); if (p + f + b.n > b.limit) return J({ full: true, used: p + f }); await st.put("p:" + b.day, p + b.n); return J({ ok: true }); }
+  if (b.op === "give") { await add("p:" + b.day, -b.n); return J({ ok: true }); }
   if (b.op === "cfg") { await st.put("cfg", { daily: b.daily }); return J({ ok: true }); }
   if (b.op === "save") {
     if (b.rid && !rel) return J({ error: "not_found" }); if (rel && rel.st !== "draft") return J({ error: "sent" });
@@ -124,28 +130,33 @@ async function fwDO(st, req) {
     if ((await st.get("hold")) === b.day) return J(null);
     for (const r of (await vals("r:")).filter(r => r.st === "sending").sort((x, y) => x.start - y.start)) {
       const save = q => st.put("q:" + r.id + ":" + q.em, q), bs = (await vals("b:")).filter(x => x.rid === r.id); let live = false;
-      for (const x of bs) { // handed to Resend with no answer: ask again with the same key, which Resend honors for 24 hours
+      const room = async () => { const d = await num("d:" + b.day); return Math.min(b.daily - d, b.limit - (await preN()) - d); };
+      for (const x of bs) {
         if (now - x.t < 180000) { live = true; continue; }
-        const ppl = (await Promise.all(x.ems.map(em => st.get("q:" + r.id + ":" + em))));
-        if (now - x.first > 82800000) { for (const q of ppl) { q.st = "unsure"; q.err = "No answer from the email service, so this may or may not have gone out"; await save(q); } await st.delete("b:" + x.id); continue; }
-        x.t = now; await st.put("b:" + x.id, x); return J({ bid: x.id, rel: r, people: ppl });
+        const ppl = await Promise.all(x.ems.map(em => st.get("q:" + r.id + ":" + em)));
+        if (!x.load) { for (const q of ppl) { q.st = "wait"; await save(q); } for (const d of x.days) await add("d:" + d, -x.ems.length); await drop(x); continue; } // never handed to Resend
+        // handed to Resend with no answer: send the very same emails again with the same key, which Resend honors for 24 hours
+        if (now - x.first > 82800000) { for (const q of ppl) { q.st = "unsure"; q.err = "No answer from the email service, so this may or may not have gone out"; await save(q); } await drop(x); continue; }
+        if (!x.days.includes(b.day)) { if (x.ems.length > await room()) { live = true; continue; } await add("d:" + b.day, x.ems.length); x.days.push(b.day); } // it may only go out today, so it counts today too
+        x.t = now; await st.put("b:" + x.id, x); return J({ bid: x.id, retry: true, msgs: await Promise.all(x.ems.map((e, i) => st.get("m:" + x.id + ":" + i))) });
       }
       if (live) return J(null);
       const w = []; for (const q of await vals("q:" + r.id + ":")) { if (q.st !== "wait") continue; if (await st.get("x:" + q.em)) { q.st = "out"; await save(q); continue; } w.push(q); }
       if (!w.length) { r.st = "done"; r.end = now; await st.put("r:" + r.id, r); continue; }
-      const d = (await st.get("d:" + b.day)) || 0, room = b.cap - d; if (room <= 0) return J({ full: true });
-      const all = w.filter(q => !q.solo), take = all.length ? all.slice(0, Math.min(25, room)) : w.slice(0, 1);
-      const x = { id: fwRand(), rid: r.id, t: now, first: now, day: b.day, ems: take.map(q => q.em) };
-      for (const q of take) { q.st = "busy"; await save(q); } await st.put("b:" + x.id, x); await st.put("d:" + b.day, d + take.length); return J({ bid: x.id, rel: r, people: take });
+      const left = await room(); if (left <= 0) return J({ full: true });
+      const all = w.filter(q => !q.solo), take = all.length ? all.slice(0, Math.min(25, left)) : w.slice(0, 1);
+      const x = { id: fwRand(), rid: r.id, t: now, first: now, days: [b.day], ems: take.map(q => q.em) };
+      for (const q of take) { q.st = "busy"; await save(q); } await st.put("b:" + x.id, x); await add("d:" + b.day, take.length); return J({ bid: x.id, rel: r, people: take });
     }
     return J(null);
   }
-  if (b.op === "result") {
+  if (b.op === "load") { const x = await st.get("b:" + b.bid); if (!x || x.load) return J({ error: "not_found" }); for (let i = 0; i < b.msgs.length; i++) await st.put("m:" + x.id + ":" + i, b.msgs[i]); x.load = true; await st.put("b:" + x.id, x); return J({ ok: true }); }
+  if (b.op === "result") { // sent, unsure, bad (an address was refused), keep (still no answer to an earlier try), or else back in line
     const x = await st.get("b:" + b.bid); if (!x) return J({ error: "not_found" }); const r = await st.get("r:" + x.rid);
-    for (let i = 0; i < x.ems.length; i++) { const k = "q:" + x.rid + ":" + x.ems[i], q = await st.get(k); if (b.sent) { q.st = "sent"; q.t = now; q.id = (b.ids || [])[i] || ""; } else if (b.bad && x.ems.length === 1) { q.st = "fail"; q.err = b.bad; } else { q.st = "wait"; if (b.bad) q.solo = 1; } await st.put(k, q); }
-    if (!b.sent) await st.put("d:" + x.day, Math.max(0, ((await st.get("d:" + x.day)) || 0) - x.ems.length));
+    if (!b.keep) for (let i = 0; i < x.ems.length; i++) { const k = "q:" + x.rid + ":" + x.ems[i], q = await st.get(k); if (b.sent) { q.st = "sent"; q.t = now; q.id = (b.ids || [])[i] || ""; } else if (b.unsure) { q.st = "unsure"; q.err = b.unsure; } else if (b.bad && x.ems.length === 1) { q.st = "fail"; q.err = b.bad; } else { q.st = "wait"; if (b.bad) q.solo = 1; } await st.put(k, q); }
+    if (!b.sent && !b.unsure && !b.keep) for (const d of x.days) await add("d:" + d, -x.ems.length);
     if (b.hold) await st.put("hold", b.hold); if (b.stop && r && r.st === "sending") { r.st = "paused"; r.err = b.stop; await st.put("r:" + r.id, r); }
-    await st.delete("b:" + b.bid); return J({ ok: true });
+    if (!b.keep) await drop(x); return J({ ok: true });
   }
   // links in the emails
   const t = await st.get("t:" + b.tok); if (!t) return J(null); const k = "q:" + t.rid + ":" + t.em, q = await st.get(k), r = await st.get("r:" + t.rid);
@@ -189,21 +200,27 @@ function fwMsg(set, d, p, base, tok, kind) {
   if (tok) o.headers = { "List-Unsubscribe": "<" + base + "/t/fu/" + tok + ">", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }; return o;
 }
 const fwResend = (env, path, body, key) => fetch("https://api.resend.com/emails" + path, { method: "POST", headers: Object.assign({ authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" }, key ? { "idempotency-key": key } : {}), body: JSON.stringify(body) });
-async function fwToday(env) { if (!env.PRINTQ) return 0; try { return (await fwStore(env, { op: "state", day: dayKey() })).today || 0; } catch (e) { return 0; } }
+// Pre-order emails take their share of the day's allowance here before they send. If the count can't be read, nothing is sent
+async function fwTake(env, n, pre, limit) { if (!env.PRINTQ) return pre + n > limit ? { full: true, used: pre } : { ok: true }; try { return await fwStore(env, { op: "take", day: dayKey(), n, pre, limit }); } catch (e) { return { error: "count" }; } }
+async function fwGive(env, n, day) { if (env.PRINTQ) await fwStore(env, { op: "give", day, n }).catch(() => {}); }
 // Sends the next emails in line, 25 at a time. The cron calls it every 2 minutes, so a long list carries on by itself day after day
 async function fwTick(env, times) {
   if (!env.PRINTQ || !env.RESEND_API_KEY || !env.PACK_KV) return { sent: 0 }; let sent = 0; const day = dayKey();
-  const S = await fwStore(env, { op: "state", day }); if (!S.rels.some(r => r.st === "sending") || S.hold) return { sent };
-  const cap = Math.min(S.cfg.daily, (await poCfg(env)).daily - ((await kvGet(env, "po:day:" + day, { n: 0 })).n || 0)), set = await fwFrom(env); // pre-order emails share the same daily allowance
+  const S = await fwStore(env, { op: "live", day }); if (!S.sending || S.hold) return { sent };
+  const lim = { daily: S.cfg.daily, limit: (await poCfg(env)).daily, pre: (await kvGet(env, "po:day:" + day, { n: 0 })).n || 0 }, set = await fwFrom(env); // pre-order emails share the same daily allowance
   for (let i = 0; i < times; i++) {
-    const c = await fwStore(env, { op: "claim", day, cap }); if (!c || c.full) break;
-    let r, t = ""; try { r = await fwResend(env, "/batch", c.people.map(p => fwMsg(set, c.rel, p, c.rel.base, p.tok, "firmware")), "fw-" + c.bid); t = await r.text(); } catch (e) { break; } // no answer: the claim asks again with the same key
-    let j = {}; try { j = JSON.parse(t); } catch (e) {} const why = clip(j.message || j.name || "HTTP " + r.status, 200);
-    if (r.ok) { await fwStore(env, { op: "result", bid: c.bid, sent: true, ids: (j.data || []).map(x => x && x.id) }); sent += c.people.length; continue; }
-    if (/quota/.test(j.name || "")) { await fwStore(env, { op: "result", bid: c.bid, hold: day }); break; }
-    if (r.status === 429 || r.status >= 500 || j.name === "concurrent_idempotent_requests") break;
-    if (r.status === 400 || r.status === 422) { await fwStore(env, { op: "result", bid: c.bid, bad: why }); continue; } // one bad address refuses the whole batch: try them one by one
-    await fwStore(env, { op: "result", bid: c.bid, stop: "The email service refused it: " + why }); break;
+    const c = await fwStore(env, Object.assign({ op: "claim", day }, lim)); if (!c || c.full) break; const done = x => fwStore(env, Object.assign({ op: "result", bid: c.bid }, x));
+    const msgs = c.msgs || c.people.map(p => fwMsg(set, c.rel, p, c.rel.base, p.tok, "firmware"));
+    if (!c.retry && !(await fwStore(env, { op: "load", bid: c.bid, msgs })).ok) break; // saved first, so a second try is the same to the letter
+    let r, t = ""; try { r = await fwResend(env, "/batch", msgs, "fw-" + c.bid); t = await r.text(); } catch (e) { break; } // no answer: the claim asks again with the same key
+    let j = {}; try { j = JSON.parse(t); } catch (e) {} const why = clip(j.message || j.name || "HTTP " + r.status, 200), keep = !!c.retry; // on a second try a refusal says nothing about the first one
+    if (r.ok) { await done({ sent: true, ids: (j.data || []).map(x => x && x.id) }); sent += msgs.length; continue; }
+    if (/quota/.test(j.name || "")) { await done({ keep, hold: day }); break; }
+    if (r.status === 429) { await done({ keep }); break; } // too fast: back in line, so opt-outs are checked again
+    if (r.status >= 500 || j.name === "concurrent_idempotent_requests") break;
+    if (r.status === 409) { await done({ unsure: "The email service already had this one, so it may or may not have gone out" }); continue; }
+    if (r.status === 400 || r.status === 422) { await done({ bad: why }); continue; } // one bad address refuses the whole batch: try them one by one
+    await done({ keep, stop: "The email service refused it: " + why }); break;
   }
   return { sent };
 }

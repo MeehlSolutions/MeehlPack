@@ -24,6 +24,13 @@ rep('    if (op === "aistore") return aiDO(this.st, req);\n', '    if (op === "a
 rep('ctx.waitUntil(backorderSweep(env, false)', 'ctx.waitUntil(fwTick(env, 2).catch(e => console.log("fw err", e && e.message))); ctx.waitUntil(backorderSweep(env, false)')
 rep('await env.PACK_KV.put(key, out.join("\\n")); months.add(m);', 'await env.PACK_KV.put(key, out.join("\\n")); months.add(m); (meta.ms = meta.ms || {})[m] = Date.now();')
 # pre-order emails and firmware emails share one daily allowance at the email service
-rep('    if ((day.n || 0) + todo.length > cfg.daily) return', '    const fwN = await fwToday(env);\n    if ((day.n || 0) + fwN + todo.length > cfg.daily) return')
-rep('" pre-order emails (" + (day.n || 0) + " sent today)', '" emails (" + ((day.n || 0) + fwN) + " pre-order and firmware emails sent today)')
+i = s.index('    if ((day.n || 0) + todo.length > cfg.daily) return') if "const fwT = await fwTake" not in s else -1
+if i >= 0:
+    j = s.index("\n", i); s = s[:i] + """    const set = Object.assign({ from: "Meehl Solutions <orders@meehlsolutions.com>" }, (await kvGet(env, "set:mail", null)) || {}), fwD = dayKey();
+    const fwT = await fwTake(env, todo.length, day.n || 0, cfg.daily);
+    if (fwT.error) return json({ error: "count", message: "Couldn't check how many emails went out today, so nothing was sent. Try again in a minute." }, 503);
+    if (fwT.full) return json({ error: "daily_limit", message: "That would pass today's limit of " + cfg.daily + " emails (" + fwT.used + " pre-order and firmware emails sent today). Resend's free plan allows 100 a day. Send the rest tomorrow, or raise the limit in Pre-order settings if you upgraded Resend." }, 429);""" + s[j:]
+    k = s.index('    const set = Object.assign({ from:', s.index("if (fwT.full)")); s = s[:k] + s[s.index("\n", k) + 1:]
+OLD = '    if (!r.ok) return json({ error: "send_failed", message: "Resend refused it: " + (rb.message || rb.name || r.status) }, 502);\n    const ids = (rb.data'
+rep(OLD, "    if (!r.ok && r.status < 500) await fwGive(env, todo.length, fwD); // refused for sure: give its share of the day back\n" + OLD)
 open(p, "w").write(s); print("spliced phase38")
