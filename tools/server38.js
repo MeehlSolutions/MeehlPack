@@ -45,14 +45,15 @@ async function fwStep(env) {
   }
   const way = await kvGet(env, "fw:way", null);
   if (!way || Date.now() - way.at > 1800000) {
-    const m = {}, got = new Set(), since = new Date(Date.now() - FW_WAY_DAYS * 86400000).toISOString();
-    for (let page = 1; page <= 20; page++) {
-      const r = await ssSend(env, "GET", "/labels?page_size=100&sort_by=created_at&sort_dir=desc&created_at_start=" + encodeURIComponent(since) + "&page=" + page);
-      for (const l of r.labels || []) { if (!l.shipment_id || l.voided || l.status === "voided" || l.is_return_label) continue; if (l.tracking_status === "delivered") got.add(l.shipment_id); else m[l.shipment_id] = l.tracking_status || "unknown"; }
-      if (!r.pages || page >= r.pages) break;
-    }
-    for (const s of got) delete m[s];
-    await kvPut(env, "fw:way", { at: Date.now(), m });
+    // up to 4 pages a call: a month of labels is too slow to read in one request
+    const t = Date.now(); let w = await kvGet(env, "fw:wayp", null); if (!w || t - w.at > 1800000) w = { at: t, since: new Date(t - FW_WAY_DAYS * 86400000).toISOString(), end: new Date(t).toISOString(), page: 1, pages: 1, m: {}, got: [] };
+    const get = n => ssSend(env, "GET", "/labels?page_size=100&sort_by=created_at&sort_dir=desc&created_at_start=" + encodeURIComponent(w.since) + "&created_at_end=" + encodeURIComponent(w.end) + "&page=" + n), rs = [];
+    if (w.page === 1) { rs.push(await get(1)); w.pages = Math.min(rs[0].pages || 1, 60); w.page = 2; }
+    else { const ns = []; while (ns.length < 4 && w.page <= w.pages) ns.push(w.page++); rs.push(...await Promise.all(ns.map(get))); }
+    for (const l of rs.flatMap(r => r.labels || [])) { if (!l.shipment_id || l.voided || l.status === "voided" || l.is_return_label) continue; if (l.tracking_status === "delivered") w.got.push(l.shipment_id); else w.m[l.shipment_id] = l.tracking_status || "unknown"; }
+    if (w.page <= w.pages) { await kvPut(env, "fw:wayp", w); return { done: false, note: "Checking which packages were delivered (" + (w.page - 1) + " of " + w.pages + ")" }; }
+    for (const s of w.got) delete w.m[s];
+    await kvPut(env, "fw:way", { at: t, m: w.m }); await kvPut(env, "fw:wayp", null);
   }
   // the first pre-orders shipped on the pre-order itself; a real label tells those from ones only marked shipped
   const O = await fwOwners(env), lab = await kvGet(env, "fw:lab", {}), todo = O.rows.filter(x => x.st === "check").flatMap(x => x.sids).filter(s => !(s in lab));
@@ -259,7 +260,7 @@ async function fw38(req, env, url, w, b) {
   }
   const S = await fwStore(env, { op: "state", day: dayKey() }), rel = S.rels.find(r => r.id === rid); if (!rel) return bad("That update isn't there any more.", 404, "not_found");
   if (!/^(draft|done)$/.test(rel.st)) return bad("This update is already being sent.", 409, "busy"); const e = fwBad(rel); if (e) return bad(e);
-  const prog = await fwStep(env); if (!prog.done) return bad("The owner list is still loading. Try again in a moment.", 409, "loading");
+  const t0 = Date.now(); let prog = await fwStep(env); while (!prog.done && prog.note !== "Reading all orders" && Date.now() - t0 < 20000) prog = await fwStep(env); if (!prog.done) return bad("The owner list is still loading. Try again in a moment.", 409, "loading");
   const have = (await fwStore(env, { op: "people", rid })).people.map(q => q.em), list = fwList(await fwOwners(env), S, have, Array.isArray(b.skip) ? b.skip.slice(0, 5000) : []);
   if (list.length !== b.expect) return bad("The owner list changed: it's now " + list.length + " people. Check it and send again.", 409, "changed"); if (!list.length) return bad("No one is left to email.");
   await fwStore(env, { op: "add", rid, people: list, by: w.name, base: url.origin }); await fwTick(env, 1).catch(e => console.log("fw send", e && e.message)); return state({ queued: list.length });
