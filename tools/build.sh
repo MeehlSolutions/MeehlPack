@@ -21,4 +21,5 @@ python3 tools/splice_fedex.py dist/_worker.js; node --check dist/_worker.js; ech
 python3 tools/splice35.py dist/_worker.js; node --check dist/_worker.js; echo BUILD35_OK
 python3 tools/splice36.py dist/_worker.js; node --check dist/_worker.js; echo BUILD36_OK
 python3 tools/splice37.py dist/_worker.js; node --check dist/_worker.js; echo BUILD37_OK
+python3 tools/splice38.py dist/_worker.js; node --check dist/_worker.js; echo BUILD38_OK
 python3 tools/splice_ai.py dist/_worker.js; node --check dist/_worker.js; echo BUILD_AI_OK
