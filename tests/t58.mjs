@@ -22,7 +22,7 @@ for(let i=0;i<55;i++) ss("se-9"+(100+i),2000+i,"2026-09-"+String(1+i%28).padStar
 const mk=(ms)=>{ const by={}; for(const [k,r] of Object.entries(rows)){ const m=r.d.slice(0,7); (by[m]=by[m]||[]).push(k+"\t"+JSON.stringify(r)); } for(const [m,l] of Object.entries(by)) kv.set("cust:m:"+m,l.join("\n")); kv.set("cust:meta",JSON.stringify({v:2,ss:{done:true,page:1,at:now+9e9,since:"2026-12-01T00:00:00Z"},sq:{done:true,count:9,at:now+9e9,since:"2026-12-01T00:00:00Z"},at:now,srcAt:1,n:90,months:Object.keys(by).sort(),...(ms?{ms}:{})})); }; mk();
 kv.set("po:rel",JSON.stringify({303:{t:1}})); kv.set("po:line",JSON.stringify({rows:[{n:"304",st:"bought"},{n:"302",st:"done"}]}));
 // ----- outside services -----
-let mode="ok", OUT=[], byKey=new Map(), delivered=["se-3"];
+let LP=[], LPAGES=7, mode="ok", OUT=[], byKey=new Map(), delivered=["se-3"];
 globalThis.fetch=async(u,i={})=>{ u=String(u); const J=(o,s=200)=>new Response(JSON.stringify(o),{status:s});
   if(u.includes("resend.com")){ const b=JSON.parse(i.body), key=i.headers["idempotency-key"]||"", L=Array.isArray(b)?b:[b]; if(u.endsWith("/batch")&&byKey.has(key)&&byKey.get(key)!==i.body) return J({name:"invalid_idempotent_request",message:"differs"},409);
     if(mode==="quota") return J({name:"daily_quota_exceeded",message:"You have reached your daily email sending quota."},429); if(mode==="rate") return J({name:"rate_limit_exceeded",message:"Too many requests"},429); if(mode==="auth") return J({name:"validation_error",message:"The domain is not verified"},403);
@@ -30,15 +30,16 @@ globalThis.fetch=async(u,i={})=>{ u=String(u); const J=(o,s=200)=>new Response(J
     const seen=byKey.has(key)&&key; if(!seen){ OUT.push(...L.map(m=>({...m,key}))); if(key) byKey.set(key,i.body); } if(mode==="lost") throw new Error("network"); return J({data:L.map((x,n)=>({id:"em-"+n}))}); }
   if(u.includes("squarespace")) return J({inventory:[],result:[],products:[],pagination:{hasNextPage:false}});
   let m; if((m=u.match(/\/labels\?shipment_id=(se-\w+)/))) return J({labels:m[1]==="se-4"?[{label_id:"L",shipment_id:"se-4"}]:[],pages:1});
-  if(u.includes("/labels?")) return J({labels:[{shipment_id:"se-2",tracking_status:"in_transit",status:"completed"},{shipment_id:"se-3",tracking_status:"in_transit",status:"completed"},...delivered.map(s=>({shipment_id:s,tracking_status:"delivered",status:"completed"})),{shipment_id:"se-1",status:"voided",voided:true}],pages:1});
+  if(u.includes("/labels?")){ const pg=+(/[?&]page=(\d+)/.exec(u)||[])[1]||1; LP.push(pg); if(pg!==LPAGES) return J({labels:[{shipment_id:"se-x"+pg,tracking_status:"in_transit",status:"completed"}],pages:LPAGES}); }
+  if(u.includes("/labels?")) return J({labels:[{shipment_id:"se-2",tracking_status:"in_transit",status:"completed"},{shipment_id:"se-3",tracking_status:"in_transit",status:"completed"},...delivered.map(s=>({shipment_id:s,tracking_status:"delivered",status:"completed"})),{shipment_id:"se-1",status:"voided",voided:true}],pages:LPAGES});
   return J({shipments:[],labels:[],total:0,pages:0}); };
 const R=async(path,body,pin="123456",h={},method)=>{ const r=await worker.fetch(new Request("https://meehl.work"+path,{method:method||(body?"POST":"GET"),headers:Object.assign(pin?{"x-pack-pin":pin}:{},{"cf-connecting-ip":"1.1.1.1"},h),body:body?JSON.stringify(body):undefined,redirect:"manual"}),env,{waitUntil(){}}); const t=await r.text(); let j={}; try{ j=JSON.parse(t); }catch(e){} return [r.status,j,r,t]; };
 const cron=async()=>{ now+=120000; const w=[]; await worker.scheduled({},env,{waitUntil:p=>w.push(p)}); await Promise.allSettled(w); };
 const log=console.log; const quiet=async f=>{ console.log=()=>{}; try{ return await f(); }finally{ console.log=log; } };
 for(const [name,role,pin] of [["Tia","packer","1111"],["Mary","lead","2222"]]){ now+=1000; await R("/api/x/staff",{action:"add",name,role,pin}); }
 // ----- owners -----
-let o; for(let i=0;i<20;i++){ [,o]=await R("/api/x/fw/owners"); if(o.prog.done||o.prog.err) break; } const P=Object.fromEntries((o.rows||[]).map(r=>[r.em,r]));
-ok(o.prog.done, "owner list finishes "+JSON.stringify(o.prog));
+let o, most=0; for(let i=0;i<20;i++){ LP=[]; [,o]=await R("/api/x/fw/owners"); most=Math.max(most,LP.length); if(o.prog.done||o.prog.err) break; } const P=Object.fromEntries((o.rows||[]).map(r=>[r.em,r]));
+ok(most<=4&&most>1, "a month of labels is read a few pages at a time ("+most+")"); ok(o.prog.done, "owner list finishes "+JSON.stringify(o.prog));
 ok(P["amy@x.com"]&&P["amy@x.com"].st==="own"&&P["amy@x.com"].q===3&&o.rows.filter(r=>r.em==="amy@x.com").length===1, "two orders, one person, 3 units");
 ok(P["way@x.com"].st==="way" && P["del@x.com"].st==="own", "in the mail waits, delivered counts");
 ok(P["preship@x.com"].st==="own" && P["premark@x.com"].st==="check", "early pre-order: with a label it shipped, without one it's to check");
