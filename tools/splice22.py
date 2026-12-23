@@ -24,7 +24,7 @@ for aud in ['"/api/x/pl/opex": "Changed overhead costs",', '"/api/x/pl/buys": "C
 i = s.index("const PAGE = ") + len("const PAGE = "); j = s.index("\n", i)
 h = json.loads(s[i:j].rstrip().rstrip(";"))
 x = h.index("/* ---------- Orders board: tick many orders"); y = h.index("/* ---------- start ---------- */")
-order = ["batch", "phase2", "phase3", "phase4", "phase5", "phase6", "phase7", "phase8", "phase9", "phase10", "phase11", "phase12", "phase13", "phase14", "phase17", "phase20", "phase15", "phase16", "phase21", "phase22"]
+order = ["batch", "phase2", "phase3", "phase4", "phase5", "phase6", "phase7", "phase8", "phase9", "phase10", "phase11", "phase12", "phase13", "phase14", "phase17", "phase20", "phase38", "phase15", "phase16", "phase21", "phase22"]
 h = h[:x] + "\n".join(open("src/%s.src.js" % f).read() for f in order) + "\n" + h[y:]
 s = s[:i] + json.dumps(h, ensure_ascii=False) + ";" + s[j:]
 open(p, "w").write(s); print("spliced phase22")
