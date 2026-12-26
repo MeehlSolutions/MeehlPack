@@ -1,5 +1,6 @@
 // ===== Phase 38: firmware updates =====
 // Emails everyone who has received a Trickler: patch notes, update links and how-to steps (Patrick, Dec 23).
+// Documentation updates (Patrick, Dec 25) are the same records with kind "doc": same owners, opt-outs and daily limit, own wording and tab.
 // Owners come from the customer index. Releases, who was emailed and opt-outs live in one Durable Object (the PrintQueue
 // class, instance "firmware"), because KV can be a minute behind and nobody may get the same email twice.
 //   r:<id> release   q:<release>:<email> one person's email   b:<id> a batch handed to Resend   t:<token> -> release + email
@@ -15,6 +16,16 @@ const FW_DEF = {
   // from the owner's manual, Rev C, section 9.7
   steps: "Check your version first: on the Trickler, open Menu > Settings. The version shows at the bottom of the list.\nUse Chrome or Edge on a computer. Firefox and Safari can't install firmware.\nConnect the Trickler's USB-C port to the computer.\nOpen the firmware updater with the button above and choose the version.\nClick Flash Firmware. The Trickler restarts into update mode.\nClick Open Installer and choose the port named \"USB JTAG/serial debug unit\".\nIf the installer asks whether to erase the device, do not erase it. Erasing deletes your settings, calibration and profiles.\nWait for the installer to finish. The Trickler restarts on its own. Don't unplug it or turn it off during the update.",
 };
+// The first documentation email, ready to check. notes and warn are only used until one has been sent; ver is the document's name
+const DOC_DEF = {
+  ver: "Trickler Owner's Manual", subject: "New owner's manual for your Meehl Trickler",
+  intro: "Hi {first},\n\nWe've rewritten the owner's manual for your Meehl Solutions Trickler, and the new one is ready to download. It replaces the manual you have now. It's worth a look even if your Trickler is already set up and running well.",
+  notes: "- A quick start for first-time setup, plus a full contents list and an index\n- Pictures of the real screens, with what each button does\n- 3D pictures of the parts and how they fit together\n- A step-by-step tuning guide, with flowcharts to follow\n- Clearer calibration and troubleshooting steps\n- How to fit and use the Kernel Kicker. We recommend it with every powder, because it helps the powder flow. If your Trickler didn't come with one, email techsupport@meehlsolutions.com. It's free, and you only pay shipping.",
+  warn: "This manual is written for firmware 2.0.1. To see which version you have, open Menu > Settings on the Trickler. It shows at the bottom of the list. On an older version, some screens and menu names will look different.",
+  links: [{ t: "Open the new manual (PDF)", u: "https://www.meehlsolutions.com/s/Meehl-Solutions-Trickler-User-Manual.pdf" }, { t: "Update your firmware", u: "https://www.meehlsolutions.com/fwupdate" }, { t: "Product information", u: "https://www.meehlsolutions.com/productinfo" }],
+  steps: "",
+};
+const fwKd = r => r && r.kind === "doc" ? "doc" : "fw";
 // A Trickler itself, not a cover, kit, hopper or mod. "T" = bought, "P" = the $0 pre-order listing
 function fwKind(sku, nm) {
   const s = String(sku || "").toUpperCase(), n = String(nm || "").trim();
@@ -95,7 +106,8 @@ const fwRand = () => crypto.randomUUID().replace(/-/g, "");
 // Only storage is awaited inside an operation, so two of them can't mix
 async function fwDO(st, req) {
   const b = await req.json().catch(() => ({})), now = Date.now(), J = o => new Response(JSON.stringify(o == null ? null : o), { headers: { "content-type": "application/json" } });
-  const vals = async p => [...(await st.list({ prefix: p })).values()], rel = b.rid ? await st.get("r:" + b.rid) : null, qk = em => "q:" + b.rid + ":" + em;
+  const vals = async p => [...(await st.list({ prefix: p })).values()], got = b.rid ? await st.get("r:" + b.rid) : null, rel = got && b.kind && fwKd(got) !== b.kind ? null : got, // a firmware request can't touch a documentation update, or the other way round
+    qk = em => "q:" + b.rid + ":" + em;
   if (b.op === "state") {
     const rs = (await vals("r:")).sort((x, y) => y.t - x.t);
     for (const r of rs) { const c = r.c = { n: 0, wait: 0, sent: 0, fail: 0, out: 0, unsure: 0, o: 0, c: 0 }; for (const q of await vals("q:" + r.id + ":")) { c.n++; c[q.st === "busy" ? "wait" : q.st]++; if (q.o) c.o++; if (q.c) c.c++; } }
@@ -110,7 +122,7 @@ async function fwDO(st, req) {
   if (b.op === "cfg") { await st.put("cfg", { daily: b.daily }); return J({ ok: true }); }
   if (b.op === "save") {
     if (b.rid && !rel) return J({ error: "not_found" }); if (rel && rel.st !== "draft") return J({ error: "sent" });
-    const r = Object.assign(rel || { id: "fw" + fwRand().slice(0, 10), st: "draft", t: now, by: b.by }, b.doc, { ed: now }); await st.put("r:" + r.id, r); return J({ rel: r });
+    const r = Object.assign(rel || Object.assign({ id: (b.kind === "doc" ? "doc" : "fw") + fwRand().slice(0, 10), st: "draft", t: now, by: b.by }, b.kind === "doc" ? { kind: "doc" } : {}), b.doc, { ed: now }); await st.put("r:" + r.id, r); return J({ rel: r });
   }
   if (b.op === "del") { if (!rel) return J({ error: "not_found" }); if (rel.st !== "draft") return J({ error: "sent" }); await st.delete("r:" + b.rid); return J({ ok: true }); }
   if (b.op === "people") return J({ rel, people: (await vals("q:" + b.rid + ":")).map(({ tok, ...q }) => q) });
@@ -171,11 +183,12 @@ function fwDoc(b) {
   return { ver: s(b.ver, 30), subject: s(b.subject, 180), intro: s(b.intro, 3000), notes: s(b.notes, 12000), warn: s(b.warn, 1500), steps: s(b.steps, 6000), links: (Array.isArray(b.links) ? b.links : []).slice(0, 6).map(l => ({ t: s(l && l.t, 80), u: s(l && l.u, 500) })).filter(l => l.t || l.u) };
 }
 function fwBad(d) {
-  if (!d.ver) return "Add the firmware version."; if (!d.subject) return "Add a subject."; if (!d.notes) return "Add the patch notes.";
-  if (!d.links.length) return "Add at least one link, so people can get the update."; const l = d.links.find(l => !l.t || !FW_URL.test(l.u)); if (l) return "Each link needs a name and an address that starts with https:// (" + (l.t || l.u) + ")."; if (!d.steps) return "Add the steps for updating."; return "";
+  const doc = fwKd(d) === "doc";
+  if (!d.ver) return doc ? "Add the document's name." : "Add the firmware version."; if (!d.subject) return "Add a subject."; if (!d.notes) return doc ? "Add what's new in the document." : "Add the patch notes.";
+  if (!d.links.length) return "Add at least one link, so people can get the " + (doc ? "document." : "update."); const l = d.links.find(l => !l.t || !FW_URL.test(l.u)); if (l) return "Each link needs a name and an address that starts with https:// (" + (l.t || l.u) + ")."; if (!d.steps && !doc) return "Add the steps for updating."; return "";
 }
 function fwMail(d, p, base, tok) {
-  const first = poFirst(p.nm), fill = t => String(t || "").replace(/\{(first|version)\}/g, (m, k) => k === "first" ? first : d.ver), F = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;";
+  const first = poFirst(p.nm), doc = fwKd(d) === "doc", fill = t => String(t || "").replace(/\{(first|version|document)\}/g, (m, k) => k === "first" ? first : d.ver), F = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;";
   const url = i => tok ? base + "/t/fc/" + tok + "?l=" + i : d.links[i].u, off = tok ? base + "/t/fu/" + tok : "";
   const paras = t => fill(t).split(/\n{2,}/).filter(x => x.trim()).map(x => '<p style="margin:0 0 16px">' + poEsc(x.trim()).replace(/\n/g, "<br>") + "</p>").join("");
   const lines = t => fill(t).split("\n").map(x => x.trim()).filter(Boolean), steps = lines(d.steps).map(x => x.replace(/^\d+[.)]\s+/, ""));
@@ -184,15 +197,16 @@ function fwMail(d, p, base, tok) {
   const btn = d.links.length ? '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0 14px"><tr><td align="center" bgcolor="#1d5fd1" style="border-radius:10px"><a href="' + poEsc(url(0)) + '" style="display:block;padding:16px 22px;' + F + 'font-size:17px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:10px">' + poEsc(d.links[0].t) + " &rarr;</a></td></tr></table>" : "";
   const more = d.links.slice(1).map((l, i) => '<p style="margin:0 0 10px;text-align:center"><a href="' + poEsc(url(i + 1)) + '" style="color:#1d5fd1">' + poEsc(l.t) + "</a></p>").join("");
   const warn = d.warn ? '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0 0;background:#fdf1d8;border-left:4px solid #8a5a00;border-radius:8px"><tr><td style="' + F + 'padding:14px 18px;font-size:15px;line-height:1.55;color:#161b21"><b>Important:</b> ' + poEsc(fill(d.warn)).replace(/\n/g, "<br>") + "</td></tr></table>" : "";
-  const why = "You are getting this because our records show you have a Meehl Solutions Trickler.";
-  const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>' + poEsc(fill(d.subject)) + '</title></head><body style="margin:0;padding:0;background:#eef1f5"><div style="display:none;max-height:0;overflow:hidden;opacity:0">What changed in ' + poEsc(d.ver) + ' and how to install it.</div>'
+  const why = "You are getting this because our records show you have a Meehl Solutions Trickler.", stop = "Stop Trickler update emails";
+  const help = doc ? "Questions about your Trickler? Email techsupport@meehlsolutions.com, or just reply to this email." : "Need a hand? Just reply to this email.";
+  const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>' + poEsc(fill(d.subject)) + '</title></head><body style="margin:0;padding:0;background:#eef1f5"><div style="display:none;max-height:0;overflow:hidden;opacity:0">What' + (doc ? "&#39;s new in the " : " changed in ") + poEsc(d.ver) + (doc ? " and where to get it." : " and how to install it.") + '</div>'
     + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eef1f5"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background:#ffffff;border-radius:14px;overflow:hidden">'
     + '<tr><td style="padding:16px 24px;border-bottom:1px solid #e3e8ee"><img src="' + IMG + 'b1bd6bda-558e-49c8-a299-2764fb35e167/Maine-logo.png?format=300w" width="84" height="84" alt="Meehl Solutions" style="display:block;border:0"></td></tr>'
-    + '<tr><td style="padding:28px 26px 26px;' + F + 'font-size:16px;line-height:1.6;color:#161b21"><h1 style="margin:0 0 18px;font-size:27px;line-height:1.2;font-weight:800">Trickler firmware ' + poEsc(d.ver) + "</h1>"
-    + paras(d.intro) + h2("What&#39;s new") + notes + btn + more + warn + h2("How to update") + '<ol style="margin:0;padding-left:24px">' + steps.map(x => '<li style="margin:0 0 9px">' + poEsc(x) + "</li>").join("") + "</ol></td></tr>"
-    + '<tr><td style="padding:20px 26px 24px;' + F + 'font-size:12px;line-height:1.5;color:#5a6573;border-top:1px solid #e3e8ee">Need a hand? Just reply to this email.<br><br>' + why + (off ? ' <a href="' + poEsc(off) + '" style="color:#5a6573">Stop firmware emails</a>' : "") + "</td></tr></table></td></tr></table>"
+    + '<tr><td style="padding:28px 26px 26px;' + F + 'font-size:16px;line-height:1.6;color:#161b21"><h1 style="margin:0 0 18px;font-size:27px;line-height:1.2;font-weight:800">' + (doc ? "" : "Trickler firmware ") + poEsc(d.ver) + "</h1>"
+    + paras(d.intro) + h2("What&#39;s new") + notes + btn + more + warn + (steps.length ? h2(doc ? "Where to start" : "How to update") + '<ol style="margin:0;padding-left:24px">' + steps.map(x => '<li style="margin:0 0 9px">' + poEsc(x) + "</li>").join("") + "</ol>" : "") + "</td></tr>"
+    + '<tr><td style="padding:20px 26px 24px;' + F + 'font-size:12px;line-height:1.5;color:#5a6573;border-top:1px solid #e3e8ee">' + poEsc(help) + '<br><br>' + why + (off ? ' <a href="' + poEsc(off) + '" style="color:#5a6573">' + stop + "</a>" : "") + "</td></tr></table></td></tr></table>"
     + (tok ? '<img src="' + poEsc(base + "/t/fo/" + tok + ".gif") + '" width="1" height="1" alt="" style="display:block;border:0">' : "") + "</body></html>";
-  const text = [fill(d.intro), "WHAT'S NEW IN " + d.ver, fill(d.notes), d.links.map(l => l.t + ": " + l.u).join("\n"), d.warn ? "IMPORTANT: " + fill(d.warn) : "", "HOW TO UPDATE", steps.map((x, i) => (i + 1) + ". " + x).join("\n"), "Need a hand? Just reply to this email.", why + (off ? " Stop firmware emails: " + off : "")].filter(Boolean).join("\n\n");
+  const text = [fill(d.intro), "WHAT'S NEW IN " + d.ver, fill(d.notes), d.links.map(l => l.t + ": " + l.u).join("\n"), d.warn ? "IMPORTANT: " + fill(d.warn) : "", steps.length ? (doc ? "WHERE TO START" : "HOW TO UPDATE") : "", steps.map((x, i) => (i + 1) + ". " + x).join("\n"), help, why + (off ? " " + stop + ": " + off : "")].filter(Boolean).join("\n\n");
   return { subject: fill(d.subject), html, text };
 }
 async function fwFrom(env) { return Object.assign({ from: "Meehl Solutions <orders@meehlsolutions.com>" }, (await kvGet(env, "set:mail", null)) || {}); }
@@ -211,7 +225,7 @@ async function fwTick(env, times) {
   const lim = { daily: S.cfg.daily, limit: (await poCfg(env)).daily, pre: (await kvGet(env, "po:day:" + day, { n: 0 })).n || 0 }, set = await fwFrom(env); // pre-order emails share the same daily allowance
   for (let i = 0; i < times; i++) {
     const c = await fwStore(env, Object.assign({ op: "claim", day }, lim)); if (!c || c.full) break; const done = x => fwStore(env, Object.assign({ op: "result", bid: c.bid }, x));
-    const msgs = c.msgs || c.people.map(p => fwMsg(set, c.rel, p, c.rel.base, p.tok, "firmware"));
+    const msgs = c.msgs || c.people.map(p => fwMsg(set, c.rel, p, c.rel.base, p.tok, fwKd(c.rel) === "doc" ? "documentation" : "firmware"));
     if (!c.retry && !(await fwStore(env, { op: "load", bid: c.bid, msgs })).ok) break; // saved first, so a second try is the same to the letter
     let r, t = ""; try { r = await fwResend(env, "/batch", msgs, "fw-" + c.bid); t = await r.text(); } catch (e) { break; } // no answer: the claim asks again with the same key
     let j = {}; try { j = JSON.parse(t); } catch (e) {} const why = clip(j.message || j.name || "HTTP " + r.status, 200), keep = !!c.retry; // on a second try a refusal says nothing about the first one
@@ -232,12 +246,13 @@ async function fwPublic(req, env, url, ctx) {
   const H = (body, st) => new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meehl Solutions</title><style>body{margin:0;background:#eef1f4;color:#161b21;font:16px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif}main{max-width:480px;margin:40px auto;padding:0 16px}.card{background:#fff;border:1px solid #d5dbe2;border-radius:14px;padding:22px}h1{font-size:22px;margin:0 0 10px}button{width:100%;font:700 16px inherit;padding:13px;border:0;border-radius:10px;background:#20262d;color:#fff;cursor:pointer}</style></head><body><main><div class="card">' + body + "</div></main></body></html>", { status: st || 200, headers: Object.assign({ "content-type": "text/html; charset=utf-8" }, nc) });
   const w = ok ? await fwStore(env, { op: "who", tok }) : null; if (!w) return H("<h1>This link isn't valid</h1><p>Reply to our email and we'll take you off the list.</p>", 404);
   if (req.method === "POST") { await fwStore(env, { op: "optout", tok }); w.out = true; }
-  return H(w.out ? "<h1>You're off the list</h1><p>We won't email you about Trickler firmware again. If you change your mind, just reply to our email.</p>" : "<h1>Stop firmware emails?</h1><p>You won't hear from us when an update for your Trickler comes out.</p><form method=\"post\"><button type=\"submit\">Stop firmware emails</button></form>"); // mail scanners open links, so only the button counts
+  return H(w.out ? "<h1>You're off the list</h1><p>We won't email you about new Trickler firmware or manuals again. If you change your mind, just reply to our email.</p>" : "<h1>Stop Trickler update emails?</h1><p>You won't hear from us when new firmware or an updated manual for your Trickler comes out.</p><form method=\"post\"><button type=\"submit\">Stop Trickler update emails</button></form>"); // mail scanners open links, so only the button counts
 }
 async function fw38(req, env, url, w, b) {
   if (!env.PACK_KV || !env.PRINTQ) return json({ error: "not_configured", message: "Firmware emails need the PACK_KV and PRINTQ bindings." }, 501);
-  const op = url.pathname.slice("/api/x/fw/".length), post = req.method === "POST", bad = (m, s, e) => json({ error: e || "bad_body", message: m }, s || 400), rid = clip(b && b.id, 40);
-  const state = async x => { const S = await fwStore(env, { op: "state", day: dayKey() }); return json(Object.assign({ ok: true, mail: !!env.RESEND_API_KEY, def: FW_DEF }, S, x)); };
+  const kind = url.pathname.startsWith("/api/x/doc/") ? "doc" : "fw", op = url.pathname.slice(("/api/x/" + kind + "/").length), docOf = x => Object.assign(fwDoc(x), kind === "doc" ? { kind } : {}), post = req.method === "POST", bad = (m, s, e) => json({ error: e || "bad_body", message: m }, s || 400), rid = clip(b && b.id, 40);
+  const state = async x => { const S = await fwStore(env, { op: "state", day: dayKey() }); return json(Object.assign({ ok: true, mail: !!env.RESEND_API_KEY, def: FW_DEF, docDef: DOC_DEF }, S, x)); };
+  if (kind === "doc" && (!post || op === "cfg" || op === "person")) return bad("Not found", 404, "not_found"); // the list, the owners and the limit are shared: they stay under /fw/
   if (!post) {
     if (op === "state") return state();
     if (op === "owners") { let prog; try { prog = await fwStep(env); } catch (e) { prog = { done: false, err: clip(String(e.message || e), 200) }; } const O = await fwOwners(env); return json({ prog, rows: O.rows.map(({ sids, ...x }) => x), noem: O.noem }); }
@@ -245,20 +260,20 @@ async function fw38(req, env, url, w, b) {
     return bad("Not found", 404, "not_found");
   }
   const say = r => r.error === "sent" ? bad("This update was already sent, so it can't be changed. Start a new one.", 409, "sent") : bad("That didn't work. Refresh and try again.", 409, r.error);
-  if (op === "preview") { const m = fwMail(fwDoc(b), { nm: clip(b.name, 60) || "Sam" }, "", ""), s = await fwFrom(env); return json({ from: s.from, reply_to: s.reply_to || "", subject: m.subject, html: m.html, text: m.text }); }
-  if (op === "save") { const r = await fwStore(env, { op: "save", rid, doc: fwDoc(b), by: w.name }); return r.error ? say(r) : state({ id: r.rel.id }); }
-  if (op === "delete") { const r = await fwStore(env, { op: "del", rid }); return r.error ? say(r) : state(); }
+  if (op === "preview") { const m = fwMail(docOf(b), { nm: clip(b.name, 60) || "Sam" }, "", ""), s = await fwFrom(env); return json({ from: s.from, reply_to: s.reply_to || "", subject: m.subject, html: m.html, text: m.text }); }
+  if (op === "save") { const r = await fwStore(env, { op: "save", rid, kind, doc: fwDoc(b), by: w.name }); return r.error ? say(r) : state({ id: r.rel.id }); }
+  if (op === "delete") { const r = await fwStore(env, { op: "del", rid, kind }); return r.error ? say(r) : state(); }
   if (op === "cfg") { const n = Math.round(+b.daily); if (!(n >= 1 && n <= 5000)) return bad("The daily limit must be 1 to 5000."); await fwStore(env, { op: "cfg", daily: n }); return state(); }
   if (op === "person") { const em = String(b.em || "").trim().toLowerCase(); if (!FW_EM.test(em) || !/^(out|in|add|unadd)$/.test(b.act)) return bad("That isn't an email address."); await fwStore(env, { op: "person", em, act: b.act, nm: clip(b.nm, 60), by: w.name }); return state(); }
-  if (op === "pause" || op === "resume") { const r = await fwStore(env, { op, rid }); return r.error ? say(r) : state(); }
+  if (op === "pause" || op === "resume") { const r = await fwStore(env, { op, rid, kind }); return r.error ? say(r) : state(); }
   if (op !== "test" && op !== "send") return bad("Not found", 404, "not_found");
   if (!env.RESEND_API_KEY) return bad("Email sending isn't set up (RESEND_API_KEY).", 501, "mail_not_configured");
   if (op === "test") {
-    const to = String(b.to || "").trim(), d = fwDoc(b), e = fwBad(d); if (!FW_EM.test(to)) return bad("Type the address for the test email."); if (e) return bad(e);
-    const m = fwMsg(await fwFrom(env), d, { em: to, nm: w.name }, "", "", "firmware_test"); m.subject = "[Test] " + m.subject; const r = await fwResend(env, "", m), j = await r.json().catch(() => ({}));
+    const to = String(b.to || "").trim(), d = docOf(b), e = fwBad(d); if (!FW_EM.test(to)) return bad("Type the address for the test email."); if (e) return bad(e);
+    const m = fwMsg(await fwFrom(env), d, { em: to, nm: w.name }, "", "", kind === "doc" ? "documentation_test" : "firmware_test"); m.subject = "[Test] " + m.subject; const r = await fwResend(env, "", m), j = await r.json().catch(() => ({}));
     return r.ok ? json({ ok: true }) : bad("The email service refused it: " + (j.message || r.status), 502, "send_failed");
   }
-  const S = await fwStore(env, { op: "state", day: dayKey() }), rel = S.rels.find(r => r.id === rid); if (!rel) return bad("That update isn't there any more.", 404, "not_found");
+  const S = await fwStore(env, { op: "state", day: dayKey() }), rel = S.rels.find(r => r.id === rid && fwKd(r) === kind); if (!rel) return bad("That update isn't there any more.", 404, "not_found");
   if (!/^(draft|done)$/.test(rel.st)) return bad("This update is already being sent.", 409, "busy"); const e = fwBad(rel); if (e) return bad(e);
   const t0 = Date.now(); let prog = await fwStep(env); while (!prog.done && prog.note !== "Reading all orders" && Date.now() - t0 < 20000) prog = await fwStep(env); if (!prog.done) return bad("The owner list is still loading. Try again in a moment.", 409, "loading");
   const have = (await fwStore(env, { op: "people", rid })).people.map(q => q.em), list = fwList(await fwOwners(env), S, have, Array.isArray(b.skip) ? b.skip.slice(0, 5000) : []);
