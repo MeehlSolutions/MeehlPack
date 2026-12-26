@@ -8,7 +8,7 @@
   const SECTIONS=[
     {k:"ship", t:"Ship",      items:[["tabPick"],["tabBatch","F2"],["tabShipped"],["tabBackorders"],["tabPickup"],["tabExport"]]},
     {k:"inv",  t:"Inventory", items:[["tabInv"],["tabStock"],["tabRecv","F4"],["tabBarcodes"],["tabId","F3"]]},
-    {k:"cust", t:"Customers", items:[["tabService"],["tabPreorders"],["tabFw"],["tabSell"]]},
+    {k:"cust", t:"Customers", items:[["tabService"],["tabPreorders"],["tabFw"],["tabDoc"],["tabSell"]]},
     {k:"rep",  t:"Reports",   items:[["tabAnalytics"]]},
     {k:"team", t:"Team",      items:[["tabTeam"]]},
   ];

@@ -79,9 +79,9 @@ const AI_READ = {
   "/api/x/po/line": "Pre-order line",
   "/api/x/po/batches": "Pre-order invite batches. id = one batch",
   "/api/x/po/preview": "Preview of a pre-order email. n = pre-order number, kind",
-  "/api/x/fw/state": "Firmware updates: drafts, sent, opt-outs, sending progress",
+  "/api/x/fw/state": "Emails to Trickler owners: firmware updates, and documentation updates (kind doc). Drafts, sent, opt-outs, sending progress",
   "/api/x/fw/owners": "Trickler owners: received, on the way, to check, no email",
-  "/api/x/fw/people": "Who got a firmware update. id = update",
+  "/api/x/fw/people": "Who got a firmware or documentation update. id = update",
   "/api/x/team": "Schedule and time off",
   "/api/x/pq/list": "Print queue",
 };
